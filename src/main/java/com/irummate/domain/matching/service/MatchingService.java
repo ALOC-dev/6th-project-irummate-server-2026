@@ -43,6 +43,8 @@ import static com.irummate.domain.matching.util.MatchingDtoMapper.toCardStatus;
 @RequiredArgsConstructor
 public class MatchingService {
 
+    private static final int EXISTING_CANDIDATE_LIMIT = 20;
+
     private final MatchRepository matchRepository;
     private final UserPreferencesRepository userPreferencesRepository;
     private final CertificationRepository certificationRepository;
@@ -368,13 +370,12 @@ public class MatchingService {
         // 사용자에게 추천되지 않은 Match 관계 조회
         // 높은 매칭 점수의 사용자가 후보자가 되어있을 가능성이 높으므로
         // 후보자들을 우선적으로 고려
-        // 너무 많은 후보자를 가져오지 않도록 최대 30명까지 고정
         List<MatchRequests> candidates =
                 matchRepository.findAvailableCandidates(
                         userId,
                         semester,
                         now,
-                        PageRequest.of(0, 30)
+                        PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                 );
 
 
@@ -422,7 +423,7 @@ public class MatchingService {
                                 userId,
                                 semester,
                                 now,
-                                PageRequest.of(0, 30)
+                                PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                         );
             }
 
@@ -470,7 +471,7 @@ public class MatchingService {
                                 userId,
                                 semester,
                                 now,
-                                PageRequest.of(0, 30)
+                                PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                         );
             }
 
