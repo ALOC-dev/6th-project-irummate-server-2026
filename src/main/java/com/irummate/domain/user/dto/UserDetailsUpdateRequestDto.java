@@ -1,7 +1,7 @@
 package com.irummate.domain.user.dto;
 
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Null;
+import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -14,8 +14,7 @@ public class UserDetailsUpdateRequestDto {
 
     private Integer age;
 
-    // 성별은 최초 등록 후 수정 불가
-    @Null(message = "성별은 최초 등록 후 변경할 수 없습니다.")
+    @Pattern(regexp = "MALE|FEMALE", message = "gender는 MALE 또는 FEMALE이어야 합니다.")
     private String gender;
     private String department;
     private String phoneNumber;
@@ -45,6 +44,7 @@ public class UserDetailsUpdateRequestDto {
         return realName != null
                 || studentId != null
                 || age != null
+                || gender != null
                 || department != null
                 || phoneNumber != null;
     }
