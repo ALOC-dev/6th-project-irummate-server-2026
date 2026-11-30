@@ -58,6 +58,7 @@ public enum ErrorCode {
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "유저를 찾을 수 없습니다."),
     NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다."),
     CALENDAR_EVENT_NOT_FOUND(HttpStatus.NOT_FOUND, "달력 일정을 찾을 수 없습니다."),
+    NOT_FOUND_FAQ(HttpStatus.NOT_FOUND, "FAQ를 찾을 수 없습니다."),
     CALENDAR_EXTRACTION_NOT_FOUND(HttpStatus.NOT_FOUND, "일정 검토 건을 찾을 수 없습니다."),
     REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "신고 내역을 찾을 수 없습니다."),
     CERTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "인증 요청을 찾을 수 없습니다."),

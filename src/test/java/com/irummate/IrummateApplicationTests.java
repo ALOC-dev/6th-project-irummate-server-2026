@@ -5,7 +5,11 @@ import com.irummate.domain.auth.dto.KakaoTokenResponseDto;
 import com.irummate.domain.auth.dto.KakaoUserInfoResponseDto;
 import com.irummate.domain.admin.service.AdminUserService;
 import com.irummate.domain.admin.service.AdminCertificationService;
+import com.irummate.domain.admin.service.AdminMonitoringService;
 import com.irummate.domain.admin.dto.AdminCertificationApproveRequestDto;
+import com.irummate.domain.admin.dto.AdminMonitoringUserResponseDto;
+import com.irummate.domain.admin.repository.AdminMonitoringRepository;
+import com.irummate.domain.calendar.service.CalendarEventExtractionService;
 import com.irummate.domain.certification.dto.CertificationRequestDto;
 import com.irummate.domain.certification.service.CertificationService;
 import com.irummate.domain.certification.service.CertificationLifecycleService;
@@ -121,6 +125,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "kakao.admin-key=test-admin-key",
         "cloud.aws.region=ap-northeast-2",
         "cloud.aws.s3.bucket=irummate-test-bucket",
+        "calendar.extraction.enabled=false",
+        "certification.upload-url.rate-limit.window=5m",
+        "certification.upload-url.rate-limit.max-requests=5",
         "notice.ingest-key=test-ingest-key"
 })
 class IrummateApplicationTests {
@@ -131,6 +138,9 @@ class IrummateApplicationTests {
 
     @MockitoBean
     private OpenAIClient openAIClient;
+
+    @MockitoBean
+    private CalendarEventExtractionService calendarEventExtractionService;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class PostgresConfiguration {
@@ -179,6 +189,12 @@ class IrummateApplicationTests {
 
     @Autowired
     private AdminCertificationService adminCertificationService;
+
+    @Autowired
+    private AdminMonitoringService adminMonitoringService;
+
+    @Autowired
+    private AdminMonitoringRepository adminMonitoringRepository;
 
     @Autowired
     private CertificationService certificationService;
@@ -916,6 +932,73 @@ class IrummateApplicationTests {
         } finally {
             statistics.setStatisticsEnabled(previouslyEnabled);
         }
+    }
+
+    @Test
+    @Transactional
+    void adminMonitoringUsersBatchesCountsAndPreservesExistingMetrics() {
+        var statistics = entityManagerFactory.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean previouslyEnabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            long firstId = savePreferences("monitor-first", 1, 1, "FEMALE");
+            entityManager.clear();
+            statistics.clear();
+            assertThat(adminMonitoringService.getUsers().users()).contains(new AdminMonitoringUserResponseDto(
+                    hashIdsUtils.encode(firstId), "monitor-first", "monitor-first", 0, 0, 0, false, 0, 0));
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(3);
+
+            var first = entityManager.getReference(Users.class, firstId);
+            var second = Users.builder().oauthId("monitor-second").nickname("monitor-second").build();
+            var third = Users.builder().oauthId("monitor-third").nickname("monitor-third").build();
+            var zero = Users.builder().oauthId("monitor-zero").nickname("monitor-zero").build();
+            var suspended = Users.builder().oauthId("monitor-banned").nickname("monitor-banned").build();
+            var admin = Users.builder().oauthId("monitor-admin").nickname("monitor-admin").build();
+            List.of(second, third, zero, suspended, admin).forEach(entityManager::persist);
+            suspended.ban();
+            entityManager.flush();
+            jdbcTemplate.update("UPDATE users SET role = 'ADMIN' WHERE id = ?", admin.getId());
+
+            var mutual = monitoringMatch(first, second, MatchStatus.HEART, MatchStatus.HEART);
+            var confirmed = monitoringMatch(first, third, MatchStatus.FINAL_CONFIRMED, MatchStatus.FINAL_CONFIRMED);
+            monitoringMatch(second, third, MatchStatus.RECOMMENDED, MatchStatus.HEART);
+            // The original metrics count an active user's matches even when their counterpart was banned.
+            monitoringMatch(first, suspended, MatchStatus.RECOMMENDED, MatchStatus.HEART);
+
+            entityManager.persist(ChatRoom.forMatch(mutual));
+            var closed = ChatRoom.forMatch(confirmed);
+            closed.close();
+            entityManager.persist(closed);
+            persistRecruitmentChat(second, List.of(second));
+            entityManager.flush();
+
+            var ordered = List.of(firstId, second.getId(), third.getId(), zero.getId());
+            for (int i = 0; i < ordered.size(); i++) {
+                jdbcTemplate.update("UPDATE users SET created_at = ? WHERE id = ?",
+                        LocalDateTime.of(2026, 1, 1, 0, 0).plusSeconds(i), ordered.get(i));
+            }
+            entityManager.clear();
+            statistics.clear();
+
+            assertThat(adminMonitoringService.getUsers().users().stream()
+                    .filter(user -> user.nickname().startsWith("monitor-"))).containsExactly(
+                    new AdminMonitoringUserResponseDto(hashIdsUtils.encode(zero.getId()), null, "monitor-zero", 0, 0, 0, false, 0, 0),
+                    new AdminMonitoringUserResponseDto(hashIdsUtils.encode(third.getId()), null, "monitor-third", 1, 0, 0, true, 0, 1),
+                    new AdminMonitoringUserResponseDto(hashIdsUtils.encode(second.getId()), null, "monitor-second", 1, 2, 1, false, 1, 0),
+                    new AdminMonitoringUserResponseDto(hashIdsUtils.encode(firstId), "monitor-first", "monitor-first", 1, 2, 1, true, 1, 1));
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(3);
+            assertThat(adminMonitoringRepository.findMatchCountsForUsers(new Long[]{suspended.getId()}))
+                    .singleElement().satisfies(counts -> assertThat(counts.getHeartSentCount()).isEqualTo(1));
+        } finally {
+            statistics.setStatisticsEnabled(previouslyEnabled);
+        }
+    }
+
+    private MatchRequests monitoringMatch(Users low, Users high, MatchStatus lowStatus, MatchStatus highStatus) {
+        var request = MatchRequests.builder().userLow(low).userHigh(high)
+                .userLowStatus(lowStatus).userHighStatus(highStatus).build();
+        entityManager.persist(request);
+        return request;
     }
 
     @Test

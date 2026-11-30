@@ -42,4 +42,8 @@ public class EmbeddingService {
 
         return result;
     }
+
+    public float[] embedFaq(String question, String answer) {
+        return embedToArray("질문: " + question + "\n답변: " + answer);
+    }
 }
