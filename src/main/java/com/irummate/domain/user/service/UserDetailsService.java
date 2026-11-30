@@ -116,21 +116,26 @@ public class UserDetailsService {
         UserDetails userDetails = userDetailsRepository.findById(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
+        var activeCertification = certificationRepository.findTopByUser_IdOrderByCreatedAtDesc(userPk)
+                .filter(certification -> certification.getCertificationStatus() == CertificationStatus.PENDING
+                        || certification.getCertificationStatus() == CertificationStatus.APPROVED);
+        if (request.getGender() != null && activeCertification.isPresent()) {
+            throw new BusinessException(ErrorCode.GENDER_CHANGE_NOT_ALLOWED);
+        }
+
         boolean identityChanged = valueChanged(userDetails.getRealName(), request.getRealName())
                 || valueChanged(userDetails.getStudentId(), request.getStudentId())
                 || valueChanged(userDetails.getDepartment(), request.getDepartment());
 
         if (identityChanged) {
-            certificationRepository.findTopByUser_IdOrderByCreatedAtDesc(userPk)
-                    .filter(certification -> certification.getCertificationStatus() == CertificationStatus.PENDING
-                            || certification.getCertificationStatus() == CertificationStatus.APPROVED)
-                    .ifPresent(Certification::expire);
+            activeCertification.ifPresent(Certification::expire);
         }
 
         userDetails.update(
                 request.getRealName(),
                 request.getStudentId(),
                 request.getAge(),
+                request.getGender(),
                 request.getDepartment(),
                 request.getPhoneNumber()
         );
