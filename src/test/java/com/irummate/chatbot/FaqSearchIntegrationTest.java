@@ -1,11 +1,17 @@
 package com.irummate.chatbot;
 
+import com.irummate.domain.chatbot.dto.AdminFaqDtos.AddResponse;
+import com.irummate.domain.chatbot.dto.AdminFaqDtos.Item;
+import com.irummate.domain.chatbot.dto.AdminFaqDtos.NewFaq;
 import com.irummate.domain.chatbot.entity.DormitoryFaq;
 import com.irummate.domain.chatbot.entity.FaqCategory;
 import com.irummate.domain.chatbot.repository.DormitoryFaqRepository;
 import com.irummate.domain.chatbot.repository.FaqSearchResult;
+import com.irummate.domain.chatbot.service.AdminFaqService;
 import com.irummate.domain.chatbot.service.EmbeddingService;
 import com.irummate.domain.chatbot.service.FaqSearchService;
+import com.irummate.global.exception.BusinessException;
+import com.irummate.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -18,13 +24,16 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -40,7 +49,7 @@ class FaqSearchIntegrationTest {
     @EnableAutoConfiguration
     @EntityScan(basePackageClasses = DormitoryFaq.class)
     @EnableJpaRepositories(basePackageClasses = DormitoryFaqRepository.class)
-    @Import(FaqSearchService.class)
+    @Import({FaqSearchService.class, AdminFaqService.class})
     static class TestConfig {
         @Bean
         @ServiceConnection
@@ -53,6 +62,12 @@ class FaqSearchIntegrationTest {
 
     @Autowired
     private FaqSearchService searchService;
+
+    @Autowired
+    private AdminFaqService adminFaqService;
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     @Autowired
     private DormitoryFaqRepository repository;
@@ -99,6 +114,55 @@ class FaqSearchIntegrationTest {
                 faq("비활성 FAQ", vector(1, 0), false), faq("임베딩 없는 FAQ", null, true)));
 
         assertThat(searchService.search("질문")).isEmpty();
+    }
+
+    @Test
+    void addsFaqOnceAndTogglesItsSearchVisibilityWithoutChangingLegacyFaq() {
+        var legacy = repository.saveAndFlush(faq("기존 FAQ", vector(3, 0), true));
+        var added = new NewFaq("dorm-test-01", FaqCategory.FACILITY, "추가 질문", "추가 답변");
+        when(embeddingService.embedFaq(added.question(), added.answer())).thenReturn(vector(1, 0));
+        when(embeddingService.embedToArray(added.question())).thenReturn(vector(1, 0));
+
+        assertThat(adminFaqService.add(List.of(added))).isEqualTo(new AddResponse(1, 0));
+        assertThat(adminFaqService.add(List.of(added))).isEqualTo(new AddResponse(0, 1));
+        assertThat(adminFaqService.list().faqs()).extracting(Item::sourceKey).containsExactly(null, added.sourceKey());
+        long addedId = adminFaqService.list().faqs().getLast().id();
+        assertThat(searchService.search(added.question())).extracting(FaqSearchResult::getId)
+                .containsExactly(addedId, legacy.getId());
+
+        adminFaqService.changeActive(addedId, false);
+        assertThat(searchService.search(added.question())).extracting(FaqSearchResult::getId).containsExactly(legacy.getId());
+
+        adminFaqService.changeActive(addedId, true);
+        assertThat(searchService.search(added.question())).extracting(FaqSearchResult::getId)
+                .containsExactly(addedId, legacy.getId());
+        verify(embeddingService).embedFaq(added.question(), added.answer());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void rollsBackTheBatchWhenAKeyWasClaimedDuringEmbedding() {
+        var first = new NewFaq("faq-race-01", FaqCategory.FACILITY, "첫 질문", "첫 답변");
+        var second = new NewFaq("faq-race-02", FaqCategory.FACILITY, "둘째 질문", "둘째 답변");
+        when(embeddingService.embedFaq(first.question(), first.answer())).thenReturn(vector(1, 0));
+        when(embeddingService.embedFaq(second.question(), second.answer())).thenAnswer(invocation -> {
+            transaction.executeWithoutResult(status -> repository.saveAndFlush(DormitoryFaq.builder()
+                    .sourceKey(second.sourceKey()).category(second.category()).question(second.question())
+                    .answer("다른 요청의 답변").embedding(vector(1, 0)).build()));
+            return vector(1, 0);
+        });
+
+        try {
+            assertThatThrownBy(() -> adminFaqService.add(List.of(first, second)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.UPDATE_CONFLICT));
+            assertThat(repository.findBySourceKey(first.sourceKey())).isEmpty();
+            assertThat(repository.findBySourceKey(second.sourceKey())).isPresent()
+                    .get().extracting(DormitoryFaq::getAnswer).isEqualTo("다른 요청의 답변");
+        } finally {
+            repository.findBySourceKey(first.sourceKey()).ifPresent(repository::delete);
+            repository.findBySourceKey(second.sourceKey()).ifPresent(repository::delete);
+        }
     }
 
     private DormitoryFaq faq(String question, float[] embedding, boolean active) {

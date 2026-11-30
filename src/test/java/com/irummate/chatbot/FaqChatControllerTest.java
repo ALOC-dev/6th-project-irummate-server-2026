@@ -16,6 +16,7 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.jwt.JwtTokenProvider;
+import com.irummate.global.security.SecurityErrorResponseWriter;
 import com.irummate.global.util.HashIdsUtils;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "hashids.minlength=8"
 })
 @EnableConfigurationProperties(JwtProperties.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtTokenProvider.class, HashIdsUtils.class, FaqChatService.class})
+@Import({SecurityConfig.class, SecurityErrorResponseWriter.class, JwtAuthenticationFilter.class,
+        JwtTokenProvider.class, HashIdsUtils.class, FaqChatService.class})
 class FaqChatControllerTest {
     private static final String PATH = "/api/chatbot/ask";
     private static final String QUESTION = "기숙사 통금 있어?";
@@ -106,7 +108,7 @@ class FaqChatControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.data").doesNotExist());
         verifyNoInteractions(chat, search, selector, answerService);
     }
@@ -138,7 +140,7 @@ class FaqChatControllerTest {
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(ErrorCode.INVALID_INPUT.getMessage()));
         verifyNoInteractions(search, selector, answerService);
     }
@@ -149,7 +151,7 @@ class FaqChatControllerTest {
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.message").value("서버 내부 오류입니다."))
                 .andExpect(jsonPath("$.data").doesNotExist())
                 .andExpect(jsonPath("$.trace").doesNotExist());
@@ -185,7 +187,7 @@ class FaqChatControllerTest {
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.code").value("DATABASE_BUSY"))
                 .andExpect(jsonPath("$.data").doesNotExist());
         verifyNoInteractions(selector, answerService);
 

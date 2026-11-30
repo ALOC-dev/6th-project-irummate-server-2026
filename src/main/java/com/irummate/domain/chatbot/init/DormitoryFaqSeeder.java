@@ -279,12 +279,7 @@ public class DormitoryFaqSeeder implements CommandLineRunner {
         List<DormitoryFaq> faqs = new ArrayList<>();
 
         for (FaqSeed seed : seeds) {
-            String embeddingText =
-                    "질문: " + seed.question()
-                            + "\n답변: " + seed.answer();
-
-            float[] embedding =
-                    embeddingService.embedToArray(embeddingText);
+            float[] embedding = embeddingService.embedFaq(seed.question(), seed.answer());
 
             DormitoryFaq faq = DormitoryFaq.builder()
                     .category(seed.category())
