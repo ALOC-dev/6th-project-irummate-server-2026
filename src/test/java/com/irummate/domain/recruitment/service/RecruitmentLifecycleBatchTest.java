@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -39,6 +40,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 
 @SpringBootTest(
         classes = RecruitmentLifecycleBatchTest.PersistenceConfiguration.class,
@@ -79,6 +84,8 @@ class RecruitmentLifecycleBatchTest {
     private RecruitmentsRepository repository;
     @Autowired
     private RecruitmentLifecycleService lifecycleService;
+    @MockitoBean
+    private RecruitmentNotificationService recruitmentNotifications;
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
@@ -244,6 +251,34 @@ class RecruitmentLifecycleBatchTest {
         });
 
         assertEquals(expected, actual);
+    }
+
+    @Test
+    void reminderIncludesEarlyClosuresAndOnlyMarksEachUpcomingActivityOnce() {
+        LocalDateTime openStart = NOW.plusMinutes(10);
+        LocalDateTime fullStart = NOW.plusMinutes(20);
+        Long open = insert("OPEN", openStart, openStart.minusMinutes(30), null, null);
+        Long full = insert("CLOSED", fullStart, fullStart.minusMinutes(30), "FULL", OLD);
+        Long cancelled = insert("CANCELLED", openStart, OLD, null, null);
+        Long started = insert("CLOSED", NOW.minusSeconds(1), OLD, "MANUAL", OLD);
+        Long future = insert("OPEN", NOW.plusHours(1), NOW.plusMinutes(30), null, null);
+        Long hidden = insert("OPEN", openStart, OLD, null, null);
+        jdbc.update("UPDATE recruitments SET visibility = 'HIDDEN' WHERE id = ?", hidden);
+
+        assertEquals(2, lifecycleService.remindUpcomingActivities());
+        assertEquals(0, lifecycleService.remindUpcomingActivities());
+
+        ZoneId zone = ZoneId.of("Asia/Seoul");
+        verify(recruitmentNotifications).remindActivity(argThat(post -> post.getId().equals(open)),
+                eq(openStart.atZone(zone).toOffsetDateTime()));
+        verify(recruitmentNotifications).remindActivity(argThat(post -> post.getId().equals(full)),
+                eq(fullStart.atZone(zone).toOffsetDateTime()));
+        verifyNoMoreInteractions(recruitmentNotifications);
+        assertEquals(true, row(open).get("activity_reminded"));
+        assertEquals(Timestamp.valueOf(OLD), row(open).get("updated_at"));
+        for (Long skipped : List.of(cancelled, started, future, hidden)) {
+            assertEquals(false, row(skipped).get("activity_reminded"));
+        }
     }
 
     @Test

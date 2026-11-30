@@ -2,10 +2,17 @@ package com.irummate.domain.notification.service;
 
 import com.irummate.domain.notification.entity.NotificationCategory;
 
+import java.time.OffsetDateTime;
 import java.util.Objects;
 
 public record NotificationEvent(NotificationCategory category, String type, String sourceId, String title,
-                                String body, String targetType, String targetId) {
+                                String body, String targetType, String targetId, OffsetDateTime pushExpiresAt) {
+    // 발송 기한을 지정하지 않으면 알림 종류별 기본 만료 시간을 사용
+    public NotificationEvent(NotificationCategory category, String type, String sourceId, String title,
+                             String body, String targetType, String targetId) {
+        this(category, type, sourceId, title, body, targetType, targetId, null);
+    }
+
     public NotificationEvent {
         Objects.requireNonNull(category);
         requireText(type, 50);

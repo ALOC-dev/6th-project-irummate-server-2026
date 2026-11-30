@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.time.Clock;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +35,7 @@ public class RecruitmentService {
     private final RecruitmentBookmarksRepository recruitmentBookmarksRepository;
     private final Clock clock;
     private final RecruitmentChatRoomService recruitmentChatRooms;
+    private final RecruitmentNotificationService recruitmentNotifications;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -258,6 +260,9 @@ public class RecruitmentService {
 
         // 게시글 update
         LocalDateTime previousActivityAt = recruitment.getActivityAt();
+        String previousPlace = recruitment.getPlace();
+        RecruitmentPriceType previousPriceType = recruitment.getPriceType();
+        Integer previousAmount = recruitment.getAmount();
         recruitment.update(
                 request.getTitle(),
                 request.getPlace(),
@@ -268,11 +273,19 @@ public class RecruitmentService {
                 request.getAmount(),
                 now
         );
-        if (!previousActivityAt.equals(recruitment.getActivityAt())) {
+        boolean activityAtChanged = !previousActivityAt.equals(recruitment.getActivityAt());
+        if (activityAtChanged) {
             recruitmentChatRooms.reschedule(recruitmentId, recruitment.getActivityAt());
         }
 
         recruitmentsRepository.flush();
+
+        // 일정, 장소, 비용 중 실제로 변경된 항목이 있으면 참가자에게 한 번만 전달
+        if (activityAtChanged || !Objects.equals(previousPlace, recruitment.getPlace())
+                || previousPriceType != recruitment.getPriceType()
+                || !Objects.equals(previousAmount, recruitment.getAmount())) {
+            recruitmentNotifications.activityDetailsChanged(recruitment);
+        }
 
         return RecruitmentDetailResponseDto.from(
                 recruitment,
@@ -406,6 +419,7 @@ public class RecruitmentService {
         recruitmentChatRooms.close(recruitmentId);
 
         recruitmentsRepository.flush();
+        recruitmentNotifications.cancelled(recruitment);
 
         return RecruitmentDetailResponseDto.from(
                 recruitment,

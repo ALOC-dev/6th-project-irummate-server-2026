@@ -30,6 +30,14 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
             Long userId
     );
 
+    // 알림 발행에 필요한 참여자 ID만 한 번에 조회
+    @Query("""
+            select p.user.id from RecruitmentParticipants p
+            where p.recruitment.id = :recruitmentId and p.status = :status
+            """)
+    List<Long> findJoinedUserIds(@Param("recruitmentId") Long recruitmentId,
+                                @Param("status") RecruitmentParticipantStatus status);
+
 
     // 참여 이력의 모집글과 작성자를 함께 조회해 추가 조회 반복 방지
     @EntityGraph(attributePaths = {"recruitment", "recruitment.author"})

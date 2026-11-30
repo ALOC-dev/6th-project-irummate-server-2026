@@ -5,6 +5,7 @@ import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
@@ -16,10 +17,13 @@ import java.time.LocalDateTime;
 @Getter
 @Table(
         name = "recruitments",
-        indexes = @Index(
+        indexes = {@Index(
                 name = "idx_recruitments_visibility_created_at_id",
                 columnList = "visibility, created_at DESC, id DESC"
-        )
+        ), @Index(
+                name = "idx_recruitments_activity_reminder",
+                columnList = "visibility, activity_reminded, activity_at, id"
+        )}
 )
 @Builder
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
@@ -66,6 +70,11 @@ public class Recruitments {
     // 활동 일시
     @Column(name = "activity_at", nullable = false)
     private LocalDateTime activityAt;
+
+    // 현재 활동 일시의 시작 전 알림 등록 여부
+    @ColumnDefault("false")
+    @Column(name = "activity_reminded", nullable = false)
+    private boolean activityReminded;
 
     // 모집 마감 일시
     @Column(name = "deadline_at", nullable = false)
@@ -168,6 +177,7 @@ public class Recruitments {
         if (activityChanged) {
             this.activityAt = activityAt;
             this.deadlineAt = updatedDeadlineAt;
+            this.activityReminded = false;
         }
         if (maxParticipants != null) this.maxParticipants = maxParticipants;
         this.priceType = updatedPriceType;

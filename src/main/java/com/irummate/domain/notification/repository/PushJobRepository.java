@@ -41,8 +41,8 @@ public class PushJobRepository {
                 INSERT INTO push_jobs (installation_id, recipient_id, login_session_id, notification_id,
                     category, event_key, payload, expires_at)
                 SELECT d.installation_id, u.id, s.id, %s, :category, :eventKey, %s,
-                    CURRENT_TIMESTAMP + CASE WHEN :category = 'CHAT' THEN INTERVAL '15 minutes'
-                        ELSE INTERVAL '1 day' END
+                    COALESCE(:pushExpiresAt, CURRENT_TIMESTAMP + CASE WHEN :category = 'CHAT'
+                        THEN INTERVAL '15 minutes' ELSE INTERVAL '1 day' END)
                 FROM push_devices d
                 JOIN login_sessions s ON s.id = d.login_session_id
                 JOIN users u ON u.id = s.user_id
@@ -54,7 +54,8 @@ public class PushJobRepository {
                   AND %s
                 ON CONFLICT (installation_id, recipient_id, event_key) DO NOTHING
                 """.formatted(inboxId, PAYLOAD, inboxJoin, ALLOWS_PUSH.formatted(":category"))), event)
-                .param("recipients", recipients);
+                .param("recipients", recipients)
+                .param("pushExpiresAt", event.pushExpiresAt(), Types.TIMESTAMP_WITH_TIMEZONE);
         if (!chat) {
             query.param("inboxIds", inboxIds);
         }
@@ -90,6 +91,7 @@ public class PushJobRepository {
 
     public Map<Long, String> eligibleDevices(Collection<Long> ids, UUID lease) {
         // 발송 직전에 세션과 최근 푸시 설정을 다시 확인한다.
+        // 모집 리마인드는 등록 이후 일정·공개 상태·참여 상태가 바뀌었는지도 확인한다.
         return jdbc.sql("""
                 SELECT j.id, d.fcm_token FROM push_jobs j
                 JOIN push_devices d ON d.installation_id = j.installation_id AND d.login_session_id = j.login_session_id
@@ -100,6 +102,14 @@ public class PushJobRepository {
                   AND j.expires_at > CURRENT_TIMESTAMP AND u.status = 'ACTIVE'
                   AND d.disabled_at IS NULL AND s.revoked_at IS NULL
                   AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
+                  AND CASE WHEN (j.payload #>> '{data,type}') = 'RECRUITMENT_ACTIVITY_REMINDER' THEN EXISTS (
+                      SELECT 1 FROM recruitments r
+                      JOIN recruitment_participants rp ON rp.recruitment_id = r.id
+                      WHERE r.id = CAST(j.payload #>> '{data,targetId}' AS bigint)
+                        AND r.activity_at = (j.expires_at AT TIME ZONE 'Asia/Seoul')
+                        AND r.visibility = 'VISIBLE' AND r.status IN ('OPEN', 'CLOSED')
+                        AND rp.user_id = j.recipient_id AND rp.status = 'JOINED'
+                  ) ELSE TRUE END
                   AND %s
                 """.formatted(ALLOWS_PUSH.formatted("j.category"))).param("ids", ids).param("lease", lease)
                 .query((row, index) -> Map.entry(row.getLong("id"), row.getString("fcm_token"))).list()

@@ -30,7 +30,7 @@ import static org.mockito.Mockito.*;
 class RecruitmentClosingSoonServiceTest {
     private final RecruitmentsRepository repository = mock(RecruitmentsRepository.class);
     private final RecruitmentService service = new RecruitmentService(repository,
-            mock(RecruitmentParticipantsRepository.class), mock(UsersRepository.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class));
+            mock(RecruitmentParticipantsRepository.class), mock(UsersRepository.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
     private static final LocalDateTime NOW = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(123456000);
 
     @Test

@@ -106,7 +106,7 @@ class RecruitmentCursorQueryTest {
         statistics.clear();
         try {
             RecruitmentService service = new RecruitmentService(repository, mock(RecruitmentParticipantsRepository.class),
-                    mock(UsersRepository.class), bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class));
+                    mock(UsersRepository.class), bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
             var response = new TransactionTemplate(transactionManager).execute(tx ->
                     service.getRecruitments(authorId, null, sort, null, null, null, 50));
 
