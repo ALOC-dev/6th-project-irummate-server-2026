@@ -13,6 +13,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import jakarta.validation.Validation;
@@ -72,7 +73,7 @@ class RecruitmentTextTest {
         RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
         UsersRepository users = mock(UsersRepository.class);
         RecruitmentService service = new RecruitmentService(recruitments,
-                mock(RecruitmentParticipantsRepository.class), users, mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+                mock(RecruitmentParticipantsRepository.class), users, mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), new HashIdsUtils("test-salt", "8"));
         when(users.findById(1L)).thenReturn(Optional.of(Users.builder().nickname("작성자").build()));
         when(recruitments.save(any(Recruitments.class))).thenAnswer(invocation -> {
             Recruitments saved = invocation.getArgument(0);

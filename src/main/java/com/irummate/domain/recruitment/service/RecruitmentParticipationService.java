@@ -216,7 +216,9 @@ public class RecruitmentParticipationService {
                                 .build();
                     }
 
-                    return RecruitmentResponseDto.from(recruitment, participating, bookmarkedIds.contains(recruitment.getId()), now);
+                    return RecruitmentResponseDto.from(
+                            recruitment, participating, bookmarkedIds.contains(recruitment.getId()), now,
+                            hashIdsUtils.encode(recruitment.getAuthor().getId()));
                 })
                 .toList();
 

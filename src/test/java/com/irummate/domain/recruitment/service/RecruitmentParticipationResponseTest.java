@@ -40,9 +40,10 @@ class RecruitmentParticipationResponseTest {
     private final RecruitmentParticipantsRepository participants = mock(RecruitmentParticipantsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final RecruitmentBookmarksRepository bookmarks = mock(RecruitmentBookmarksRepository.class);
-    private final RecruitmentService service = new RecruitmentService(recruitments, participants, users, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+    private final HashIdsUtils hashIdsUtils = new HashIdsUtils("test-salt", "8");
+    private final RecruitmentService service = new RecruitmentService(recruitments, participants, users, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), hashIdsUtils);
     private final RecruitmentParticipationService participationService =
-            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+            new RecruitmentParticipationService(recruitments, participants, users, hashIdsUtils, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
     private final Users viewer = user(2L);
 
     @ParameterizedTest
@@ -64,6 +65,8 @@ class RecruitmentParticipationResponseTest {
         RecruitmentResponseDto list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
         RecruitmentDetailResponseDto detail = service.getRecruitment(2L, 11L);
 
+        assertEquals(hashIdsUtils.encode(recruitment.getAuthor().getId()), list.getAuthorId());
+        assertEquals(list.getAuthorId(), detail.getAuthorId());
         assertEquals(expected, list.getParticipating());
         assertEquals(expected, detail.getParticipating());
         assertEquals(expected == RecruitmentParticipationView.NONE, list.isJoinable());
@@ -83,6 +86,7 @@ class RecruitmentParticipationResponseTest {
 
         RecruitmentResponseDto response = participationService.getMyParticipation(2L, 0, 10).getFirst();
 
+        assertEquals(hashIdsUtils.encode(recruitment.getAuthor().getId()), response.getAuthorId());
         assertEquals(expected, response.getParticipating());
         assertFalse(response.isJoinable());
     }
@@ -173,8 +177,8 @@ class RecruitmentParticipationResponseTest {
         ReflectionTestUtils.setField(recruitment, "deadlineAt", now.plusDays(deadlineDays));
         ReflectionTestUtils.setField(recruitment, "activityAt", now.plusDays(activityDays));
 
-        assertEquals(expected, RecruitmentResponseDto.from(recruitment, RecruitmentParticipationView.NONE, false, LocalDateTime.now(ZoneId.of("Asia/Seoul"))).isJoinable());
-        assertEquals(expected, RecruitmentDetailResponseDto.from(recruitment, RecruitmentParticipationView.NONE, null, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")))
+        assertEquals(expected, RecruitmentResponseDto.from(recruitment, RecruitmentParticipationView.NONE, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), hashIdsUtils.encode(1L)).isJoinable());
+        assertEquals(expected, RecruitmentDetailResponseDto.from(recruitment, RecruitmentParticipationView.NONE, null, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), hashIdsUtils.encode(1L))
                 .isJoinable());
     }
 
@@ -188,8 +192,8 @@ class RecruitmentParticipationResponseTest {
         JsonMapper mapper = JsonMapper.builder().build();
 
         List<Object> responses = List.of(
-                RecruitmentResponseDto.from(recruitment, RecruitmentParticipationView.LEFT, false, LocalDateTime.now(ZoneId.of("Asia/Seoul"))),
-                RecruitmentDetailResponseDto.from(recruitment, RecruitmentParticipationView.LEFT, null, false, LocalDateTime.now(ZoneId.of("Asia/Seoul"))), leave);
+                RecruitmentResponseDto.from(recruitment, RecruitmentParticipationView.LEFT, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), hashIdsUtils.encode(1L)),
+                RecruitmentDetailResponseDto.from(recruitment, RecruitmentParticipationView.LEFT, null, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), hashIdsUtils.encode(1L)), leave);
         for (Object response : responses) {
             Map<?, ?> json = mapper.readValue(mapper.writeValueAsString(response), Map.class);
             assertEquals("LEFT", json.get("participating"));

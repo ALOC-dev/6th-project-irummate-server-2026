@@ -9,6 +9,7 @@ import com.irummate.domain.recruitment.entity.Recruitments;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class RecruitmentBookmarkService {
     private final RecruitmentsRepository recruitmentsRepository;
     private final UsersRepository usersRepository;
     private final Clock clock;
+    private final HashIdsUtils hashIdsUtils;
 
     @Transactional(readOnly = true)
     public RecruitmentBookmarkListResponseDto getMyBookmarks(
@@ -57,7 +59,7 @@ public class RecruitmentBookmarkService {
                         RecruitmentParticipationView.from(
                                 row.getAuthorId().equals(userId),
                                 row.getParticipantStatus()),
-                        row.getAuthorId(), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), true,
+                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), true,
                         now
                 ))
                 .toList();

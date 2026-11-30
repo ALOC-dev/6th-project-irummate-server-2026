@@ -108,9 +108,9 @@ class RecruitmentPriceTest {
         Recruitments recruitment = recruitment();
         recruitment.configurePrice(RecruitmentPriceType.SPLIT, 20000);
         assertEquals(5000, RecruitmentResponseDto.from(recruitment,
-                RecruitmentParticipationView.NONE, false, LocalDateTime.now(ZoneId.of("Asia/Seoul"))).getEstimatedFee());
+                RecruitmentParticipationView.NONE, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), "author-hash").getEstimatedFee());
         assertEquals(6667, RecruitmentResponseDto.from(recruitment,
-                RecruitmentParticipationView.LEFT, false, LocalDateTime.now(ZoneId.of("Asia/Seoul"))).getEstimatedFee());
+                RecruitmentParticipationView.LEFT, false, LocalDateTime.now(ZoneId.of("Asia/Seoul")), "author-hash").getEstimatedFee());
         RecruitmentResponseDto hidden = RecruitmentResponseDto.builder()
                 .visibility(RecruitmentVisibility.HIDDEN).title("숨겨진 게시글입니다.").build();
         assertNull(hidden.getAmount());

@@ -8,6 +8,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import jakarta.persistence.EntityManager;
@@ -36,6 +37,7 @@ public class RecruitmentService {
     private final Clock clock;
     private final RecruitmentChatRoomService recruitmentChatRooms;
     private final RecruitmentNotificationService recruitmentNotifications;
+    private final HashIdsUtils hashIdsUtils;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -92,7 +94,8 @@ public class RecruitmentService {
                 ),
                 myParticipation == null ? null : myParticipation.getRemovalReason(),
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                LocalDateTime.now(clock)
+                LocalDateTime.now(clock),
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
 
 
@@ -136,7 +139,7 @@ public class RecruitmentService {
                                 userId.equals(row.getAuthorId()),
                                 row.getParticipantStatus()
                         ),
-                        row.getAuthorId(), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), row.isBookmarked(),
+                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), row.isBookmarked(),
                         now
                 ))
                 .toList();
@@ -292,7 +295,8 @@ public class RecruitmentService {
                 RecruitmentParticipationView.MINE,
                 null,
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                now
+                now,
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
                 );
     }
 
@@ -339,7 +343,8 @@ public class RecruitmentService {
                 RecruitmentParticipationView.MINE,
                 null,
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                now
+                now,
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
 
     }
@@ -381,7 +386,8 @@ public class RecruitmentService {
                 RecruitmentParticipationView.MINE,
                 null,
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                now
+                now,
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
     }
 
@@ -426,7 +432,8 @@ public class RecruitmentService {
                 RecruitmentParticipationView.MINE,
                 null,
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                now
+                now,
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
     }
 
@@ -468,7 +475,8 @@ public class RecruitmentService {
                 RecruitmentParticipationView.MINE,
                 null,
                 recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
-                now
+                now,
+                hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
 
     }
