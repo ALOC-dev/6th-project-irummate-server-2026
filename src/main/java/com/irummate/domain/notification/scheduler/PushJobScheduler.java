@@ -49,7 +49,7 @@ public class PushJobScheduler {
     private final FirebaseMessaging firebase;
     private final ObjectMapper json;
 
-    @Scheduled(fixedDelayString = "${notification.push.poll-delay-ms:2000}")
+    @Scheduled(fixedDelayString = "${notification.push.poll-delay-ms:3000}")
     public void process() {
         runSafely("토픽 구독", this::syncSubscriptions);
         runSafely("푸시 발송", this::sendJobs);
