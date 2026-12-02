@@ -18,6 +18,7 @@ import java.util.Objects;
                 @UniqueConstraint(name = "uk_chat_rooms_match_request", columnNames = "match_request_id"),
                 @UniqueConstraint(name = "uk_chat_rooms_recruitment", columnNames = "recruitment_id")
         },
+        indexes = @Index(name = "idx_chat_rooms_expiry", columnList = "type, status, close_at, id"),
         check = @CheckConstraint(
                 name = "ck_chat_rooms_type",
                 constraint = """

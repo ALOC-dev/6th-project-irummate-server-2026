@@ -1,5 +1,8 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.chat.repository.ChatRoomRepository;
+import com.irummate.domain.chat.scheduler.RecruitmentChatRoomExpiryScheduler;
+import com.irummate.domain.chat.service.RecruitmentChatRoomExpiryService;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipationView;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
@@ -54,13 +57,15 @@ class RecruitmentLifecycleBatchTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EntityScan("com.irummate.domain")
-    @EnableJpaRepositories(basePackageClasses = RecruitmentsRepository.class)
+    @EnableJpaRepositories(basePackageClasses = {RecruitmentsRepository.class, ChatRoomRepository.class})
     // 생성/수정 시각 자동 기록(JpaAuditingConfig)과 서비스가 쓰는 Clock 등록
-    @Import({RecruitmentLifecycleService.class, JpaAuditingConfig.class})
+    @Import({RecruitmentLifecycleService.class, RecruitmentChatRoomExpiryService.class,
+            RecruitmentChatRoomExpiryScheduler.class, JpaAuditingConfig.class})
     static class PersistenceConfiguration {
         @Bean
         Clock clock() {
-            return Clock.system(ZoneId.of("Asia/Seoul"));
+            ZoneId zone = ZoneId.of("Asia/Seoul");
+            return Clock.fixed(NOW.atZone(zone).toInstant(), zone);
         }
 
         @Bean
@@ -80,6 +85,10 @@ class RecruitmentLifecycleBatchTest {
     @Autowired
     private RecruitmentLifecycleService lifecycleService;
     @Autowired
+    private RecruitmentChatRoomExpiryService expiryService;
+    @Autowired
+    private RecruitmentChatRoomExpiryScheduler expiryScheduler;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private DataSource dataSource;
@@ -90,6 +99,8 @@ class RecruitmentLifecycleBatchTest {
 
     @BeforeEach
     void setUp() {
+        jdbc.update("DELETE FROM chat_rooms");
+        jdbc.update("DELETE FROM match_requests");
         jdbc.update("DELETE FROM recruitment_participants");
         jdbc.update("DELETE FROM recruitments");
         jdbc.update("DELETE FROM users");
@@ -98,6 +109,75 @@ class RecruitmentLifecycleBatchTest {
                 VALUES ('batch-test', 'batch-test', 'USER', 'ACTIVE', ?, ?)
                 RETURNING id
                 """, Long.class, OLD, OLD);
+    }
+
+    @Test
+    void schedulerPersistsClosedAtDeadlineAndLeavesFutureAndMatchRoomsOpen() {
+        long expired = insertRecruitmentRoom("OPEN", NOW);
+        long future = insertRecruitmentRoom("OPEN", NOW.plusSeconds(1));
+        long cancelled = insertRecruitmentRoom("CLOSED", NOW.plusHours(1));
+        long otherUser = jdbc.queryForObject("""
+                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('batch-match', 'batch-match', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                """, Long.class, OLD, OLD);
+        long match = jdbc.queryForObject("""
+                WITH matching AS (
+                    INSERT INTO match_requests (user_low_id, user_high_id, user_low_status, user_high_status,
+                                                match_percentage, created_at)
+                    VALUES (?, ?, 'HEART', 'HEART', 90, ?) RETURNING match_request_id
+                )
+                INSERT INTO chat_rooms (type, status, match_request_id, created_at)
+                SELECT 'MATCH', 'OPEN', match_request_id, ? FROM matching RETURNING id
+                """, Long.class, authorId, otherUser, OLD, OLD);
+
+        expiryScheduler.closeExpiredRooms();
+
+        assertEquals("CLOSED", roomStatus(expired));
+        assertEquals("OPEN", roomStatus(future));
+        assertEquals("CLOSED", roomStatus(cancelled));
+        assertEquals("OPEN", roomStatus(match));
+        assertEquals(0, expiryService.closeExpiredRooms());
+    }
+
+    @Test
+    void skipsLockedRoomAndDrainsOverdueRoomsAcrossBatches() throws Exception {
+        long locked = insertRecruitmentRoom("OPEN", NOW.minusHours(2));
+        for (int i = 0; i < 50; i++) {
+            insertRecruitmentRoom("OPEN", NOW.minusHours(1));
+        }
+        long last = insertRecruitmentRoom("OPEN", NOW.minusHours(1));
+
+        try (var connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try (var statement = connection.prepareStatement("SELECT id FROM chat_rooms WHERE id = ? FOR UPDATE")) {
+                statement.setLong(1, locked);
+                try (var result = statement.executeQuery()) {
+                    assertTrue(result.next());
+                }
+            }
+            assertEquals(50, expiryService.closeExpiredRooms());
+            assertEquals("OPEN", roomStatus(locked));
+            assertEquals("OPEN", roomStatus(last));
+            connection.rollback();
+        }
+
+        assertEquals(2, expiryService.closeExpiredRooms());
+        assertEquals("CLOSED", roomStatus(locked));
+        assertEquals("CLOSED", roomStatus(last));
+        assertEquals(0, expiryService.closeExpiredRooms());
+    }
+
+    private long insertRecruitmentRoom(String status, LocalDateTime closeAt) {
+        LocalDateTime activityAt = closeAt.minusHours(72);
+        long recruitment = insert("ENDED", activityAt, activityAt.minusHours(1), null, null);
+        return jdbc.queryForObject("""
+                INSERT INTO chat_rooms (type, status, recruitment_id, close_at, created_at)
+                VALUES ('RECRUITMENT', ?, ?, ?, ?) RETURNING id
+                """, Long.class, status, recruitment, closeAt, OLD);
+    }
+
+    private String roomStatus(long id) {
+        return jdbc.queryForObject("SELECT status FROM chat_rooms WHERE id = ?", String.class, id);
     }
 
     @Test
