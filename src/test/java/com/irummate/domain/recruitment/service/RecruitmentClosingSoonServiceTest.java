@@ -8,6 +8,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -30,7 +31,7 @@ import static org.mockito.Mockito.*;
 class RecruitmentClosingSoonServiceTest {
     private final RecruitmentsRepository repository = mock(RecruitmentsRepository.class);
     private final RecruitmentService service = new RecruitmentService(repository,
-            mock(RecruitmentParticipantsRepository.class), mock(UsersRepository.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class));
+            mock(RecruitmentParticipantsRepository.class), mock(UsersRepository.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), new HashIdsUtils("test-salt", "8"));
     private static final LocalDateTime NOW = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(123456000);
 
     @Test

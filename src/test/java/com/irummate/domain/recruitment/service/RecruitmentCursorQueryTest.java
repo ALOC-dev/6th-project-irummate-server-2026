@@ -10,6 +10,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,7 +107,7 @@ class RecruitmentCursorQueryTest {
         statistics.clear();
         try {
             RecruitmentService service = new RecruitmentService(repository, mock(RecruitmentParticipantsRepository.class),
-                    mock(UsersRepository.class), bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class));
+                    mock(UsersRepository.class), bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), new HashIdsUtils("test-salt", "8"));
             var response = new TransactionTemplate(transactionManager).execute(tx ->
                     service.getRecruitments(authorId, null, sort, null, null, null, 50));
 

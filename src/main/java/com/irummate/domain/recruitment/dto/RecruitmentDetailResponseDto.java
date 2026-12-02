@@ -17,7 +17,7 @@ public class RecruitmentDetailResponseDto {
     private final RecruitmentStatus status;
 
     // 작성자 정보
-    private final Long authorId;
+    private final String authorId;
     private final String authorNickname;
     private final String authorProfileImageUrl;
 
@@ -62,7 +62,8 @@ public class RecruitmentDetailResponseDto {
             RecruitmentParticipationView participating,
             String removalReason,
             boolean bookmarked,
-            LocalDateTime now
+            LocalDateTime now,
+            String authorId
     ) {
         // now: 참여 가능 여부 판단 기준 시각(서비스에서 주입된 Clock으로 계산해 전달)
         boolean joinable = participating.isJoinable(recruitment, now);
@@ -76,7 +77,7 @@ public class RecruitmentDetailResponseDto {
                 .category(recruitment.getCategory())
                 .status(recruitment.getStatus())
 
-                .authorId(recruitment.getAuthor().getId())
+                .authorId(authorId)
                 .authorNickname(
                         recruitment.getAuthor().getNickname()
                 )

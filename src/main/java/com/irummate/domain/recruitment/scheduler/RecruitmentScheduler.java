@@ -38,5 +38,18 @@ public class RecruitmentScheduler {
         } catch (RuntimeException e) {
             log.error("모집글 일괄 마감 실패", e);
         }
+        remindUpcomingActivities();
+    }
+
+    // 기존 1분 실행을 재사용하고 마감과 리마인드는 각각의 트랜잭션에서 처리
+    private void remindUpcomingActivities() {
+        try {
+            int remindedCount = recruitmentLifecycleService.remindUpcomingActivities();
+            log.debug("모집글 시작 전 알림 등록 완료: count={}", remindedCount);
+        } catch (PessimisticLockingFailureException e) {
+            log.warn("모집글 시작 전 알림 잠금 충돌: exception={}", e.getClass().getSimpleName());
+        } catch (RuntimeException e) {
+            log.error("모집글 시작 전 알림 등록 실패", e);
+        }
     }
 }

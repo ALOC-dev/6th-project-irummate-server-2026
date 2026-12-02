@@ -28,7 +28,7 @@ public class RecruitmentResponseDto {
     private final RecruitmentHiddenReason hiddenReason;
 
     // 작성자 정보
-    private final Long authorId;
+    private final String authorId;
     private final String authorNickname;
     private final String authorProfileImageUrl;
 
@@ -58,9 +58,10 @@ public class RecruitmentResponseDto {
             Recruitments recruitment,
             RecruitmentParticipationView participating,
             boolean bookmarked,
-            LocalDateTime now
+            LocalDateTime now,
+            String authorId
     ) {
-        return from(recruitment, participating, recruitment.getAuthor().getId(),
+        return from(recruitment, participating, authorId,
                 recruitment.getAuthor().getNickname(), recruitment.getAuthor().getProfileImageUrl(), bookmarked, now);
     }
 
@@ -69,7 +70,7 @@ public class RecruitmentResponseDto {
     public static RecruitmentResponseDto from(
             Recruitments recruitment,
             RecruitmentParticipationView participating,
-            Long authorId,
+            String authorId,
             String authorNickname,
             String authorProfileImageUrl,
             boolean bookmarked,

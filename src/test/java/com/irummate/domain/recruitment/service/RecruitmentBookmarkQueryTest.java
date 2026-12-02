@@ -5,6 +5,7 @@ import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -161,7 +162,7 @@ class RecruitmentBookmarkQueryTest {
         statistics.clear();
         try {
             RecruitmentBookmarkService service = new RecruitmentBookmarkService(
-                    bookmarks, mock(RecruitmentsRepository.class), mock(UsersRepository.class), Clock.system(ZoneId.of("Asia/Seoul")));
+                    bookmarks, mock(RecruitmentsRepository.class), mock(UsersRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), new HashIdsUtils("test-salt", "8"));
             var response = new TransactionTemplate(transactionManager).execute(tx ->
                     service.getMyBookmarks(firstUser, null, null, 10));
 

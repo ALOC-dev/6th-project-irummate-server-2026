@@ -1,10 +1,14 @@
 package com.irummate.domain.matching.service;
 
 import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.chat.entity.ChatRoom;
 import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.entity.NotificationCategory;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.survey.entity.UserPreferences;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.entity.Users;
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -45,6 +50,7 @@ class MatchingCertificationTest {
     @Mock private CertificationRepository certificationRepository;
     @Mock private UsersRepository usersRepository;
     @Mock private ChatService chatService;
+    @Mock private NotificationService notificationService;
     @Mock private HashIdsUtils hashIdsUtils;
     @Mock private EntityManager entityManager;
     @Mock private Query timeoutQuery;
@@ -64,6 +70,8 @@ class MatchingCertificationTest {
         ReflectionTestUtils.setField(me, "id", 1L);
         ReflectionTestUtils.setField(receiver, "id", 2L);
         pair = MatchRequests.builder().id(10L).userLow(me).userHigh(receiver)
+                .userLowPreferences(UserPreferences.builder().userId(1L).isCompleted(true).build())
+                .userHighPreferences(UserPreferences.builder().userId(2L).isCompleted(true).build())
                 .userLowStatus(MatchStatus.RECOMMENDED).userHighStatus(MatchStatus.NONE).build();
         when(matchRepository.findByIds(1L, 2L)).thenReturn(Optional.of(pair));
     }
@@ -84,7 +92,7 @@ class MatchingCertificationTest {
         assertThat(exception.getErrorCode()).isEqualTo(confirm
                 ? ErrorCode.NOT_CONFIRMABLE_STATUS : ErrorCode.NOT_HEARTABLE_STATUS);
         assertThat(pair.getStatusOf(1L)).isEqualTo(before);
-        verifyNoInteractions(chatService);
+        verifyNoInteractions(chatService, notificationService);
     }
 
     @ParameterizedTest
@@ -98,6 +106,36 @@ class MatchingCertificationTest {
         else matchingService.heart(1L, 2L);
 
         assertThat(pair.getStatusOf(1L)).isEqualTo(confirm ? MatchStatus.FINAL_CONFIRMED : MatchStatus.HEART);
+        assertNotification(confirm ? "MATCH_CONFIRM_REQUESTED" : "MATCH_HEART_RECEIVED",
+                "MATCHING", null, List.of(2L));
+    }
+
+    @Test
+    void mutualHeartSendsOnlyChatOpenedNotificationToBothUsers() {
+        pair.updateStatusOf(2L, MatchStatus.HEART);
+        when(certificationRepository.existsApprovedCertification(
+                eq(2L), eq(SemesterUtils.currentSemester()), any(LocalDateTime.class))).thenReturn(true);
+        ChatRoom room = ChatRoom.forMatch(pair);
+        ReflectionTestUtils.setField(room, "id", 20L);
+        when(chatService.createChatRoomIfNotExists(10L)).thenReturn(room);
+
+        matchingService.heart(1L, 2L);
+
+        assertThat(pair.isHeartMatched()).isTrue();
+        assertNotification("MATCH_CHAT_OPENED", "CHAT_ROOM", "20", List.of(1L, 2L));
+    }
+
+    @Test
+    void mutualConfirmationNotifiesOnlyThePartnerWhoAlreadyConfirmed() {
+        prepareAction(true);
+        pair.updateStatusOf(2L, MatchStatus.FINAL_CONFIRMED);
+        when(certificationRepository.existsApprovedCertification(
+                eq(2L), eq(SemesterUtils.currentSemester()), any(LocalDateTime.class))).thenReturn(true);
+
+        matchingService.confirm(1L, 2L);
+
+        assertThat(pair.isConfirmed()).isTrue();
+        assertNotification("MATCH_CONFIRMED", "MATCHING", null, List.of(2L));
     }
 
     @Test
@@ -105,8 +143,46 @@ class MatchingCertificationTest {
         matchingService.reject(1L, 2L);
 
         assertThat(pair.getStatusOf(1L)).isEqualTo(MatchStatus.REJECTED);
-        verifyNoInteractions(certificationRepository);
+        verifyNoInteractions(certificationRepository, notificationService);
         verify(chatService).closeMatchRoomByMatchRequestId(10L);
+    }
+
+    @Test
+    void senderCanRejectWhileWaitingForPartnerConfirmation() {
+        pair.updateStatusOf(1L, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(2L, MatchStatus.HEART);
+
+        matchingService.reject(1L, 2L);
+
+        assertThat(pair.getStatusOf(1L)).isEqualTo(MatchStatus.REJECTED);
+        assertThat(pair.getStatusOf(2L)).isEqualTo(MatchStatus.HEART);
+        verify(chatService).closeMatchRoomByMatchRequestId(10L);
+    }
+
+    @Test
+    void rejectIsBlockedAfterMutualConfirmation() {
+        pair.updateStatusOf(1L, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(2L, MatchStatus.FINAL_CONFIRMED);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> matchingService.reject(1L, 2L));
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.NOT_REJECTABLE_STATUS);
+        assertThat(pair.isConfirmed()).isTrue();
+        verifyNoInteractions(chatService);
+    }
+
+    // 알림의 수신 대상과 화면 이동 정보가 상태 변경에 맞는지 확인
+    private void assertNotification(String type, String targetType, String targetId, List<Long> recipients) {
+        var eventCaptor = ArgumentCaptor.forClass(NotificationEvent.class);
+        verify(notificationService).publish(eventCaptor.capture(), eq(recipients));
+        verifyNoMoreInteractions(notificationService);
+
+        NotificationEvent event = eventCaptor.getValue();
+        assertThat(event.category()).isEqualTo(NotificationCategory.MATCHING);
+        assertThat(event.type()).isEqualTo(type);
+        assertThat(event.sourceId()).isEqualTo("10");
+        assertThat(event.targetType()).isEqualTo(targetType);
+        assertThat(event.targetId()).isEqualTo(targetId);
     }
 
     private void prepareAction(boolean confirm) {
@@ -115,8 +191,8 @@ class MatchingCertificationTest {
             pair.updateStatusOf(2L, MatchStatus.HEART);
             when(userPreferencesRepository.findAllByIdsForUpdate(List.of(1L, 2L)))
                     .thenReturn(List.of(
-                            UserPreferences.builder().userId(1L).isCompleted(true).build(),
-                            UserPreferences.builder().userId(2L).isCompleted(true).build()));
+                            pair.getUserLowPreferences(),
+                            pair.getUserHighPreferences()));
         }
     }
 }

@@ -5,6 +5,7 @@ import com.irummate.domain.recruitment.entity.*;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -28,7 +29,8 @@ class RecruitmentBookmarkServiceTest {
     private final RecruitmentBookmarksRepository bookmarks = mock(RecruitmentBookmarksRepository.class);
     private final RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
-    private final RecruitmentBookmarkService service = new RecruitmentBookmarkService(bookmarks, recruitments, users, Clock.system(ZoneId.of("Asia/Seoul")));
+    private final HashIdsUtils hashIdsUtils = new HashIdsUtils("test-salt", "8");
+    private final RecruitmentBookmarkService service = new RecruitmentBookmarkService(bookmarks, recruitments, users, Clock.system(ZoneId.of("Asia/Seoul")), hashIdsUtils);
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(123456000);
 
     @Test
@@ -41,6 +43,8 @@ class RecruitmentBookmarkServiceTest {
 
         assertEquals(List.of(901L, 902L), response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
         assertTrue(response.getItems().stream().allMatch(item -> item.isBookmarked()));
+        assertEquals(List.of(hashIdsUtils.encode(1L), hashIdsUtils.encode(1L)),
+                response.getItems().stream().map(item -> item.getAuthorId()).toList());
         assertTrue(response.isHasNext());
         assertEquals(102L, response.getNextCursor().getId());
         assertEquals(now, response.getNextCursor().getBookmarkedAt());

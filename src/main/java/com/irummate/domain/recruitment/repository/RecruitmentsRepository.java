@@ -31,6 +31,25 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
             @Param("recruitmentId") Long recruitmentId
     );
 
+    // 마감 사유와 무관하게 시작이 임박한 공개 글을 잠가 수정·취소와 직렬화
+    @Query(value = """
+            SELECT *
+            FROM recruitments
+            WHERE visibility = 'VISIBLE' AND status IN ('OPEN', 'CLOSED')
+              AND activity_reminded = false
+              AND activity_at > :now AND activity_at <= :remindThrough
+            ORDER BY activity_at, id
+            LIMIT :batchSize FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    List<Recruitments> findActivitiesToRemind(@Param("now") LocalDateTime now,
+                                              @Param("remindThrough") LocalDateTime remindThrough,
+                                              @Param("batchSize") int batchSize);
+
+    // 알림 등록 여부만 바꾸고 게시글의 수정 일자는 유지
+    @Modifying
+    @Query("update Recruitments r set r.activityReminded = true where r.id in :ids")
+    int markActivitiesReminded(@Param("ids") List<Long> ids);
+
 
 
     // 커서보다 오래된 글만 조회. 내 참여·즐겨찾기와 작성자 필드를 함께 조회

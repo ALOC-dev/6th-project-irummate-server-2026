@@ -37,6 +37,7 @@ public class RecruitmentParticipationService {
     private final RecruitmentBookmarksRepository recruitmentBookmarksRepository;
     private final Clock clock;
     private final RecruitmentChatRoomService recruitmentChatRooms;
+    private final RecruitmentNotificationService recruitmentNotifications;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -113,6 +114,7 @@ public class RecruitmentParticipationService {
         // 참여 기록 저장
         recruitmentParticipantsRepository.save(participant);
         recruitmentChatRooms.join(recruitmentId, user, now);
+        recruitmentNotifications.participantJoined(recruitment, userId, recruitment.getStatus() == RecruitmentStatus.CLOSED);
     }
 
 
@@ -161,7 +163,11 @@ public class RecruitmentParticipationService {
 
 
         // 게시글 참여자 수 감소
+        RecruitmentStatus previousStatus = recruitment.getStatus();
         recruitment.decreaseParticipants(now);
+        if (previousStatus == RecruitmentStatus.CLOSED && recruitment.getStatus() == RecruitmentStatus.OPEN) {
+            recruitmentNotifications.reopenedAfterLeave(recruitment, userId);
+        }
 
 
         return RecruitmentLeaveResponseDto.from(participant);
@@ -210,7 +216,9 @@ public class RecruitmentParticipationService {
                                 .build();
                     }
 
-                    return RecruitmentResponseDto.from(recruitment, participating, bookmarkedIds.contains(recruitment.getId()), now);
+                    return RecruitmentResponseDto.from(
+                            recruitment, participating, bookmarkedIds.contains(recruitment.getId()), now,
+                            hashIdsUtils.encode(recruitment.getAuthor().getId()));
                 })
                 .toList();
 
@@ -277,6 +285,7 @@ public class RecruitmentParticipationService {
 
         // 게시글 참여 인원 감소
         recruitment.decreaseParticipants(now);
+        recruitmentNotifications.participantRemoved(recruitment, targetUserId);
 
 
         return RecruitmentParticipantRemoveResponseDto.from(

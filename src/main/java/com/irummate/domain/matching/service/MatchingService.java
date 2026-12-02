@@ -8,6 +8,9 @@ import com.irummate.domain.matching.dto.PreferredAnswerDto;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.entity.NotificationCategory;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.survey.entity.UserPreferences;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.entity.UserDetails;
@@ -50,6 +53,7 @@ public class MatchingService {
     private final CertificationRepository certificationRepository;
     private final UsersRepository usersRepository;
     private final ChatService chatService;
+    private final NotificationService notificationService;
     private final HashIdsUtils hashIdsUtils;
     private final Clock clock;
 
@@ -123,6 +127,14 @@ public class MatchingService {
 
                 chatService.closeOtherMatchRoomsByUserId(userId, myMatchRequest.getId());
                 chatService.closeOtherMatchRoomsByUserId(receiverId, myMatchRequest.getId());
+
+                publishMatchingNotification(myMatchRequest.getId(), "MATCH_CONFIRMED",
+                        "룸메이트가 확정됐어요", "서로 확정을 완료했어요. 매칭 화면에서 확인해 보세요.",
+                        "MATCHING", null, List.of(receiverId));
+            } else {
+                publishMatchingNotification(myMatchRequest.getId(), "MATCH_CONFIRM_REQUESTED",
+                        "룸메이트 확정 요청이 왔어요", "상대가 룸메이트 확정을 눌렀어요. 매칭 화면에서 확인해 보세요.",
+                        "MATCHING", null, List.of(receiverId));
             }
 
             return;
@@ -194,7 +206,14 @@ public class MatchingService {
         ){
             myMatchRequest.updateStatusOf(userId, MatchStatus.HEART);
             if(myMatchRequest.isHeartMatched()) {
-                chatService.createChatRoomIfNotExists(myMatchRequest.getId());
+                var chatRoom = chatService.createChatRoomIfNotExists(myMatchRequest.getId());
+                publishMatchingNotification(myMatchRequest.getId(), "MATCH_CHAT_OPENED",
+                        "매칭 채팅방이 열렸어요", "서로 하트를 보냈어요. 채팅을 시작해 보세요.",
+                        "CHAT_ROOM", chatRoom.getId().toString(), List.of(userId, receiverId));
+            } else {
+                publishMatchingNotification(myMatchRequest.getId(), "MATCH_HEART_RECEIVED",
+                        "하트가 도착했어요", "매칭 화면에서 하트를 보낸 상대를 확인해 보세요.",
+                        "MATCHING", null, List.of(receiverId));
             }
             return;
         }
@@ -202,6 +221,15 @@ public class MatchingService {
 
         throw new BusinessException(ErrorCode.NOT_HEARTABLE_STATUS);
 
+    }
+
+    // 매칭 상태 변경과 같은 트랜잭션에서 알림함 기록과 푸시 발송 작업을 저장
+    // 매칭 요청 ID와 알림 유형으로 같은 알림의 중복 저장을 방지
+    private void publishMatchingNotification(Long matchRequestId, String type, String title, String body,
+                                             String targetType, String targetId, List<Long> recipientIds) {
+        var event = new NotificationEvent(NotificationCategory.MATCHING, type, matchRequestId.toString(),
+                title, body, targetType, targetId);
+        notificationService.publish(event, recipientIds);
     }
 
 
@@ -228,9 +256,14 @@ public class MatchingService {
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
         }
 
+        // 상대가 아직 확정하지 않았다면 내가 보낸 확정 요청도 거절로 종료할 수 있다.
+        boolean canRejectAfterRequestingConfirmation = myStatus == MatchStatus.FINAL_CONFIRMED
+                && otherStatus == MatchStatus.HEART;
+
         if(myStatus != MatchStatus.HEART
                 && myStatus != MatchStatus.RECOMMENDED
-                && !(myStatus == MatchStatus.NONE && otherStatus == MatchStatus.HEART)){
+                && !(myStatus == MatchStatus.NONE && otherStatus == MatchStatus.HEART)
+                && !canRejectAfterRequestingConfirmation){
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
         }
 

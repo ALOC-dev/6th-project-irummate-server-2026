@@ -112,6 +112,7 @@ public class SecurityConfig {
                         ).permitAll()
                         // 관리자 전용 API
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/matching/config").hasAnyRole("USER", "ADMIN")
                         // 일반 사용자 전용 API
                         .requestMatchers("/api/matching/**").hasRole("USER")
                         // 그 외의 나머지 모든 요청(anyRequest)은

@@ -10,6 +10,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentParticipantsReposit
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import jakarta.persistence.EntityManager;
@@ -34,8 +35,10 @@ class RecruitmentScheduleServiceTest {
     private final RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
     private final RecruitmentParticipantsRepository participants = mock(RecruitmentParticipantsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
+    private final RecruitmentNotificationService recruitmentNotifications = mock(RecruitmentNotificationService.class);
     private final RecruitmentService service = new RecruitmentService(recruitments, participants, users,
-            mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class));
+            mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")),
+            mock(RecruitmentChatRoomService.class), recruitmentNotifications, new HashIdsUtils("test-salt", "8"));
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(0);
     private final JsonMapper mapper = JsonMapper.builder().build();
 
@@ -106,7 +109,7 @@ class RecruitmentScheduleServiceTest {
         Recruitments recruitment = Recruitments.builder().id(11L).author(author()).title("모집글")
                 .category(RecruitmentCategory.MEAL).status(RecruitmentStatus.OPEN).visibility(RecruitmentVisibility.VISIBLE)
                 .activityAt(now.plusDays(1)).deadlineAt(now.plusDays(1).minusMinutes(30))
-                .nowParticipants(1).maxParticipants(3).build();
+                .activityReminded(true).nowParticipants(1).maxParticipants(3).build();
         when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
 
         var response = service.updateRecruitment(1L, 11L,
@@ -114,7 +117,13 @@ class RecruitmentScheduleServiceTest {
 
         assertEquals(now.plusHours(2), response.getActivityAt());
         assertEquals(now.plusMinutes(90), response.getDeadlineAt());
+        assertFalse(recruitment.isActivityReminded());
         verify(recruitments).flush();
+        verify(recruitmentNotifications).activityDetailsChanged(recruitment);
+
+        service.updateRecruitment(1L, 11L,
+                RecruitmentUpdateRequestDto.builder().title("새 제목").build());
+        verifyNoMoreInteractions(recruitmentNotifications);
     }
 
     private Users author() {
