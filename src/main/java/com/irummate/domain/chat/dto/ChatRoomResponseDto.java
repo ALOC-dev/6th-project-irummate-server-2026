@@ -27,6 +27,7 @@ public class ChatRoomResponseDto { //JSON 응답 Key 설정
     private Boolean canConfirm;
     private RecruitmentInfo recruitment;
 
-    public record RecruitmentInfo(Long recruitmentId, String title, RecruitmentCategory category, Integer participantCount) {
+    public record RecruitmentInfo(Long recruitmentId, String title, RecruitmentCategory category,
+                                  Integer participantCount, boolean hasBlockedParticipant) {
     }
 }

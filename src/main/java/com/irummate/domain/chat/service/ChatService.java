@@ -1,5 +1,6 @@
 package com.irummate.domain.chat.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.dto.ChatMemberReadCursor;
 import com.irummate.domain.chat.dto.ChatMessageResponseDto;
 import com.irummate.domain.chat.dto.ChatMessagesResponseDto;
@@ -15,6 +16,7 @@ import com.irummate.domain.chat.dto.ChatUnreadCountResponseDto;
 import com.irummate.domain.chat.entity.ChatMessage;
 import com.irummate.domain.chat.entity.ChatRoom;
 import com.irummate.domain.chat.entity.ChatRoomMember;
+import com.irummate.domain.chat.entity.ChatRoomStatus;
 import com.irummate.domain.chat.entity.ChatRoomType;
 import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomMemberRepository;
@@ -22,6 +24,8 @@ import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
@@ -29,13 +33,14 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
 import java.util.Comparator;
 import java.util.function.Function;
@@ -56,13 +61,20 @@ public class ChatService {
     private final UsersRepository usersRepository;
     private final HashIdsUtils hashIdsUtils;
     private final MatchRepository matchRepository;
+    private final NotificationService notifications;
+    private final UserBlockService userBlocks;
+    private final Clock clock;
+
+    @Value("${notification.push.enabled:false}")
+    private boolean chatPushEnabled;
 
     public ChatService(ChatRoomRepository chatRoomRepository,
                        ChatRoomAccessService chatRoomAccessService,
                        ChatRoomMemberRepository chatRoomMemberRepository,
                        ChatMessageRepository chatMessageRepository,
                        UsersRepository usersRepository,
-                       HashIdsUtils hashIdsUtils, MatchRepository matchRepository) {
+                       HashIdsUtils hashIdsUtils, MatchRepository matchRepository, NotificationService notifications,
+                       UserBlockService userBlocks, Clock clock) {
         this.chatRoomRepository = chatRoomRepository;
         this.chatRoomAccessService = chatRoomAccessService;
         this.chatRoomMemberRepository = chatRoomMemberRepository;
@@ -70,6 +82,9 @@ public class ChatService {
         this.usersRepository = usersRepository;
         this.hashIdsUtils = hashIdsUtils;
         this.matchRepository = matchRepository;
+        this.notifications = notifications;
+        this.userBlocks = userBlocks;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -100,13 +115,15 @@ public class ChatService {
                         ChatRoomUnreadCountDto::unreadCount
                 ));
 
+        LocalDateTime now = LocalDateTime.now(clock);
         List<ChatRoomResponseDto> rooms = roomItems.stream()
                 .map(room -> {
                     ChatRoomLastMessageDto lastMessage = lastMessageMap.get(room.roomId());
                     Long unreadCount = unreadCountMap.getOrDefault(room.roomId(), 0L);
                     boolean matchRoom = room.type() == ChatRoomType.MATCH;
                     var recruitment = matchRoom ? null : new ChatRoomResponseDto.RecruitmentInfo(
-                            room.recruitmentId(), room.recruitmentTitle(), room.recruitmentCategory(), room.participantCount());
+                            room.recruitmentId(), room.recruitmentTitle(), room.recruitmentCategory(), room.participantCount(),
+                            room.hasBlockedParticipant());
 
                     return new ChatRoomResponseDto(
                             room.roomId(),
@@ -117,7 +134,7 @@ public class ChatService {
                             lastMessage == null ? null : lastMessage.lastMessage(),
                             lastMessage == null ? null : lastMessage.lastMessageTime(),
                             unreadCount.intValue(),
-                            room.status(),
+                            room.status().effectiveAt(room.closeAt(), now),
                             matchRoom ? toCardStatus(room.myMatchStatus(), room.partnerMatchStatus()) : null,
                             matchRoom ? isConfirmedByMe(room.myMatchStatus()) : null,
                             matchRoom ? canConfirm(room.myMatchStatus(), room.partnerMatchStatus()) : null,
@@ -235,10 +252,22 @@ public class ChatService {
         chatRoomAccessService.requireCurrentMember(roomId, senderId);
         validateSendable(chatRoom);
 
+        boolean matchRoom = chatRoom.getType() == ChatRoomType.MATCH;
+        if (matchRoom) {
+            MatchRequests matchRequest = chatRoom.getMatchRequest();
+            userBlocks.validateNotBlocked(matchRequest.getUserLow().getId(), matchRequest.getUserHigh().getId());
+        }
+
         ChatMessage chatMessage = ChatMessage.create(chatRoom, sender, message.trim());
         ChatMessage savedMessage = chatMessageRepository.save(chatMessage);
+        if (chatPushEnabled) {
+            var recipients = chatRoomMemberRepository.findCurrentRecipientIds(roomId, senderId);
+            if (!recipients.isEmpty()) {
+                notifications.publish(NotificationEvent.chatMessage(savedMessage.getId(), roomId), recipients);
+            }
+        }
 
-        Boolean isRead = chatRoom.getType() == ChatRoomType.MATCH ? Boolean.FALSE : null;
+        Boolean isRead = matchRoom ? Boolean.FALSE : null;
         return ChatMessageResponseDto.from(savedMessage, hashIdsUtils.encode(senderId), isRead);
     }
 
@@ -313,8 +342,7 @@ public class ChatService {
     }
 
     private void validateSendable(ChatRoom chatRoom) {
-        if (chatRoom.isClosed() || (chatRoom.getCloseAt() != null
-                && !chatRoom.getCloseAt().isAfter(LocalDateTime.now(ZoneId.of("Asia/Seoul"))))) {
+        if (chatRoom.getStatus().effectiveAt(chatRoom.getCloseAt(), LocalDateTime.now(clock)) == ChatRoomStatus.CLOSED) {
             throw new BusinessException(ErrorCode.CHAT_ROOM_CLOSED);
         }
     }

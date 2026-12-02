@@ -1,0 +1,14 @@
+gradle.projectsEvaluated {
+    rootProject.tasks.named('test', Test).configure {
+        systemProperty 'spring.config.location', 'optional:file:build/chat-load/empty.properties'
+        systemProperty 'notification.push.enabled', System.getProperty('chat.load.push', 'false')
+        systemProperty 'chat.delivery.single-subscription', System.getProperty('chat.load.single', 'false')
+        systemProperty 'chat.load.enabled', 'true'
+        for (name in ['k6', 'label', 'users', 'seconds', 'repeats', 'scenarios', 'rates', 'single', 'compare']) {
+            def setting = System.getProperty("chat.load.${name}")
+            if (setting != null) {
+                systemProperty "chat.load.${name}", setting
+            }
+        }
+    }
+}

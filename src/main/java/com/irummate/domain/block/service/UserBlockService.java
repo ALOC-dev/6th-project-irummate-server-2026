@@ -73,13 +73,12 @@ public class UserBlockService {
         return userBlockRepository.existsByBlocker_IdAndBlocked_Id(blockerId, blockedId);
     }
 
-    // 공통 양방향 검사: 어느 한쪽이라도 차단했으면 true이다. 기존 기능에는 아직 미연동이다.
+    // 어느 한쪽이라도 차단했으면 true이다.
     public boolean isBlockedBetween(Long userA, Long userB) {
         validateIds(userA, userB);
         return userBlockRepository.existsBetween(userA, userB);
     }
 
-    // 향후 관심 요청·메시지 전송 전에 사용할 검증이다. 현재 기존 기능에서는 호출하지 않는다.
     public void validateNotBlocked(Long userA, Long userB) {
         if (isBlockedBetween(userA, userB)) {
             // 어느 방향으로 차단했는지 예외 메시지에 노출하지 않는다.

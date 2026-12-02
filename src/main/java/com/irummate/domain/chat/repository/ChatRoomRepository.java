@@ -79,6 +79,7 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
                     ELSE lowUser.profileImageUrl
                 END,
                 cr.status,
+                cr.closeAt,
                 CASE
                     WHEN lowUser.id = :userId THEN mr.userLowStatus
                     ELSE mr.userHighStatus
@@ -90,7 +91,13 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
                 recruitment.id,
                 recruitment.title,
                 recruitment.category,
-                recruitment.nowParticipants
+                recruitment.nowParticipants,
+                CASE WHEN recruitment.id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM ChatRoomMember participant
+                    JOIN UserBlock block ON block.blocked = participant.user
+                    WHERE participant.room = cr AND participant.leftAt IS NULL
+                      AND block.blocker.id = :userId
+                ) THEN true ELSE false END
             )
             FROM ChatRoomMember membership
             JOIN membership.room cr

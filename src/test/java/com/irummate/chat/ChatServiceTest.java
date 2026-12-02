@@ -15,6 +15,7 @@ import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
@@ -28,7 +29,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +67,12 @@ class ChatServiceTest {
     @Mock
     private HashIdsUtils hashIdsUtils;
 
+    @Mock
+    private NotificationService notifications;
+
+    @Mock
+    private Clock clock;
+
     @InjectMocks
     private ChatService chatService;
 
@@ -71,6 +80,7 @@ class ChatServiceTest {
     void getChatRoomsSortsByLastMessageTimeAndPlacesEmptyRoomsLast() {
         Long userId = 1L;
         givenActiveUser(userId);
+        givenTime(LocalDateTime.of(2026, 9, 24, 10, 0));
         List<ChatRoomListItemDto> roomItems = List.of(
                 partner(1L, 11L),
                 partner(4L, 14L),
@@ -98,6 +108,19 @@ class ChatServiceTest {
         assertThat(rooms)
                 .extracting(ChatRoomResponseDto::getRoomId)
                 .containsExactly(2L, 1L, 4L, 3L);
+    }
+
+    @Test
+    void recruitmentRoomListClosesAtTheExactDeadline() {
+        LocalDateTime now = LocalDateTime.of(2026, 9, 24, 10, 0);
+        givenTime(now);
+        givenActiveUser(1L);
+        when(chatRoomRepository.findRoomListItemsByUserId(1L)).thenReturn(List.of(
+                recruitmentRoom(2L, now), recruitmentRoom(1L, now.plusSeconds(1))));
+
+        assertThat(chatService.getChatRooms(1L).getRooms())
+                .extracting(ChatRoomResponseDto::getStatus)
+                .containsExactly(ChatRoomStatus.CLOSED, ChatRoomStatus.OPEN);
     }
 
     @Test
@@ -155,6 +178,7 @@ class ChatServiceTest {
         room.close();
         when(chatRoomRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(room));
         givenActiveUser(2L);
+        givenTime(LocalDateTime.of(2026, 9, 24, 10, 0));
 
         assertThatThrownBy(() -> chatService.sendMessage(7L, 2L, "hello"))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
@@ -188,9 +212,21 @@ class ChatServiceTest {
                 "partner-" + partnerId,
                 null,
                 ChatRoomStatus.OPEN,
+                null,
                 MatchStatus.HEART,
                 MatchStatus.HEART,
-                null, null, null, null
+                null, null, null, null, false
         );
+    }
+
+    private ChatRoomListItemDto recruitmentRoom(Long roomId, LocalDateTime closeAt) {
+        return new ChatRoomListItemDto(roomId, ChatRoomType.RECRUITMENT, null, null, null,
+                ChatRoomStatus.OPEN, closeAt, null, null, roomId, "Group room", null, 2, false);
+    }
+
+    private void givenTime(LocalDateTime time) {
+        ZoneId zone = ZoneId.of("Asia/Seoul");
+        when(clock.getZone()).thenReturn(zone);
+        when(clock.instant()).thenReturn(time.atZone(zone).toInstant());
     }
 }
