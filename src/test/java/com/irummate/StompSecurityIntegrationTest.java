@@ -1,5 +1,7 @@
 package com.irummate;
 
+import com.irummate.domain.block.service.UserBlockService;
+import com.irummate.domain.chat.entity.ChatRoomStatus;
 import com.irummate.domain.chat.entity.ChatRoomType;
 import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.notification.repository.PushJobRepository;
@@ -8,6 +10,8 @@ import com.irummate.domain.recruitment.dto.RecruitmentParticipantRemoveRequestDt
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
 import com.irummate.domain.recruitment.service.RecruitmentService;
+import com.irummate.global.exception.BusinessException;
+import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.security.AccessTokenAuthenticationService;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
@@ -64,6 +68,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @Autowired PushJobRepository pushJobs;
     @Autowired TransactionTemplate transactions;
     @Autowired ChatDelivery chatDelivery;
+    @Autowired UserBlockService userBlocks;
     private final List<WebSocketStompClient> clients = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
 
@@ -112,6 +117,106 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     }
 
     @Test
+    void matchBlockRejectsBothSendersWithoutSavingOrQueuingPush() throws Exception {
+        registerPushDevice(aliceSession, "alice-device");
+        registerPushDevice(bobSession, "bob-device");
+        var alice = connect(access(ALICE, aliceSession));
+        var bob = connect(access(BOB, bobSession));
+        var aliceErrors = subscribe(alice, ALICE, "/user/queue/chat-errors");
+        var bobErrors = subscribe(bob, BOB, "/user/queue/chat-errors");
+        var bobEvents = subscribe(bob, BOB, "/user/queue/chat-events");
+
+        userBlocks.block(ALICE, BOB);
+        ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        try {
+            sendChat(alice, "blocked sender alice");
+            assertThat(aliceErrors.poll(5, TimeUnit.SECONDS)).contains("USER_BLOCKED");
+            sendChat(bob, "blocked sender bob");
+            assertThat(bobErrors.poll(5, TimeUnit.SECONDS)).contains("USER_BLOCKED");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
+            assertThat(bobEvents).isEmpty();
+
+            userBlocks.unblock(ALICE, BOB);
+            sendChat(alice, "after unblock");
+            assertThat(bobEvents.poll(5, TimeUnit.SECONDS)).contains("after unblock");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isEqualTo(1);
+        } finally {
+            ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+        }
+    }
+
+    @Test
+    void blockedUserCanJoinExistingRecruitmentRoomAndTheFlagIsPrivate() throws Exception {
+        long recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
+                .category(RecruitmentCategory.MEAL).title("Block policy test").maxParticipants(2)
+                .activityAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1)).build()).getRecruitmentId();
+        recruitmentParticipation.joinRecruitment(OUTSIDER, recruitmentId);
+        long groupRoom = chatService.getChatRooms(ALICE).getRooms().stream()
+                .filter(room -> room.getType() == ChatRoomType.RECRUITMENT).findFirst().orElseThrow().getRoomId();
+        userBlocks.block(ALICE, BOB);
+
+        String aliceToken = access(ALICE, aliceSession);
+        String bobToken = access(BOB, bobSession);
+        String otherToken = access(OUTSIDER, outsiderSession);
+        assertThat(hasBlockedParticipant(aliceToken, groupRoom)).isFalse();
+        var alice = connect(aliceToken);
+        var aliceEvents = subscribe(alice, ALICE, "/user/queue/chat-events");
+
+        assertThat(request("POST", "/api/recruitments/" + recruitmentId + "/participants", bobToken, null).statusCode())
+                .isEqualTo(200);
+        assertThat(hasBlockedParticipant(aliceToken, groupRoom)).isTrue();
+        assertThat(hasBlockedParticipant(bobToken, groupRoom)).isFalse();
+        assertThat(hasBlockedParticipant(otherToken, groupRoom)).isFalse();
+        var history = request("GET", "/api/chat/rooms/" + groupRoom + "/messages", aliceToken, null);
+        assertThat(history.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(history.body()).path("data").has("hasBlockedParticipant")).isFalse();
+
+        var bob = connect(access(BOB, bobSession));
+        var other = connect(access(OUTSIDER, outsiderSession));
+        var otherEvents = subscribe(other, OUTSIDER, "/user/queue/chat-events");
+        registerPushDevice(aliceSession, "alice-group-device");
+        registerPushDevice(outsiderSession, "other-group-device");
+        ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        try {
+            bob.session.send(chatHeaders(), ("{\"roomId\":" + groupRoom + ",\"message\":\"group update\"}")
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThat(aliceEvents.poll(5, TimeUnit.SECONDS)).contains("group update");
+            assertThat(otherEvents.poll(5, TimeUnit.SECONDS)).contains("group update");
+            assertThat(chatService.getTotalUnreadCountValue(ALICE)).isEqualTo(1);
+            assertThat(jdbc.queryForList("SELECT recipient_id FROM push_jobs", Long.class))
+                    .containsExactlyInAnyOrder(ALICE, OUTSIDER);
+        } finally {
+            ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+        }
+
+        recruitmentParticipation.leaveRecruitment(BOB, recruitmentId);
+        assertThat(hasBlockedParticipant(aliceToken, groupRoom)).isFalse();
+
+        jdbc.update("UPDATE chat_rooms SET close_at = ? WHERE id = ?",
+                LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusSeconds(1), groupRoom);
+        assertThat(chatService.getChatRooms(ALICE).getRooms().stream()
+                .filter(room -> room.getRoomId().equals(groupRoom)).findFirst().orElseThrow().getStatus())
+                .isEqualTo(ChatRoomStatus.CLOSED);
+        assertThatThrownBy(() -> chatService.sendMessage(groupRoom, ALICE, "after expiry"))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.CHAT_ROOM_CLOSED));
+    }
+
+    private boolean hasBlockedParticipant(String token, long groupRoom) throws Exception {
+        var response = request("GET", "/api/chat/rooms", token, null);
+        assertThat(response.statusCode()).isEqualTo(200);
+        for (var room : json.readTree(response.body()).path("data").path("rooms")) {
+            if (room.path("roomId").asLong() == groupRoom) {
+                var flag = room.path("recruitment").path("hasBlockedParticipant");
+                assertThat(flag.isBoolean()).isTrue();
+                return flag.asBoolean();
+            }
+        }
+        throw new AssertionError("Recruitment chat room missing from the response: " + groupRoom);
+    }
+
+    @Test
     void webSocketAuthenticationLoadsSessionAndAccountInOneSelect() {
         var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.setStatisticsEnabled(true);
@@ -135,8 +240,12 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
                     connection.session.disconnect();
                 } catch (MessageDeliveryException exception) {
                     // The broker can close the socket between the connection check and DISCONNECT.
-                    if (!(exception.getCause() instanceof IllegalStateException cause)
-                            || !"Message will not be sent because the WebSocket session has been closed".equals(cause.getMessage())) {
+                    if (!(exception.getCause() instanceof IllegalStateException cause) || cause.getMessage() == null) {
+                        throw exception;
+                    }
+                    String message = cause.getMessage();
+                    if (!message.equals("Message will not be sent because the WebSocket session has been closed")
+                            && !message.endsWith("may be called on a closed session")) {
                         throw exception;
                     }
                 }

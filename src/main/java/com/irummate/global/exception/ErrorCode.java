@@ -47,7 +47,7 @@ public enum ErrorCode {
     SURVEY_REQUIRED(HttpStatus.FORBIDDEN, "설문 작성이 필요합니다."),
     NOT_CHAT_PARTICIPANT(HttpStatus.FORBIDDEN, "해당 채팅방의 참여자가 아닙니다."),
     NOT_MATCH_PARTICIPANT(HttpStatus.FORBIDDEN, "해당 매칭의 당사자가 아닙니다."),
-    CHAT_ROOM_CLOSED(HttpStatus.FORBIDDEN, "상대방이 나가서 대화를 보낼 수 없는 채팅방입니다."),
+    CHAT_ROOM_CLOSED(HttpStatus.FORBIDDEN, "종료된 채팅방에는 메시지를 보낼 수 없습니다."),
     MATCH_NOT_OPEN(HttpStatus.FORBIDDEN, "오늘은 매칭 가능 날짜가 아닙니다."),
     SURVEY_NOT_OPEN(HttpStatus.FORBIDDEN, "오늘은 설문 가능 날짜가 아닙니다."),
     ADMIN_CERTIFICATION_NOT_ALLOWED(HttpStatus.FORBIDDEN, "관리자 계정은 인증 요청을 생성할 수 없습니다."),
