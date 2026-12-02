@@ -9,6 +9,7 @@ import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -33,12 +34,18 @@ public class ChatDelivery {
     private final UsersRepository users;
     private final SimpMessagingTemplate messaging;
 
+    @Value("${chat.delivery.single-subscription:false}")
+    private volatile boolean singleSubscription;
+
     @Transactional
     public void publishMessage(Long roomId, Long senderId, ChatMessageResponseDto message) {
+        boolean combineNotifications = singleSubscription;
         List<ChatSocketSessions.Socket> recipients = lockRoomAndFindRecipients(roomId);
         ChatMessageEventDto event = ChatMessageEventDto.from(roomId, message);
         for (var socket : recipients) {
-            send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE, event);
+            if (!combineNotifications || senderId.equals(socket.principal().getUserId())) {
+                send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE, event);
+            }
         }
 
         var otherSockets = recipients.stream().filter(socket -> !senderId.equals(socket.principal().getUserId())).toList();
@@ -54,7 +61,12 @@ public class ChatDelivery {
                     sender.getProfileImageUrl(), message.getMessage(), message.getCreatedAt(),
                     count == null ? 0 : count.getUnreadCount().intValue(),
                     count == null ? 0 : count.getTotalUnreadCount().intValue());
-            send(socket, roomId, ChatSocketSessions.NOTIFICATIONS_QUEUE, notification);
+            if (combineNotifications) {
+                send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE,
+                        ChatMessageEventDto.from(roomId, message, notification));
+            } else {
+                send(socket, roomId, ChatSocketSessions.NOTIFICATIONS_QUEUE, notification);
+            }
         }
     }
 

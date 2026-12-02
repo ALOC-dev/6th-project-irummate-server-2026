@@ -89,7 +89,7 @@ public class PushJobRepository {
     }
 
     public Map<Long, String> eligibleDevices(Collection<Long> ids, UUID lease) {
-        // 발송 직전에 세션과 최근 푸시 설정을 다시 확인한다.
+        // 발송 직전에 세션, 푸시 설정 및 채팅방 멤버십을 다시 확인한다.
         return jdbc.sql("""
                 SELECT j.id, d.fcm_token FROM push_jobs j
                 JOIN push_devices d ON d.installation_id = j.installation_id AND d.login_session_id = j.login_session_id
@@ -101,6 +101,11 @@ public class PushJobRepository {
                   AND d.disabled_at IS NULL AND s.revoked_at IS NULL
                   AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
                   AND %s
+                  AND (j.category <> 'CHAT' OR EXISTS (
+                      SELECT 1 FROM chat_room_members m
+                      WHERE m.user_id = j.recipient_id AND m.left_at IS NULL
+                        AND m.room_id::text = j.payload #>> '{data,targetId}'
+                  ))
                 """.formatted(ALLOWS_PUSH.formatted("j.category"))).param("ids", ids).param("lease", lease)
                 .query((row, index) -> Map.entry(row.getLong("id"), row.getString("fcm_token"))).list()
                 .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
