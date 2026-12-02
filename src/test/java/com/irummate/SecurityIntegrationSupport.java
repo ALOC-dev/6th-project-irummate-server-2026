@@ -2,6 +2,7 @@ package com.irummate;
 
 import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.chatbot.init.DormitoryFaqSeeder;
+import com.irummate.domain.calendar.service.CalendarEventExtractionService;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
 import com.openai.client.OpenAIClient;
@@ -40,7 +41,8 @@ import java.util.UUID;
         "hashids.salt=irummate-test-salt", "hashids.minlength=8",
         "kakao.client-id=test-client", "kakao.client-secret=test-secret",
         "kakao.redirect-uri=http://localhost/api/auth/kakao/callback", "kakao.admin-key=test-admin-key",
-        "cloud.aws.region=ap-northeast-2", "cloud.aws.s3.bucket=irummate-test-bucket"
+        "cloud.aws.region=ap-northeast-2", "cloud.aws.s3.bucket=irummate-test-bucket",
+        "certification.upload-url.rate-limit.window=5m", "certification.upload-url.rate-limit.max-requests=5"
 })
 abstract class SecurityIntegrationSupport {
     static final String SECRET = "irummate-test-secret-key-with-at-least-32-bytes";
@@ -53,6 +55,7 @@ abstract class SecurityIntegrationSupport {
     // 보안 테스트의 빈 DB에서 FAQ 초기 적재와 OpenAI 호출을 막는다.
     @MockitoBean DormitoryFaqSeeder dormitoryFaqSeeder;
     @MockitoBean OpenAIClient openAIClient;
+    @MockitoBean CalendarEventExtractionService calendarEventExtractionService;
     @Autowired JdbcTemplate jdbc;
     @Autowired ChatService chatService;
     @Autowired JwtTokenProvider tokens;

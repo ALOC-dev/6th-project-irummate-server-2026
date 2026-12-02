@@ -13,6 +13,13 @@ import java.util.List;
 public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, Long> {
     boolean existsByRoom_IdAndUser_IdAndLeftAtIsNull(Long roomId, Long userId);
 
+    @Query("""
+            SELECT membership.user.id FROM ChatRoomMember membership
+            WHERE membership.room.id = :roomId AND membership.leftAt IS NULL
+              AND membership.user.id <> :senderId
+            """)
+    List<Long> findCurrentRecipientIds(@Param("roomId") Long roomId, @Param("senderId") Long senderId);
+
     @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE ChatRoomMember membership SET membership.leftAt = :leftAt

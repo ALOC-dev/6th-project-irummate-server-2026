@@ -1,33 +1,23 @@
-# 이룸매이트 매칭·모집 게시판 통합 채팅 고도화 상세 설계서
+# 이룸메이트 매칭·모집 채팅 설계
 
-> **문서 목적**: Codex가 이 문서를 참조해 기존 `MATCH` 1:1 채팅을 망가뜨리지 않으면서, 모집 게시판(`RECRUITMENT`)의 단체채팅을 단계적으로 구현하기 위한 설계·정책·검증 기준.
->
-> **대상 저장소**: https://github.com/ALOC-dev/6th-project-irummate-server-2026 (`test` 브랜치)
->
-> **코드 확인 기준**: 2026-11-19에 확인한 `test` 커밋 `610e76c7db31081dfa4a7e6e676511190e28d34f`. **Codex 작업 시작 시 반드시 `test` 최신 HEAD 및 실제 소스·DB 스키마를 다시 확인할 것.** 이후 병합으로 내용이 달라졌다면 실제 코드를 우선하고 차이를 보고할 것.
->
-> **범례**: ✅ **확정 정책** / 🛠️ **권장 구현** / ⚠️ **구현 전 확인·프론트 협의 항목**. 권고 사항을 이미 확정된 API 계약처럼 취급하지 말 것.
+매칭 1:1 방과 모집 단체방이 공유하는 멤버십, 읽음 커서, 접근 권한, 이벤트 전달 규칙을 정리한다.
+
+[앱 연동과 실기기 확인](chat-push-app-integration.md) · [채팅과 FCM 성능 측정](chat-performance.md)
+
+2026-11-19에 확인한 `test` 커밋 `610e76c7db31081dfa4a7e6e676511190e28d34f`의 구현 전 상태는 §1.2에 기록했다. ✅는 확정 정책, 🛠️는 권장 구현, ⚠️는 확인·협의 항목이다.
 
 ---
 
-## 0. 요약: 반드시 지켜야 할 불변 조건
+## 0. 설계 요약
 
-1. ✅ 기존 상호 HEART → MATCH 1:1 채팅 생성 → 최종 확정에 따른 **다른 MATCH 채팅방 종료** 흐름을 유지한다. RECRUITMENT 방은 매칭 확정으로 종료되지 않는다.
-2. ✅ 모든 채팅의 실질적인 참여 여부·REST 접근·WebSocket 수신 권한·unread 기준은 **`ChatRoomMember`** 가 된다. `MatchRequests` 또는 `RecruitmentParticipants`는 채팅 권한의 직접적인 대체 기준이 아니다.
-3. ✅ 채팅방 구분은 당분간 `ChatRoom.type = MATCH | RECRUITMENT` 하나로 충분하다. 별도 `DIRECT/GROUP` 중복 필드는 만들지 않는다.
-4. ✅ 단체방은 모집 게시글과 **1:1 연결**한다. 게시글 생성 트랜잭션에서 채팅방과 HOST 멤버를 함께 생성한다. JOINED 참가자 추가·LEFT 탈퇴·REMOVED 강퇴 시 멤버 상태를 함께 변경한다.
-5. ✅ 읽음의 영속 상태는 `ChatRoomMember.lastReadMessageId`이고, `ChatMessage.isRead`는 새 읽음 로직의 기준으로 사용하지 않는다. 기존 `MESSAGE` / `READ` WebSocket 이벤트 개념을 유지한다.
-6. ✅ 채팅방은 사용자가 **ACTIVE + USER + 해당 방의 현재 멤버(`leftAt IS NULL`)** 일 때 접근할 수 있다. 단, `CLOSED` 방은 현재 멤버가 기존 메시지를 읽을 수 있고 전송만 불가하다. ADMIN은 일반 사용자 채팅에 접근하지 못한다. 기숙사 인증/필수정보/설문 완료 여부를 채팅 권한에 추가하지 않는다.
-7. ✅ 모집 게시판의 `CLOSED`는 **모집 마감**이지 채팅 종료가 아니다. `ENDED`는 현재 코드상 **활동 시작 시점에 게시판을 종료**한 상태를 뜻한다.
-8. ✅ RECRUITMENT 채팅은 **활동 시작 시각(`activityAt`) + 3일(72시간)** 에 자동 종료한다. `CANCELLED`는 채팅 즉시 종료. 종료 후 기존 메시지 열람 가능, 메시지 전송 불가.
-9. ✅ 새로 참가한 사람은 이전 대화 **열람 가능**하지만, 참여 시점 이전 메시지를 unread에 넣지 않는다. 따라서 `lastReadMessageId`를 가입 시점의 마지막 메시지 ID로 초기화한다.
-10. ✅ 사용자가 모집을 탈퇴하거나 강퇴되면 더는 그 방의 REST 메시지를 조회하거나 WebSocket으로 새 메시지를 받을 수 없어야 한다. **SUBSCRIBE 시점 검증만으로는 강퇴 후 기존 구독을 차단하지 못한다.**
-11. ✅ 읽음 커서 업데이트는 중복·역순 요청에도 **뒤로 후퇴하지 않는 단조 증가** 연산이어야 한다.
-12. 🛠️ 메시지 이벤트의 실시간 전송 방식은 기존 Topic을 무조건 유지하는 것보다 **강퇴 후 수신 차단이 보장되는 방식**을 우선한다(§7 참조). 프론트 WebSocket 구독 계약 변경 가능성이 있다.
+- **방과 멤버십.** `ChatRoom.type`으로 `MATCH`와 `RECRUITMENT`를 구분한다. 모집글과 모집 채팅방은 1:1로 연결하고, 참가·탈퇴·강퇴와 채팅 멤버십을 같은 트랜잭션에서 갱신한다. [도메인 구조](#2-도메인-구조-및-db-설계)
+- **방 종료.** 매칭 최종 확정은 다른 MATCH 방에만 영향을 준다. 모집 마감 중에는 모집방을 유지하고, 게시글이 취소되거나 활동 시작 후 72시간이 지나면 채팅 전송을 종료한다. [생명주기](#3-모집-게시판과-채팅방-생명주기)
+- **접근과 읽음.** `ChatRoomMember`가 접근 권한과 사용자별 읽음 위치의 기준이다. 탈퇴·강퇴된 사용자는 해당 방에 접근할 수 없으며, 신규 참가자의 미읽음은 가입 이후 메시지부터 계산한다. [접근 권한](#4-채팅-접근-및-권한-모델) · [읽음 커서](#5-사용자별-읽음-커서와-unread)
+- **이벤트 전달.** 커밋 후 현재 멤버의 유효 연결에 개인 채널로 이벤트를 보낸다. 기존 연결도 강퇴 후 해당 방 이벤트가 차단돼야 한다. [WebSocket 전달](#73-두-방-유형의-개인-채널-전달)
 
 ---
 
-## 1. 배경, 범위 및 현재 코드 현황
+## 1. 배경과 범위
 
 ### 1.1 목적
 
@@ -36,9 +26,9 @@
 - 한 벌의 메시지/멤버/읽음/권한 로직으로 두 유형을 처리한다.
 - 조회 성능과 읽음 이벤트의 기존 동작을 가능한 한 유지한다.
 
-### 1.2 현재 구현(코드 스냅샷)
+### 1.2 통합 전 코드 스냅샷
 
-| 영역 | 현재 확인한 사실 | 영향 |
+| 영역 | 통합 전 동작 | 통합 시 고려 사항 |
 |---|---|---|
 | `ChatRoom` | `matchRequest`가 `@OneToOne` + `nullable=false` + `unique=true` | RECRUITMENT 방 생성 불가. nullable 및 새 연결 필요 |
 | `ChatRoomRepository` | `MatchRequests.userLow/userHigh`로 참여자/상대방을 조회 | 모든 참여자 판단을 멤버 기반으로 바꿀 것 |
@@ -135,7 +125,7 @@ UNIQUE(room_id, user_id)
 
 - ✅ 새 unread 계산에서 `isRead`는 사용하지 않는다.
 - 🛠️ 기존 `isRead` 경로는 멤버 읽음 커서와 프론트 호환 동작을 검증한 뒤 정리한다.
-- ⚠️ 현재 `ChatMessageResponseDto.isRead`는 1:1 의미를 담고 있다. 공통 DTO에서 그대로 유지할 경우 의미가 애매해진다. `MATCH`용 읽음 표시를 상대방 커서로 **계산해서 제공**할지, 신규 응답 필드로 대체할지 프론트 계약을 정해야 한다(§8).
+- 메시지 응답의 `isRead` 계약은 §6.3을 참고한다.
 - 🛠️ 권장 인덱스: `chat_messages(room_id,id)` (과거 메시지 조회·최종 메시지·unread 커서 필터에 공통 사용). 기존 PK/인덱스와 중복 여부 확인.
 
 ---
@@ -287,25 +277,11 @@ WHERE member.room_id = :roomId
 
 ### 5.3 읽음 API의 저장 기준
 
-현재 REST API를 재사용한다.
+1. 서버는 요청 사용자의 방 접근 권한과 `lastReadMessageId`가 해당 방의 양수 메시지 ID인지 확인한다.
+2. 읽음 커서를 조건부 UPDATE로 **원자적·단조 증가**시킨다. 현재 위치가 150이라면 140이나 150을 다시 보내도 성공으로 응답하고 위치를 유지한다.
+3. 커서가 전진한 경우 커밋 후 `READ` 이벤트를 발행한다.
 
-```http
-PATCH /api/chat/rooms/{roomId}/read
-Content-Type: application/json
-Authorization: Bearer ...
-
-{
-  "lastReadMessageId": 150
-}
-```
-
-- ✅ REST에서 DB 저장 → WebSocket READ 이벤트 전송이라는 기존 패턴을 유지한다. WebSocket `/app/chat/read` 송신 API를 새로 만들 필요는 없다.
-- 🛠️ 프론트가 **실제로 화면에서 확인한 마지막 메시지 ID**를 보내도록 제안한다. 단순히 서버의 최신 메시지를 알아서 읽음 처리하면, 화면에 보지 못한 메시지가 읽음으로 처리될 수 있다.
-- 🛠️ 본인 방의 존재/현재 멤버/USER·ACTIVE, 메시지 방 소속, 정상적인 메시지 ID(양수) 검증.
-- 🛠️ 읽음 커서는 조건부 UPDATE로 **원자적·단조 증가**시킨다. 이미 150인데 140을 보내거나 중복 150이면 무변경 처리. 트랜잭션 경쟁 때문에 후퇴해서는 안 된다.
-- 🛠️ 실제 갱신이 발생하면 READ 이벤트를 전송한다. 중복 요청을 성공(멱등)으로 처리하고, 변경이 없으면 불필요한 READ 이벤트를 생략할 수 있다.
-- 출시 전 전환 기준으로 `PATCH /read`에는 `lastReadMessageId` 본문이 필요하다. 프론트도 화면에서 확인한 마지막 메시지 ID를 보내도록 맞춘다.
-- 같은 방의 메시지 저장은 채팅방 행 잠금으로 직렬화한다. 가입 연동 시에도 마지막 메시지 ID를 읽기 전에 같은 잠금을 사용해 가입 시점의 읽음 경계를 확보한다.
+같은 방의 메시지 저장은 채팅방 행 잠금으로 직렬화한다. 참가 시에도 같은 잠금을 잡은 뒤 마지막 메시지 ID를 읽어 가입 시점의 읽음 경계를 확보한다. [읽음 요청과 화면 반영](chat-push-app-integration.md#읽음-처리)
 
 **조건부 업데이트 예시**(메시지 방 소속 검증은 먼저 수행):
 
@@ -325,64 +301,31 @@ WHERE room_id = :roomId
 
 ### 5.5 읽음 이벤트/표시
 
-기존 `ChatReadEventDto`: `type=READ`, `roomId`, `readerId`, `lastReadMessageId` 개념 유지.
-
-- READ 이벤트는 **다른 참가자 및 읽은 사용자 자신의 다른 기기**가 UI 상태를 동기화하는 데 이용 가능.
-- 클라이언트는 방·사용자별로 받은 READ 이벤트 중 가장 큰 `lastReadMessageId`를 적용한다.
-- 1:1에서는 **상대방 커서**와 특정 메시지 ID를 비교하면 '상대방이 읽었는가'를 계산할 수 있다.
-- 단체방에서는 단일 `isRead`를 `readByAll`과 혼동하지 않는다. 필요하면 `readByCount`, `readByOthersCount`, 참가자별 READ 커서 기반으로 확장하되 초기 MVP에서 구현을 강제하지 않는다.
-- 이벤트 발행 위치는 트랜잭션 커밋 후를 권장한다(실패 롤백된 읽음 상태를 브로드캐스트하지 않도록).
+`READ`는 `roomId`, `readerId`, `lastReadMessageId`를 현재 방 멤버의 유효 세션에 전달한다. 다른 참가자와 읽은 사용자의 다른 기기가 같은 읽음 위치를 적용할 수 있다. 단체방 전체의 읽음 여부나 인원 수를 표시하려면 별도의 응답 계약이 필요하다. [앱의 읽음 이벤트 처리](chat-push-app-integration.md#읽음-처리)
 
 ---
 
 ## 6. REST API/DTO 계약
 
-### 6.1 기존 엔드포인트 유지
+### 6.1 API 목록
 
-| Endpoint | 변경 포인트 |
-|---|---|
-| `GET /api/chat/rooms` | MATCH·RECRUITMENT 통합 조회; 멤버 기준; 최신 메시지순 정렬 유지; 방별 unread 포함 |
-| `GET /api/chat/rooms/{roomId}/messages?cursor=&size=` | 멤버 권한 기반; CLOSE 상태에서는 과거 메시지 조회 허용; 페이징 기존 동작 유지 |
-| `PATCH /api/chat/rooms/{roomId}/read` | `lastReadMessageId` 입력 검토; 멤버 커서 갱신; WebSocket READ 이벤트 유지 |
-| `GET /api/chat/unread-count` | 활성 멤버의 모든 방에 대한 사용자별 unread 합 |
-| STOMP `/app/chat/send` | 현재 방 멤버만 전송; OPEN/closeAt 검증; 기존 500자 제한 등 유지 |
+REST 및 STOMP 경로는 [README 채팅 API](../README.md#채팅-apichat)에서 확인한다. 앱에서 조회·읽음 요청을 보내는 시점은 [앱 연동 문서](chat-push-app-integration.md)에 정리한다.
 
 ### 6.2 채팅방 목록 응답
 
-현재 `ChatRoomResponseDto`는 `partnerId/name/profileImageUrl`, `matchStatus`, `confirmedByMe`, `canConfirm` 등 MATCH 전용이다. 통합할 때는 공통 필드와 유형별 필드의 의미를 분명히 한다.
+채팅방 목록은 최신 메시지순으로 정렬한다. 앱은 `type`으로 방을 구분한다. [채팅방 목록 DTO](../src/main/java/com/irummate/domain/chat/dto/ChatRoomResponseDto.java)
 
-**권장 DTO 구조(예시이며 프론트 협의 전 확정 계약 아님)**:
+| 구분 | 필드 |
+|---|---|
+| 공통 | `roomId`, `type`, `status`, `lastMessage`, `lastMessageTime`, `unreadCount` |
+| `MATCH` | 상대방 공개 ID·이름·프로필 이미지와 `matchStatus`, `confirmedByMe`, `canConfirm` |
+| `RECRUITMENT` | `recruitment` 객체의 `recruitmentId`, `title`, `category`, `participantCount` |
 
-```json
-{
-  "roomId": 123,
-  "type": "RECRUITMENT",
-  "status": "OPEN",
-  "lastMessage": "18시에 만나요",
-  "lastMessageTime": "2026-11-20T17:30:00",
-  "unreadCount": 2,
-  "recruitment": {
-    "recruitmentId": 45,
-    "title": "저녁 밥 친구 구해요",
-    "category": "...",
-    "participantCount": 4
-  },
-  "match": null
-}
-```
-
-- 기존 MATCH 데이터에 대해서는 이전 프론트가 사용하던 상대방 정보·확정 가능 여부 등을 잃지 않아야 한다.
-- 새 RECRUITMENT 데이터에는 게시글 ID, 제목, 유형, 참가자 수 등 그룹 리스트용 최소 필드가 필요하다.
-- ⚠️ `recruitmentId`와 사용자 공개 ID는 **실제 프로젝트 API에서 사용 중인 ID 계약**을 그대로 확인해 유지한다. 현재 일부 사용자 ID는 Hashids, 인증 관련 기능은 UUID 도입 중이므로 무단 일괄 변경하지 않는다.
-- 🛠️ 가독성을 위해 공통 응답 안에 `match`/`recruitment` 전용 객체를 분리하거나 타입별 DTO를 사용할 수 있다. 하나의 DTO에 상호 배타적인 값 수십 개를 평면으로 추가하는 방식은 피한다.
-- 🛠️ 별도 `GET /rooms/{roomId}` 방 상세나 모집글 상세의 `chatRoomId` 연결 필드가 필요할 수 있다. 프론트 연동 요구를 먼저 확인하고 최소 변경으로 결정한다.
+방 상세 API나 모집글 상세의 `chatRoomId` 연결이 추가로 필요해지면, 기존 공개 ID 계약을 기준으로 범위를 결정한다.
 
 ### 6.3 메시지 응답의 `isRead`
 
-- 현 `ChatMessageResponseDto.isRead`는 메시지 전역 Boolean에 직접 의존한다.
-- ✅ 단체방의 공통 `isRead`를 DB의 단일 값으로 계산하지 않는다.
-- 🛠️ MATCH의 기존 읽음 체크 UI가 꼭 필요하면, 메세지 송신자 기준 상대방 멤버의 `lastReadMessageId`와 비교해서 **동일한 사용자 체감 동작**을 유지한다.
-- ⚠️ 단체방에는 `isRead`를 null/미제공하거나 읽은 멤버 수 기반 새 필드를 둔다. **기존 프론트가 Boolean을 필수로 가정하는지 확인**하고 버전/응답 계약을 조정한다.
+1:1 방의 메시지 조회에서 `isRead`는 그 메시지를 받은 사용자의 커서와 메시지 ID를 비교해 계산한다. 내가 보낸 메시지에는 상대 커서, 내가 받은 메시지에는 내 커서를 사용한다. 모집방에서는 `isRead`가 `null`이다. [메시지 조회 코드](../src/main/java/com/irummate/domain/chat/service/ChatService.java)
 
 ---
 
@@ -395,9 +338,9 @@ WHERE room_id = :roomId
 - 상대 사용자 1명만 찾는 `getPartnerId()` 전제는 제거.
 - `ChatRoomMember` 현재 멤버를 이용해 개인 unread/알림 전송 대상을 구한다.
 
-### 7.2 **중요: 기존 Topic을 그대로 쓰면 강퇴한 사람에게 내용이 노출될 수 있음**
+### 7.2 방 Topic의 강퇴 처리 한계
 
-현재 Spring SimpleBroker는 SUBSCRIBE를 허용한 이후 **멤버가 `LEFT/REMOVED`로 변해도 자동으로 구독을 취소하지 않는다.**
+통합 전에 사용하던 방 Topic은 SUBSCRIBE 이후 멤버가 `LEFT/REMOVED`로 바뀌어도 자동으로 구독이 취소되지 않았다.
 
 ```
 A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
@@ -405,15 +348,23 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 → A가 새 메시지를 받을 위험
 ```
 
-프론트의 자발적 `unsubscribe`나 다음 재접속 시 재인증만 믿으면 안 된다.
+개인 채널 방식에서는 브로커에 발행하기 전에 서버가 현재 수신자를 다시 확인한다.
 
 ### 7.3 두 방 유형의 개인 채널 전달
 
-`MATCH`와 `RECRUITMENT`는 `/user/queue/chat-events`에서 `MESSAGE`·`READ`를, `/user/queue/chat-notifications`에서 개인 알림을 받는다. 연결마다 채널을 한 번 구독하고 이벤트의 `roomId`로 방을 구분한다.
+매칭방과 모집방은 동일한 개인 채널을 사용한다. 구독 주소와 화면별 동작은 [앱 연동 문서](chat-push-app-integration.md#stomp-구독과-읽음-동기화)에서 확인한다.
 
 1. 메시지 저장 또는 읽음 갱신이 커밋되면 현재 멤버와 유효한 수신 세션을 일괄 조회한다.
 2. 각 세션의 개인 채널로 이벤트를 보낸다. 발신자의 다른 기기에도 메시지를 전달하고, 개인 알림에서는 발신자를 제외한다.
 3. 단일 WebSocket 서버에서 강퇴·탈퇴로 권한이 취소된 연결은 소켓으로 내보내기 전 대기 중인 이벤트도 거른다.
+
+#### FCM 추가 후 두 구독을 유지한 이유
+
+**기존 두 구독을 기본으로 유지한다.** `chat-events`로 `MESSAGE`를 먼저 보내면 미읽음 집계가 지연돼도 앱이 메시지를 바로 반영할 수 있다. 집계 결과는 `chat-notifications`로 전달하므로 기존 앱 계약도 이어갈 수 있다.
+
+실험한 단일 구독안은 메시지와 미읽음 개수를 한 프레임에 담는다. 프레임 수는 줄지만 메시지 발행 전에 미읽음 집계를 완료해야 하고, 앱도 새 이벤트 형태를 읽도록 전환해야 한다. 테스트에서 지연 개선은 조건마다 달랐다. 실험 설정 `chat.delivery.single-subscription`의 기본값은 `false`다. [성능 측정](chat-performance.md#메시지와-미읽음-수신-결과)
+
+FCM을 켜면 메시지 저장 트랜잭션에서 푸시 작업을 등록하고, 실제 발송은 커밋 후 별도 발송기가 처리한다. 푸시 수신 설정을 끈 사용자도 연결 중에는 WebSocket으로 메시지와 미읽음 갱신을 받을 수 있다. [앱 상태별 알림 표시](chat-push-app-integration.md#앱-상태별-알림-표시)
 
 ### 7.4 WebSocket 권한
 
@@ -425,10 +376,8 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 
 ### 7.5 개인 알림·unread 이벤트
 
-- 개인 알림은 발신자를 제외한 현재 멤버의 유효 세션에 전송한다.
 - 발신자 이외 수신자는 각자 다른 `lastReadMessageId`를 가지므로, 개인 `unreadCount`, `totalUnreadCount`는 **각 수신자 기준으로** 계산한다.
 - 여러 수신자의 카운트를 이벤트당 한 번에 집계한다.
-- 🛠️ 저장 실패/트랜잭션 롤백 메시지를 먼저 전송하면 안 된다. DB 저장 커밋 후 이벤트 전달 권장.
 
 ### 7.6 Capacitor origin 별도 점검
 
@@ -449,67 +398,11 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 
 ---
 
-## 9. 구현 단위 및 권장 작업 순서
+## 9. 초기 구현 순서
 
-큰 PR 한 번으로 끝내지 말고, 각 단계별 **컴파일·테스트·기존 MATCH 회귀 검증**을 거친다. 중간 상태를 배포할 수 없다면 하나의 기능 브랜치에서 논리적으로 구분된 커밋/PR로 진행한다.
+통합 작업은 기준선과 스키마 확인, 방·멤버 모델, 공통 권한과 MATCH 회귀 보호, 읽음 커서와 조회, 개인 채널 전달, 모집 생명주기 연동 순서로 계획했다. 각 단계에서 기존 MATCH 동작을 검증하는 것이 목적이었다.
 
-### Phase 0 — 기준선 확인
-
-- [ ] `test` 최신 HEAD, 전체 테스트 결과, 현재 빌드 환경/DB 스키마 확인.
-- [ ] 채팅 엔티티/서비스/DTO/컨트롤러/WebSocket/MatchingService/모집 게시판/스케줄러/관리자 통계 참조 관계 정리.
-- [ ] 현재 프론트의 `READ` 요청 방식, 개인 채널 및 Topic 구독 경로, `isRead` 사용 여부 확인.
-- [ ] 신규 DB 스키마 생성 및 배포 검증 순서 확인.
-
-### Phase 1 — 모델·데이터
-
-- [ ] `ChatRoomType(MATCH, RECRUITMENT)` 도입.
-- [ ] `ChatRoom`의 nullable MatchRequests + nullable Recruitments 연결, `closeAt` 도입, DB 제약.
-- [ ] `ChatRoomMember`/repository/인덱스 도입.
-- [ ] 상호 HEART로 MATCH 방을 생성할 때 두 멤버 삽입 및 중복 생성 방지.
-- [ ] 신규 PostgreSQL DB의 스키마 및 제약 통합 테스트.
-
-### Phase 2 — 공통 권한과 MATCH 보호
-
-- [ ] REST 읽기/쓰기 권한을 ChatRoomMember 기반으로 전환.
-- [ ] WebSocket SUBSCRIBE/SEND 권한 기반 전환, ACTIVE+USER 강화.
-- [ ] 매칭 최종 확정 시 종료 로직을 `MATCH`에만 한정.
-- [ ] 기존 MATCH 1:1 생성·조회·전송·확정·거절·종료 회귀 테스트.
-
-### Phase 3 — 읽음 및 조회
-
-- [ ] 사용자별 `lastReadMessageId` 저장·조건부 단조 증가.
-- [ ] unreadCount / totalUnreadCount 쿼리 일괄 전환, N+1 회피.
-- [ ] 기존 READ 이벤트 유지 및 필요 시 read API 요청 DTO 조정.
-- [ ] 목록 DTO에 `type`과 RECRUITMENT 전용 메타데이터 반영(프론트 호환 고려).
-- [ ] 기존 `isRead` 의존 경로 제거 또는 명시적인 계산 필드 대체.
-
-### Phase 4 — 다중 사용자 WebSocket/강퇴 수신 차단
-
-- [ ] 복수 멤버 수신자 목록 조회 및 멤버별 알림/unread 집계.
-- [ ] 방 메시지/READ 이벤트의 안전한 전송 경로 확정(§7).
-- [ ] 강퇴/탈퇴 후 **기존 구독 유지 상황에서** 새 메시지 수신 불가 통합 테스트.
-- [ ] 송신자의 다른 기기 MESSAGE 동기화 및 개인 unread 자기 제외 테스트.
-- [ ] 인증 세션 만료·ADMIN·비멤버·허용되지 않은 SEND 목적지 테스트 유지.
-
-### Phase 5 — 모집 게시판 연동과 자동 종료
-
-- [ ] 게시글 생성 → 단체방 + HOST 멤버 자동 생성(동일 트랜잭션).
-- [ ] JOINED → 멤버 추가(이전 대화 열람 가능, 초기 unread=0).
-- [ ] LEFT/REMOVED → 멤버 비활성화, 실시간 수신 차단.
-- [ ] 모집 `CLOSED`/`reopen` 시 채팅방은 유지.
-- [ ] 모집 `CANCELLED` 시 채팅 즉시 CLOSED.
-- [ ] 활동 일시 수정 시 `closeAt` 변경.
-- [ ] `activityAt + 72h` 자동 종료 스케줄러 + 전송 시 서버 자체 마감 검사.
-- [ ] 종료된 방의 과거 메시지 조회 O, 신규 메시지 전송 X.
-- [ ] 모집 상태 일괄 갱신 스케줄러와 채팅 종료 스케줄러의 상호 영향 테스트.
-
-### Phase 6 — 안정화/문서
-
-- [ ] 채팅방 목록의 최신 메시지순 정렬, 커서 페이징 및 총 unread 검증.
-- [ ] 관리자 모니터링 지표의 범위를 명시하고 쿼리 수정.
-- [ ] 신규 DB에서 테스트 서버와 프론트 클라이언트 동작 확인.
-- [ ] API 명세/Swagger, WebSocket 이벤트 타입·목적지, 신규 DB 스키마 설명 갱신.
-- [ ] 실제 빌드·테스트 통과 증거와 미검증 부분 리포트.
+구체적인 검증 조건은 [§10 테스트 시나리오](#10-테스트-시나리오와-완료-조건)에 모아둔다. 배포 시에는 API 명세·WebSocket 계약·DB 스키마의 변경 사항과 실행한 테스트 결과를 함께 확인한다.
 
 ---
 
@@ -548,10 +441,10 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 ### 10.4 WebSocket 권한·레이스
 
 - [ ] ACTIVE USER 유효 멤버가 정상 SEND/수신 가능.
-- [ ] 미참여자, 탈퇴자, 강퇴자, ADMIN, BANNED, 만료·폐기 세션 송신 및 구독 거부.
+- [ ] 미참여자·탈퇴자·강퇴자의 해당 방 송신 거부. ADMIN·BANNED·만료 또는 폐기 세션의 구독과 송신 거부.
 - [ ] 다른 사람의 개인 목적지 SUBSCRIBE 불가.
 - [ ] 클라이언트가 `/topic/...`, `/queue/...` 등에 직접 SEND 발행 불가(기존 보호 유지).
-- [ ] **구독한 채로 강퇴 후** 이후 저장된 MESSAGE를 받지 못함. READ/개인 알림 등 민감 이벤트도 수신 불가.
+- [x] **구독한 채로 강퇴 후** 이미 열려 있던 두 연결에서 해당 방의 MESSAGE·READ·개인 알림을 받지 못함. [강퇴 WebSocket 통합 테스트](../src/test/java/com/irummate/StompSecurityIntegrationTest.java)
 - [ ] 메시지 DB 트랜잭션 롤백 시 MESSAGE 이벤트를 먼저 전송하지 않음.
 - [ ] 동시 강퇴/메시지 송신 시 보안 정책을 일관되게 만족하고 중복 발행·DB 불일치 없음.
 - [ ] 보낸 사용자 본인의 두 번째 기기에서도 MESSAGE 동기화됨(개인 unread는 증가하지 않음).
@@ -561,7 +454,8 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 - [ ] 다수 방 목록 조회에서 방마다 무제한 COUNT/마지막 메시지 조회를 반복하지 않음.
 - [ ] 다중 참여자 알림의 DB 쿼리 수를 측정하고 소규모 모집 방에서 허용 가능한지 평가.
 - [ ] 스케줄러 중복 실행, 지연, 동시 작업에도 중복 닫힘/예외 폭주 없음.
-- [ ] 새 PostgreSQL DB에서 채팅 스키마와 제약을 정상적으로 생성할 수 있음.
+- [ ] 모집 상태 스케줄러와 채팅 종료 스케줄러가 같은 모집방을 처리할 때 종료 시각과 상태가 일관됨.
+- [ ] 관리자 모니터링의 채팅 통계가 MATCH 전용인지 전체 채팅인지 지표 범위와 쿼리를 확인함.
 - [ ] `./gradlew clean test` 등 프로젝트 테스트 명령 실행·결과 보고.
 
 ---
@@ -581,28 +475,7 @@ A가 방 구독 → A 강퇴 → 기존 topic 구독 유지
 
 ---
 
+## 12. 연동과 운영에서 확인할 사항
 
-
----
-
-## 12. 결정 사항과 구현 중 협의가 필요한 것
-
-### 확정
-
-- MATCH/RECRUITMENT 공통 ChatRoom + ChatRoomMember.
-- MATCH 1:1 기존 흐름 유지, 모집 단체방 추가.
-- 개인별 lastReadMessageId, REST read + WebSocket READ 이벤트.
-- 신규 참가자 이전 대화 조회 O / 과거 대화 unread X.
-- 탈퇴·강퇴자는 채팅 접근/수신 불가.
-- 모집 CLOSED는 채팅 유지; CANCELLED 즉시 종료; `activityAt + 72시간` 자동 종료.
-- 종료 방 과거 조회 O / 전송 X.
-- ACTIVE + USER + 현재 멤버. ADMIN 불허. 추가 인증·설문 조건 없음.
-
-### 프론트·운영 협의 또는 구현 세부 선택
-
-1. `MATCH`와 `RECRUITMENT`의 `MESSAGE`·`READ` 및 개인 알림은 공통 개인 채널을 사용한다(§7.3).
-2. ⚠️ 읽음 REST 요청을 `lastReadMessageId` 본문으로 바꾸는 프론트 적용·호환 배포 계획.
-3. ⚠️ 1:1 `ChatMessageResponseDto.isRead` 및 MATCH 중심 방 목록의 하위 호환 계약.
-4. ⚠️ CLOSED 방 unread 합산/목록 노출 방식(본 문서 기본은 합산·노출).
-
-**구현 판단 기준**: 설계 문서의 ✅ 확정 사항을 우선 지키고, ⚠️ 사항은 실제 코드와 프론트 계약을 확인해 선택안을 명시한다. 동작·보안·스키마에 영향을 주는 차이는 PR 설명에 남긴다.
+- 앱이 `lastReadMessageId`를 보내고, 방 유형별 목록 필드와 `isRead`를 계약에 맞게 사용하도록 확인한다. [앱 연동과 실기기 확인](chat-push-app-integration.md)
+- 종료된 방은 현재 멤버의 목록과 전체 미읽음에 포함하는 것이 기본 정책이다. 앱에서 의도한 노출 방식과 일치하는지 확인한다.

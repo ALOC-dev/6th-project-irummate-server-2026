@@ -1,6 +1,8 @@
 package com.irummate;
 
 import com.irummate.domain.chat.entity.ChatRoomType;
+import com.irummate.domain.chat.service.ChatDelivery;
+import com.irummate.domain.notification.repository.PushJobRepository;
 import com.irummate.domain.recruitment.dto.RecruitmentCreateRequestDto;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipantRemoveRequestDto;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
@@ -21,6 +23,9 @@ import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.WebSocketSession;
@@ -49,14 +54,62 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+@TestPropertySource(properties = "notification.push.enabled=false")
 class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @Autowired SimpUserRegistry users;
     @Autowired AccessTokenAuthenticationService authentication;
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired RecruitmentService recruitmentService;
     @Autowired RecruitmentParticipationService recruitmentParticipation;
+    @Autowired PushJobRepository pushJobs;
+    @Autowired TransactionTemplate transactions;
+    @Autowired ChatDelivery chatDelivery;
     private final List<WebSocketStompClient> clients = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
+
+    @Test
+    void chatPushUsesCurrentMembersAndRollsBackWithMessage() {
+        registerPushDevice(aliceSession, "sender-device");
+        registerPushDevice(bobSession, "offline-member-device");
+        registerPushDevice(outsiderSession, "non-member-device");
+        chatService.sendMessage(roomId, ALICE, "while push dispatch is disabled");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
+
+        ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        try {
+            transactions.executeWithoutResult(transaction -> {
+                chatService.sendMessage(roomId, ALICE, "rolled back");
+                transaction.setRollbackOnly();
+            });
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
+
+            var message = chatService.sendMessage(roomId, ALICE, "private content");
+            var lease = UUID.randomUUID();
+            var claimed = pushJobs.claim(lease, 10);
+            assertThat(claimed).hasSize(1);
+            var job = claimed.getFirst();
+            var payload = json.readTree(job.payload());
+            assertThat(payload.path("body").asString()).isEqualTo("새 메시지가 도착했어요.");
+            assertThat(payload.path("data").path("targetId").asString()).isEqualTo(Long.toString(roomId));
+            assertThat(jdbc.queryForObject("SELECT event_key FROM push_jobs", String.class))
+                    .isEqualTo("CHAT:CHAT_MESSAGE:" + message.getMessageId());
+            assertThat(pushJobs.eligibleDevices(List.of(job.id()), lease))
+                    .containsEntry(job.id(), "offline-member-device");
+
+            jdbc.update("UPDATE chat_room_members SET left_at = now() WHERE room_id = ? AND user_id = ?", roomId, BOB);
+            assertThat(pushJobs.eligibleDevices(List.of(job.id()), lease)).isEmpty();
+        } finally {
+            ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+        }
+    }
+
+    private void registerPushDevice(UUID session, String token) {
+        jdbc.update("""
+                INSERT INTO push_devices(installation_id, login_session_id, platform, fcm_token, updated_at)
+                VALUES (?, ?, 'ANDROID', ?, now())
+                """, UUID.randomUUID(), session, token);
+    }
 
     @Test
     void webSocketAuthenticationLoadsSessionAndAccountInOneSelect() {
@@ -173,6 +226,39 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         assertThat(outsiderEvents.poll(300, TimeUnit.MILLISECONDS)).isNull();
         assertThat(senderNotifications).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void singleSubscriptionCarriesUnreadCountsEvenWhenChatPushIsOff() throws Exception {
+        registerPushDevice(bobSession, "opted-out-member-device");
+        jdbc.update("INSERT INTO notification_preferences (user_id, chat) VALUES (?, false)", BOB);
+        ReflectionTestUtils.setField(chatDelivery, "singleSubscription", true);
+        ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        try {
+            var receiver = connect(access(BOB, bobSession));
+            var roomMessages = subscribe(receiver, BOB, "/user/queue/chat-events");
+            var notifications = subscribe(receiver, BOB, "/user/queue/chat-notifications");
+            var sender = connect(access(ALICE, aliceSession));
+            var senderEvents = subscribe(sender, ALICE, "/user/queue/chat-events");
+
+            sendChat(sender, "single subscription");
+
+            String message = roomMessages.poll(5, TimeUnit.SECONDS);
+            assertThat(message).isNotNull();
+            var event = json.readTree(message);
+            assertThat(event.path("message").asString()).isEqualTo("single subscription");
+            assertThat(event.path("unreadCount").asInt()).isEqualTo(1);
+            assertThat(event.path("totalUnreadCount").asInt()).isEqualTo(1);
+            assertThat(event.path("senderName").asString()).isEqualTo("user-" + ALICE);
+            assertThat(senderEvents.poll(5, TimeUnit.SECONDS)).contains("single subscription");
+            assertThat(readChat(roomId, event.path("messageId").asLong(), access(BOB, bobSession))).isEqualTo(200);
+            assertThat(roomMessages.poll(5, TimeUnit.SECONDS)).contains("\"type\":\"READ\"");
+            assertThat(notifications.poll(300, TimeUnit.MILLISECONDS)).isNull();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
+        } finally {
+            ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+            ReflectionTestUtils.setField(chatDelivery, "singleSubscription", false);
+        }
     }
 
     @Test

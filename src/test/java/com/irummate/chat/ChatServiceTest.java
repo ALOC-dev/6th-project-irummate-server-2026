@@ -15,6 +15,7 @@ import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
@@ -63,6 +64,9 @@ class ChatServiceTest {
 
     @Mock
     private HashIdsUtils hashIdsUtils;
+
+    @Mock
+    private NotificationService notifications;
 
     @InjectMocks
     private ChatService chatService;

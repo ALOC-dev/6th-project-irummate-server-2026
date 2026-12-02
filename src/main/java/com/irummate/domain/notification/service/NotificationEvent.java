@@ -23,6 +23,11 @@ public record NotificationEvent(NotificationCategory category, String type, Stri
         return category.name() + ":" + type + ":" + sourceId;
     }
 
+    public static NotificationEvent chatMessage(long messageId, long roomId) {
+        return new NotificationEvent(NotificationCategory.CHAT, "CHAT_MESSAGE", Long.toString(messageId),
+                "이룸메이트 채팅", "새 메시지가 도착했어요.", "CHAT_ROOM", Long.toString(roomId));
+    }
+
     private static void requireText(String value, int limit) {
         if (value == null || value.isBlank() || value.length() > limit) {
             throw new IllegalArgumentException("알림 이벤트 값이 비어 있거나 너무 깁니다.");

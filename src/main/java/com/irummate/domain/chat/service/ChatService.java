@@ -22,6 +22,8 @@ import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
@@ -29,6 +31,7 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,13 +59,17 @@ public class ChatService {
     private final UsersRepository usersRepository;
     private final HashIdsUtils hashIdsUtils;
     private final MatchRepository matchRepository;
+    private final NotificationService notifications;
+
+    @Value("${notification.push.enabled:false}")
+    private boolean chatPushEnabled;
 
     public ChatService(ChatRoomRepository chatRoomRepository,
                        ChatRoomAccessService chatRoomAccessService,
                        ChatRoomMemberRepository chatRoomMemberRepository,
                        ChatMessageRepository chatMessageRepository,
                        UsersRepository usersRepository,
-                       HashIdsUtils hashIdsUtils, MatchRepository matchRepository) {
+                       HashIdsUtils hashIdsUtils, MatchRepository matchRepository, NotificationService notifications) {
         this.chatRoomRepository = chatRoomRepository;
         this.chatRoomAccessService = chatRoomAccessService;
         this.chatRoomMemberRepository = chatRoomMemberRepository;
@@ -70,6 +77,7 @@ public class ChatService {
         this.usersRepository = usersRepository;
         this.hashIdsUtils = hashIdsUtils;
         this.matchRepository = matchRepository;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -237,6 +245,12 @@ public class ChatService {
 
         ChatMessage chatMessage = ChatMessage.create(chatRoom, sender, message.trim());
         ChatMessage savedMessage = chatMessageRepository.save(chatMessage);
+        if (chatPushEnabled) {
+            var recipients = chatRoomMemberRepository.findCurrentRecipientIds(roomId, senderId);
+            if (!recipients.isEmpty()) {
+                notifications.publish(NotificationEvent.chatMessage(savedMessage.getId(), roomId), recipients);
+            }
+        }
 
         Boolean isRead = chatRoom.getType() == ChatRoomType.MATCH ? Boolean.FALSE : null;
         return ChatMessageResponseDto.from(savedMessage, hashIdsUtils.encode(senderId), isRead);
