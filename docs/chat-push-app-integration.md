@@ -25,6 +25,12 @@
 
 푸시 탭, 일반 앱 복귀, STOMP 재연결 시 `GET /api/chat/rooms`와 `GET /api/chat/unread-count`로 목록과 방별·전체 미읽음 개수를 다시 가져온다. 다른 기기에서 이미 읽었을 수 있으므로 푸시 수신 횟수로 미읽음 수를 계산하지 않는다. [채팅 API](../src/main/java/com/irummate/domain/chat/controller/ChatController.java)
 
+### 채팅방 만료와 차단 안내
+
+- 방 진입·복귀 시 `GET /api/chat/rooms`의 `status`가 `CLOSED`면 입력창을 비활성화한다. 열어둔 방에서 `CHAT_ROOM_CLOSED`가 오면 목록을 새로고침한다.
+- 1:1 전송에 `USER_BLOCKED`가 오면 “해당 사용자와의 상호작용이 제한되어 있습니다.”를 표시한다.
+- 모집방 진입·복귀 및 차단·해제 직후에는 채팅방 목록에서 `recruitment.hasBlockedParticipant`를 갱신한다. `true`면 방 상단에 “차단한 사용자가 이 방에 있습니다. 모집방에서는 모든 참여자의 메시지가 계속 표시됩니다.”라고 안내한다. 모집방의 차단 안내는 [채팅 차단 정책](chat-recruitment-design.md#44-사용자-차단)을 따른다.
+
 ## 앱 상태별 알림 표시
 
 같은 새 메시지의 WebSocket 개인 알림과 FCM 푸시가 포그라운드에 있는 앱에 모두 도착할 수 있다. 앱이 앞에 있을 때는 WebSocket 이벤트로 화면을 갱신하고, `type=CHAT_MESSAGE`인 FCM의 시스템 배너는 표시하지 않는다.

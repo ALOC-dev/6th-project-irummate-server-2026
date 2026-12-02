@@ -97,7 +97,7 @@ created_at           TIMESTAMP NOT NULL
 - ✅ `status=CLOSED`이면 멤버에게 메시지 **조회는 허용**, 전송은 금지한다.
 - ⚠️ 추후 `ROOM_MODE`가 필요한 요구가 생기기 전까지 `DIRECT/GROUP` 필드를 추가하지 않는다.
 
-`closeAt`은 **실제 메시지 전송 마감선**이다. 스케줄러가 아직 `CLOSED`로 갱신하지 않았더라도 `now >= closeAt`이면 `sendMessage`를 거부해야 한다.
+`closeAt`은 **목록 상태와 메시지 전송이 공유하는 마감 시각**이다. `now >= closeAt`이면 목록 응답은 `CLOSED`이고 `sendMessage`는 거절된다.
 
 ### 2.3 `ChatRoomMember`
 
@@ -139,7 +139,7 @@ UNIQUE(room_id, user_id)
 | `OPEN` | 모집 중 | 기존 게시판 규칙에 따라 가능 | 허용 | `ChatRoom.OPEN` |
 | `CLOSED` | 정원 충족·수동 마감·마감 시각 경과 | 불가 | **허용** | 닫지 않음 |
 | `CANCELLED` | 작성자가 취소 | 불가 | **즉시 금지** | `ChatRoom.CLOSED` |
-| `ENDED` | **활동 시작 시각 경과로 게시글 종료** | 불가 | `closeAt` 전까지 허용 | `activityAt + 72시간` 이후 `ChatRoom.CLOSED` |
+| `ENDED` | **활동 시작 시각 경과로 게시글 종료** | 불가 | `closeAt` 전까지 허용 | `activityAt + 72시간`부터 목록에 `CLOSED` 표시 |
 
 **중요**: 게시판 `CLOSED`와 채팅방 `CLOSED`는 같은 의미가 아니다. 게시글 `ENDED`는 실제 활동의 종료 완료를 뜻하지 않는다. 현재 요구사항은 **활동 시작 시각 기준 +72시간**으로 확정한다.
 
@@ -149,9 +149,8 @@ UNIQUE(room_id, user_id)
 - ✅ 활동 일시(`activityAt`)가 수정될 경우 같은 트랜잭션에서 `closeAt`도 갱신한다.
 - ✅ 게시글이 취소되면 `closeAt`을 기다리지 않고 즉시 `ChatRoom.CLOSED` 처리한다. 닫힌 방을 재개방하지 않는다.
 - ✅ 게시글이 정원 충족/모집 마감 등으로 `CLOSED`가 되거나 이후 모집 재개되더라도 기존 채팅방은 그대로 유지한다.
-- ✅ `ENDED`는 현재 `RecruitmentLifecycleService`에서 배치 SQL로 처리하므로, **ENDED 처리 시점에 채팅 종료 작업을 의존시키지 않는다.** DB `activityAt` 기반 `closeAt` 자체를 종료 판정의 기준으로 삼으면 스케줄러 지연에도 정책이 일관된다.
-- 🛠️ `ChatRoom` 정리 스케줄러: `type=RECRUITMENT AND status=OPEN AND closeAt <= now`를 배치 단위로 `CLOSED`로 전환. 기존 프로젝트처럼 PostgreSQL `FOR UPDATE SKIP LOCKED`, 적정 batch size, 멱등성 확보. 1분 등 주기 설정은 운영 환경과 부하에 맞춰 선택.
-- 🛠️ 전송 API는 **서버 현재 시각**으로 `closeAt` 판정. 스케줄러 실행 지연과 무관하게 정확히 전송 금지.
+- `RecruitmentLifecycleService`는 게시글을 `ENDED`로 전환한다. 채팅방은 게시글 배치의 실행 시각과 관계없이 저장된 `closeAt`을 기준으로 종료를 판정한다.
+- 목록 조회와 메시지 전송은 같은 종료 판정을 사용한다. 서버 현재 시각이 `closeAt`에 도달하면 목록에서 `CLOSED`를 반환하고 새 메시지 전송을 거절한다. 기존 메시지는 계속 조회할 수 있다.
 - ⚠️ 예시: 활동 시작 2026-11-20 18:00(한국시간) → 종료 마감 2026-11-23 18:00(한국시간). 활동 지속 시간이나 실제 종료 시간은 이번 정책에 반영하지 않는다.
 
 ### 3.3 작성·참여·탈퇴·강퇴 흐름
@@ -241,6 +240,12 @@ AND room_member.leftAt IS NULL
 
 ---
 
+### 4.4 사용자 차단
+
+- **1:1 매칭방**은 한쪽이 상대를 차단하면 양쪽의 새 메시지 전송을 거절한다. 발신 세션에 `USER_BLOCKED` 오류를 보내고, 메시지 저장과 실시간 전달, FCM 적재는 발생하지 않는다. 기존 대화는 조회할 수 있다. 양쪽의 차단 관계가 모두 해제되면 전송을 재개할 수 있다.
+- **모집방**은 함께 참여 중인 사람에게 메시지를 그대로 전달한다. 대화 내역, 마지막 메시지, 미읽음 개수, 실시간 이벤트와 FCM도 기존 규칙을 따른다. 일정 변경 등 방 전체에 필요한 메시지를 모든 참가자가 확인할 수 있다.
+- 방 목록의 `recruitment.hasBlockedParticipant`는 로그인 사용자가 직접 차단한 현재 채팅 멤버가 있는 경우에만 `true`다. 앱은 그 사용자에게만 방 상단 안내를 표시한다. 상대방이 나가거나 내가 차단을 해제하면 다음 조회에 반영된다. 개인 차단은 모집방 참여, 방장 권한, 강퇴에 영향을 주지 않는다.
+
 ## 5. 사용자별 읽음 커서와 unread
 
 ### 5.1 설계 이유
@@ -319,7 +324,7 @@ REST 및 STOMP 경로는 [README 채팅 API](../README.md#채팅-apichat)에서 
 |---|---|
 | 공통 | `roomId`, `type`, `status`, `lastMessage`, `lastMessageTime`, `unreadCount` |
 | `MATCH` | 상대방 공개 ID·이름·프로필 이미지와 `matchStatus`, `confirmedByMe`, `canConfirm` |
-| `RECRUITMENT` | `recruitment` 객체의 `recruitmentId`, `title`, `category`, `participantCount` |
+| `RECRUITMENT` | `recruitment` 객체의 `recruitmentId`, `title`, `category`, `participantCount`, `hasBlockedParticipant` |
 
 방 상세 API나 모집글 상세의 `chatRoomId` 연결이 추가로 필요해지면, 기존 공개 ID 계약을 기준으로 범위를 결정한다.
 
@@ -424,7 +429,8 @@ FCM을 켜면 메시지 저장 트랜잭션에서 푸시 작업을 등록하고,
 - [ ] 새 참여자의 unread=0, 가입 전 메시지 조회는 가능.
 - [ ] 탈퇴/강퇴 → 채팅 READ/SEND/새 이벤트 수신 모두 거부. 재참여는 기존 게시판 정책대로 거부.
 - [ ] 모집 CLOSED/정원 초과/재개는 채팅방 자동 CLOSE를 유발하지 않음.
-- [ ] 취소는 채팅 즉시 CLOSED. 활동 시작 +72h 전송 불가, 스케줄러가 영속 상태 CLOSED로 반영.
+- [ ] 취소는 채팅 즉시 `CLOSED`. 활동 시작 +72시간이 되면 목록은 `CLOSED`를 반환하고 전송을 거절한다.
+- [ ] 1:1 방의 차단 관계는 양쪽 전송을 막는다. 모집방은 전송을 유지하고 차단한 사용자에게만 안내 여부를 반환한다.
 - [ ] CLOSED 방은 메시지 조회 가능, 전송 불가.
 
 ### 10.3 읽음과 카운트
@@ -453,8 +459,7 @@ FCM을 켜면 메시지 저장 트랜잭션에서 푸시 작업을 등록하고,
 
 - [ ] 다수 방 목록 조회에서 방마다 무제한 COUNT/마지막 메시지 조회를 반복하지 않음.
 - [ ] 다중 참여자 알림의 DB 쿼리 수를 측정하고 소규모 모집 방에서 허용 가능한지 평가.
-- [ ] 스케줄러 중복 실행, 지연, 동시 작업에도 중복 닫힘/예외 폭주 없음.
-- [ ] 모집 상태 스케줄러와 채팅 종료 스케줄러가 같은 모집방을 처리할 때 종료 시각과 상태가 일관됨.
+- [ ] 모집 상태 배치가 지연돼도 목록과 전송이 같은 마감 시각을 적용한다.
 - [ ] 관리자 모니터링의 채팅 통계가 MATCH 전용인지 전체 채팅인지 지표 범위와 쿼리를 확인함.
 - [ ] `./gradlew clean test` 등 프로젝트 테스트 명령 실행·결과 보고.
 
@@ -466,7 +471,7 @@ FCM을 켜면 메시지 저장 트랜잭션에서 푸시 작업을 등록하고,
 |---|---|
 | 멤버 기반 조회로 변경하자 모든 모집방도 매칭 확정 때 종료됨 | MATCH 전용 종료 서비스/쿼리 및 회귀 테스트 |
 | 강퇴 후 기존 Topic 구독 수신 지속 | 송신 시 현재 수신자만 대상으로 하는 개인 라우팅 **또는** 서버 강제 구독 무효화 검증 |
-| 스케줄러가 늦게 돌아 마감 이후에도 전송됨 | 서버 `sendMessage`에서 `closeAt` 직접 검사 |
+| 목록은 열려 있지만 전송 시 마감으로 거절됨 | 목록 응답과 전송에서 같은 `closeAt` 판정 사용 |
 | 게시판만 생성되고 채팅방 생성 실패 | 모집글·참가자·채팅방·멤버 같은 DB 트랜잭션 |
 | READ 요청 순서 역전/중복으로 unread 꼬임 | 단조 증가 조건부 UPDATE, unread 직접 차감 금지 |
 | 매칭 프론트가 `isRead`, `partnerId`, Topic 주소를 가정 | DTO/WS 계약 사전 확인, 필요 시 호환 배포 계획 |
