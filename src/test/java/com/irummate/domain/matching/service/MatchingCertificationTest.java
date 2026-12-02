@@ -147,6 +147,30 @@ class MatchingCertificationTest {
         verify(chatService).closeMatchRoomByMatchRequestId(10L);
     }
 
+    @Test
+    void senderCanRejectWhileWaitingForPartnerConfirmation() {
+        pair.updateStatusOf(1L, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(2L, MatchStatus.HEART);
+
+        matchingService.reject(1L, 2L);
+
+        assertThat(pair.getStatusOf(1L)).isEqualTo(MatchStatus.REJECTED);
+        assertThat(pair.getStatusOf(2L)).isEqualTo(MatchStatus.HEART);
+        verify(chatService).closeMatchRoomByMatchRequestId(10L);
+    }
+
+    @Test
+    void rejectIsBlockedAfterMutualConfirmation() {
+        pair.updateStatusOf(1L, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(2L, MatchStatus.FINAL_CONFIRMED);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> matchingService.reject(1L, 2L));
+
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.NOT_REJECTABLE_STATUS);
+        assertThat(pair.isConfirmed()).isTrue();
+        verifyNoInteractions(chatService);
+    }
+
     // 알림의 수신 대상과 화면 이동 정보가 상태 변경에 맞는지 확인
     private void assertNotification(String type, String targetType, String targetId, List<Long> recipients) {
         var eventCaptor = ArgumentCaptor.forClass(NotificationEvent.class);

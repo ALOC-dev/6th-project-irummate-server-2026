@@ -256,9 +256,14 @@ public class MatchingService {
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
         }
 
+        // 상대가 아직 확정하지 않았다면 내가 보낸 확정 요청도 거절로 종료할 수 있다.
+        boolean canRejectAfterRequestingConfirmation = myStatus == MatchStatus.FINAL_CONFIRMED
+                && otherStatus == MatchStatus.HEART;
+
         if(myStatus != MatchStatus.HEART
                 && myStatus != MatchStatus.RECOMMENDED
-                && !(myStatus == MatchStatus.NONE && otherStatus == MatchStatus.HEART)){
+                && !(myStatus == MatchStatus.NONE && otherStatus == MatchStatus.HEART)
+                && !canRejectAfterRequestingConfirmation){
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
         }
 
