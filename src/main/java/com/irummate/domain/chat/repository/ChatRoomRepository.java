@@ -5,13 +5,34 @@ import com.irummate.domain.chat.entity.ChatRoom;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
+
+    String CLOSE_EXPIRED_RECRUITMENT_ROOMS = """
+            WITH target AS (
+                SELECT id
+                FROM chat_rooms
+                WHERE type = 'RECRUITMENT' AND status = 'OPEN' AND close_at <= :now
+                ORDER BY close_at, id
+                LIMIT :batchSize
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE chat_rooms room
+            SET status = 'CLOSED'
+            FROM target
+            WHERE room.id = target.id
+            """;
+
+    @Modifying
+    @Query(value = CLOSE_EXPIRED_RECRUITMENT_ROOMS, nativeQuery = true)
+    int closeExpiredRecruitmentRoomsInBatch(@Param("now") LocalDateTime now, @Param("batchSize") int batchSize);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT room FROM ChatRoom room WHERE room.id = :roomId")
