@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 
 // 차단 API 처리와 다른 도메인에서 재사용할 검증을 담당한다. ID는 실제 회원 PK를 받는다.
 @Service
@@ -68,6 +69,15 @@ public class UserBlockService {
                 .toList();
         return new UserBlocksResponseDto(content, result.getNumber(), result.getSize(),
                 result.getTotalElements(), result.getTotalPages());
+    }
+
+    // 화면에 표시할 회원의 차단 여부를 한 번에 확인한다. 대상이 없으면 조회하지 않는다.
+    public Set<Long> findBlockedIdsAmong(Long userId, List<Long> targetIds) {
+        validateId(userId);
+        if (targetIds.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(userBlockRepository.findBlockedIdsAmong(userId, targetIds));
     }
 
     // 추천 후보에서 제외할 양방향 차단 상대의 내부 ID를 반환한다.

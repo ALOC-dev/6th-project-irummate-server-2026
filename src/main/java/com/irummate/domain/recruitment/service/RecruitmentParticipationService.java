@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.service.RecruitmentChatRoomService;
 import com.irummate.domain.recruitment.dto.*;
 import com.irummate.domain.recruitment.entity.*;
@@ -38,6 +39,7 @@ public class RecruitmentParticipationService {
     private final Clock clock;
     private final RecruitmentChatRoomService recruitmentChatRooms;
     private final RecruitmentNotificationService recruitmentNotifications;
+    private final UserBlockService userBlockService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -98,6 +100,12 @@ public class RecruitmentParticipationService {
             throw new BusinessException(joinError);
         }
 
+
+        // 신규 참여는 신청자와 작성자 사이의 양방향 차단만 확인한다.
+        // 참여 거절 응답에 차단 사실이나 방향을 노출하지 않는다.
+        if (userBlockService.isBlockedBetween(userId, recruitment.getAuthor().getId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "현재 이 모집에 참여할 수 없어요.");
+        }
 
         // 참여 기록 생성
         RecruitmentParticipants participant = RecruitmentParticipants.joinAsMember(
@@ -185,45 +193,59 @@ public class RecruitmentParticipationService {
         validatePageRequest(page, size);
 
         var participations = recruitmentParticipantsRepository
-                .findAllByUser_IdOrderByJoinedAtDescIdDesc(userId, PageRequest.of(page, size))
-                .getContent();
+                .findAllByUser_IdOrderByJoinedAtDescIdDesc(userId, PageRequest.of(page, size));
+        if (participations.isEmpty()) {
+            return List.of();
+        }
+
+        // 작성자 표시가 바뀔 수 있는 공개 글만 모아 차단 여부를 확인한다.
+        List<Long> authorIds = participations.stream()
+                .map(RecruitmentParticipants::getRecruitment)
+                .filter(Recruitments::isVisible)
+                .map(recruitment -> recruitment.getAuthor().getId())
+                .filter(authorId -> !authorId.equals(userId))
+                .distinct()
+                .toList();
+        Set<Long> blockedAuthorIds = userBlockService.findBlockedIdsAmong(userId, authorIds);
 
         // 글마다 조회하지 않고 현재 페이지의 즐겨찾기만 한 번에 조회
-        Set<Long> bookmarkedIds = participations.isEmpty() ? Set.of() : new HashSet<>(
+        Set<Long> bookmarkedIds = new HashSet<>(
                 recruitmentBookmarksRepository.findBookmarkedRecruitmentIds(userId,
                         participations.stream().map(participant -> participant.getRecruitment().getId()).toList()));
 
         // 목록 전체에 같은 기준 시각으로 참여 가능 여부를 판단
         LocalDateTime now = LocalDateTime.now(clock);
 
-        List<RecruitmentResponseDto> myParticipants = participations.stream()
+        return participations.stream()
                 .map(participant ->{
                     Recruitments recruitment = participant.getRecruitment();
 
-                    boolean mine = recruitment.getAuthor().getId().equals(userId);
+                    Long authorId = recruitment.getAuthor().getId();
+                    boolean mine = authorId.equals(userId);
                     RecruitmentParticipationView participating =
                             RecruitmentParticipationView.from(mine, participant.getStatus());
 
-                    if (!mine
-                            && recruitment.getVisibility() == RecruitmentVisibility.HIDDEN) {
+                    boolean hidden = !mine && !recruitment.isVisible();
+                    boolean bookmarked = bookmarkedIds.contains(recruitment.getId());
+
+                    // 차단한 작성자의 공개 글은 제목을 남겨 참여 이력을 알아보고 나갈 수 있게 한다.
+                    if (hidden || blockedAuthorIds.contains(authorId)) {
                         return RecruitmentResponseDto.builder()
                                 .recruitmentId(recruitment.getId())
-                                .title("숨겨진 게시글입니다.")
-                                .visibility(RecruitmentVisibility.HIDDEN)
+                                .title(hidden ? "숨겨진 게시글입니다." : recruitment.getTitle())
+                                .authorNickname(hidden ? null : "차단한 사용자")
+                                .visibility(recruitment.getVisibility())
                                 .participating(participating)
                                 .joinable(false)
-                                .bookmarked(bookmarkedIds.contains(recruitment.getId()))
+                                .bookmarked(bookmarked)
                                 .build();
                     }
 
                     return RecruitmentResponseDto.from(
-                            recruitment, participating, bookmarkedIds.contains(recruitment.getId()), now,
-                            hashIdsUtils.encode(recruitment.getAuthor().getId()));
+                            recruitment, participating, bookmarked, now,
+                            hashIdsUtils.encode(authorId));
                 })
                 .toList();
-
-        return myParticipants;
-
     }
 
     // 잘못된 페이지 값과 과도한 조회 크기는 DB 조회 전에 거부
@@ -303,9 +325,10 @@ public class RecruitmentParticipationService {
         Recruitments recruitment = recruitmentsRepository.findById(recruitmentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
-        // 상세 조회와 같은 기준: 숨김 글은 작성자만 조회
-        boolean mine = recruitment.getAuthor().getId().equals(userId);
-        if (!mine && !recruitment.isVisible()) {
+        // 상세 조회와 같은 기준으로 내가 차단한 작성자의 참여자 목록도 가린다.
+        Long authorId = recruitment.getAuthor().getId();
+        boolean mine = authorId.equals(userId);
+        if (!mine && (!recruitment.isVisible() || userBlockService.isBlockedBy(userId, authorId))) {
             throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
         }
 

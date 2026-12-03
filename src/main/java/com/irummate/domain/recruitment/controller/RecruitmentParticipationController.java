@@ -35,7 +35,7 @@ public class RecruitmentParticipationController {
     @Operation(summary = "모집글 참여", description = "공개된 모집 중 글에 참여합니다. 작성자는 별도로 참여할 수 없으며 자진 나가기·강제 제외를 포함해 참여 이력이 있으면 재참여할 수 없습니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "참여 기록과 참여 인원을 반영합니다. 정원이 차면 FULL 사유로 모집을 마감하며 성공 메시지만 반환하고 data는 생략합니다."),
-            @ApiResponse(responseCode = "403", description = "자신이 작성한 모집글에는 참여할 수 없습니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class))),
+            @ApiResponse(responseCode = "403", description = "자신이 작성한 글이거나 사용자 간 신규 참여가 제한된 경우입니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class))),
             @ApiResponse(responseCode = "404", description = "사용자 또는 모집글을 찾을 수 없거나 모집글이 숨김 상태입니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class))),
             @ApiResponse(responseCode = "409", description = "참여 이력이 있거나 OPEN 상태가 아니거나 모집 기한이 지났거나 정원이 가득 찼습니다. 다른 요청과의 잠금 충돌도 포함합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
     })

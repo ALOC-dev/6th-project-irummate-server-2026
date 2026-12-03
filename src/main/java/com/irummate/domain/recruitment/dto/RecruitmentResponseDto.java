@@ -62,7 +62,7 @@ public class RecruitmentResponseDto {
             String authorId
     ) {
         return from(recruitment, participating, authorId,
-                recruitment.getAuthor().getNickname(), recruitment.getAuthor().getProfileImageUrl(), bookmarked, now);
+                recruitment.getAuthor().getNickname(), recruitment.getAuthor().getProfileImageUrl(), bookmarked, now, false);
     }
 
     // 작성자 필드를 함께 조회한 경우 Users 추가 조회 없이 응답 생성
@@ -74,9 +74,10 @@ public class RecruitmentResponseDto {
             String authorNickname,
             String authorProfileImageUrl,
             boolean bookmarked,
-            LocalDateTime now
+            LocalDateTime now,
+            boolean blockedByAuthor
     ) {
-        boolean joinable = participating.isJoinable(recruitment, now);
+        boolean joinable = participating.isJoinable(recruitment, now, blockedByAuthor);
         boolean full = recruitment.getNowParticipants()
                 >= recruitment.getMaxParticipants();
 

@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.service.RecruitmentChatRoomService;
 
 import com.irummate.domain.recruitment.dto.RecruitmentSort;
@@ -19,7 +20,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,6 +30,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -37,13 +38,14 @@ import static org.mockito.Mockito.*;
 class RecruitmentParticipationResponseTest {
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
     private final RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
+    private final UserBlockService userBlockService = mock(UserBlockService.class);
     private final RecruitmentParticipantsRepository participants = mock(RecruitmentParticipantsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final RecruitmentBookmarksRepository bookmarks = mock(RecruitmentBookmarksRepository.class);
     private final HashIdsUtils hashIdsUtils = new HashIdsUtils("test-salt", "8");
     private final RecruitmentService service = new RecruitmentService(recruitments, participants, users, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), hashIdsUtils);
     private final RecruitmentParticipationService participationService =
-            new RecruitmentParticipationService(recruitments, participants, users, hashIdsUtils, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+            new RecruitmentParticipationService(recruitments, participants, users, hashIdsUtils, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService);
     private final Users viewer = user(2L);
 
     @ParameterizedTest
@@ -58,9 +60,7 @@ class RecruitmentParticipationResponseTest {
         when(row.getParticipantStatus()).thenReturn(participant == null ? null : participant.getStatus());
         when(recruitments.findRecruitmentList(2L, null, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 11)))
                 .thenReturn(List.of(row));
-        when(users.findById(2L)).thenReturn(Optional.of(viewer));
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
-        when(participants.findByRecruitment_IdAndUser_Id(11L, 2L)).thenReturn(Optional.ofNullable(participant));
+        stubDetail(recruitment, participant, false, false);
 
         RecruitmentResponseDto list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
         RecruitmentDetailResponseDto detail = service.getRecruitment(2L, 11L);
@@ -82,7 +82,7 @@ class RecruitmentParticipationResponseTest {
     void historyPreservesAllParticipationStates(RecruitmentParticipationView expected) {
         Recruitments recruitment = recruitment(expected == RecruitmentParticipationView.MINE ? viewer : user(1L));
         when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(2L, PageRequest.of(0, 10)))
-                .thenReturn(new PageImpl<>(List.of(participant(recruitment, expected))));
+                .thenReturn(List.of(participant(recruitment, expected)));
 
         RecruitmentResponseDto response = participationService.getMyParticipation(2L, 0, 10).getFirst();
 
@@ -96,7 +96,7 @@ class RecruitmentParticipationResponseTest {
         Recruitments recruitment = recruitment(user(1L));
         ReflectionTestUtils.setField(recruitment, "visibility", RecruitmentVisibility.HIDDEN);
         when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(2L, PageRequest.of(0, 10)))
-                .thenReturn(new PageImpl<>(List.of(participant(recruitment, RecruitmentParticipationView.REMOVED))));
+                .thenReturn(List.of(participant(recruitment, RecruitmentParticipationView.REMOVED)));
 
         RecruitmentResponseDto response = participationService.getMyParticipation(2L, 0, 10).getFirst();
 
@@ -106,6 +106,33 @@ class RecruitmentParticipationResponseTest {
         assertNull(response.getAuthorId());
         assertNull(response.getPlace());
         assertNull(response.getAmount());
+        verify(userBlockService).findBlockedIdsAmong(2L, List.of());
+    }
+
+    @Test
+    void blockedAuthorHistoryKeepsTitlesAndChecksEachAuthorOncePerPage() {
+        Recruitments first = recruitment(user(1L));
+        Recruitments second = recruitment(user(1L));
+        ReflectionTestUtils.setField(second, "id", 12L);
+        ReflectionTestUtils.setField(second, "title", "다른 모집글");
+        when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(2L, PageRequest.of(0, 10)))
+                .thenReturn(List.of(participant(first, RecruitmentParticipationView.JOINED),
+                        participant(second, RecruitmentParticipationView.JOINED)));
+        when(userBlockService.findBlockedIdsAmong(2L, List.of(1L))).thenReturn(Set.of(1L));
+
+        var history = participationService.getMyParticipation(2L, 0, 10);
+
+        assertEquals(List.of("모집글", "다른 모집글"), history.stream().map(RecruitmentResponseDto::getTitle).toList());
+        for (var item : history) {
+            assertEquals("차단한 사용자", item.getAuthorNickname());
+            assertNull(item.getAuthorId());
+            assertNull(item.getAuthorProfileImageUrl());
+            assertEquals(RecruitmentVisibility.VISIBLE, item.getVisibility());
+            assertEquals(RecruitmentParticipationView.JOINED, item.getParticipating());
+            assertFalse(item.isJoinable());
+        }
+        verify(userBlockService).findBlockedIdsAmong(2L, List.of(1L));
+        verifyNoMoreInteractions(userBlockService);
     }
 
     @ParameterizedTest
@@ -118,9 +145,7 @@ class RecruitmentParticipationResponseTest {
         when(row.isBookmarked()).thenReturn(bookmarked);
         when(recruitments.findRecruitmentList(2L, null, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 11)))
                 .thenReturn(List.of(row));
-        when(users.findById(2L)).thenReturn(Optional.of(viewer));
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
-        when(bookmarks.existsByUser_IdAndRecruitment_Id(2L, 11L)).thenReturn(bookmarked);
+        stubDetail(recruitment, null, bookmarked, false);
 
         var list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
         verifyNoInteractions(bookmarks);
@@ -131,18 +156,42 @@ class RecruitmentParticipationResponseTest {
         JsonMapper mapper = JsonMapper.builder().build();
         assertEquals(bookmarked, mapper.readValue(mapper.writeValueAsString(list), Map.class).get("bookmarked"));
         assertEquals(bookmarked, mapper.readValue(mapper.writeValueAsString(detail), Map.class).get("bookmarked"));
-        verify(bookmarks).existsByUser_IdAndRecruitment_Id(2L, 11L);
+        verifyNoInteractions(users, participants, bookmarks, userBlockService);
+    }
+
+    @Test
+    void viewerBlockedByAuthorCanSeePostButCannotJoinAndPaysCurrentMemberEstimate() {
+        Recruitments recruitment = recruitment(user(1L));
+        var row = mock(RecruitmentsRepository.RecruitmentListRow.class);
+        when(row.getRecruitment()).thenReturn(recruitment);
+        when(row.getAuthorId()).thenReturn(1L);
+        when(row.isBlockedByAuthor()).thenReturn(true);
+        when(recruitments.findRecruitmentList(2L, null, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 11)))
+                .thenReturn(List.of(row));
+        stubDetail(recruitment, null, false, true);
+
+        var list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
+        var detail = service.getRecruitment(2L, 11L);
+
+        assertEquals("모집글", list.getTitle());
+        assertEquals(list.getTitle(), detail.getTitle());
+        assertEquals(RecruitmentParticipationView.NONE, detail.getParticipating());
+        assertFalse(list.isJoinable());
+        assertFalse(detail.isJoinable());
+        assertEquals(6667, list.getEstimatedFee());
+        assertEquals(list.getEstimatedFee(), detail.getEstimatedFee());
+        verifyNoInteractions(users, participants, bookmarks, userBlockService);
     }
 
     @Test
     void historyLoadsBookmarkFlagsOnceForWholePageIncludingMaskedRows() {
         Recruitments visible = recruitment(user(1L));
-        Recruitments hidden = recruitment(user(1L));
+        Recruitments hidden = recruitment(user(3L));
         ReflectionTestUtils.setField(hidden, "id", 12L);
         ReflectionTestUtils.setField(hidden, "visibility", RecruitmentVisibility.HIDDEN);
         when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(2L, PageRequest.of(0, 10)))
-                .thenReturn(new PageImpl<>(List.of(participant(visible, RecruitmentParticipationView.JOINED),
-                        participant(hidden, RecruitmentParticipationView.REMOVED))));
+                .thenReturn(List.of(participant(visible, RecruitmentParticipationView.JOINED),
+                        participant(hidden, RecruitmentParticipationView.REMOVED)));
         when(bookmarks.findBookmarkedRecruitmentIds(2L, List.of(11L, 12L))).thenReturn(List.of(12L));
 
         var response = participationService.getMyParticipation(2L, 0, 10);
@@ -153,6 +202,7 @@ class RecruitmentParticipationResponseTest {
         assertNull(response.getLast().getAuthorId());
         verify(bookmarks).findBookmarkedRecruitmentIds(2L, List.of(11L, 12L));
         verifyNoMoreInteractions(bookmarks);
+        verify(userBlockService).findBlockedIdsAmong(2L, List.of(1L));
     }
 
     @ParameterizedTest
@@ -217,6 +267,18 @@ class RecruitmentParticipationResponseTest {
             participant.remove("제외 사유", now.minusMinutes(1));
         }
         return participant;
+    }
+
+    private void stubDetail(Recruitments recruitment, RecruitmentParticipants participant,
+                            boolean bookmarked, boolean blockedByAuthor) {
+        var row = mock(RecruitmentsRepository.RecruitmentDetailRow.class);
+        when(row.getRecruitment()).thenReturn(recruitment);
+        when(row.getParticipantStatus()).thenReturn(participant == null ? null : participant.getStatus());
+        when(row.getRemovalReason()).thenReturn(participant == null ? null : participant.getRemovalReason());
+        when(row.isBookmarked()).thenReturn(bookmarked);
+        when(row.isBlockedByAuthor()).thenReturn(blockedByAuthor);
+        when(recruitments.findVisibleDetail(2L, recruitment.getId(), RecruitmentVisibility.VISIBLE))
+                .thenReturn(Optional.of(row));
     }
 
     private Recruitments recruitment(Users author) {

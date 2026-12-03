@@ -3,7 +3,6 @@ package com.irummate.domain.recruitment.repository;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipantRole;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipants;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -39,9 +38,9 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
                                 @Param("status") RecruitmentParticipantStatus status);
 
 
-    // 참여 이력의 모집글과 작성자를 함께 조회해 추가 조회 반복 방지
+    // 모집글과 작성자를 함께 조회한다. 총 건수를 반환하지 않으므로 count 쿼리는 실행하지 않는다.
     @EntityGraph(attributePaths = {"recruitment", "recruitment.author"})
-    Page<RecruitmentParticipants> findAllByUser_IdOrderByJoinedAtDescIdDesc(
+    List<RecruitmentParticipants> findAllByUser_IdOrderByJoinedAtDescIdDesc(
             Long userId,
             Pageable pageable
     );

@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.service.RecruitmentChatRoomService;
 
 import com.irummate.domain.recruitment.entity.*;
@@ -31,11 +32,12 @@ import static org.mockito.Mockito.*;
 
 class RecruitmentJoinValidationTest {
     private final RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
+    private final UserBlockService userBlockService = mock(UserBlockService.class);
     private final RecruitmentParticipantsRepository participants = mock(RecruitmentParticipantsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final EntityManager entityManager = mock(EntityManager.class);
     private final RecruitmentParticipationService service =
-            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService);
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
     private final Users viewer = user(2L);
 
@@ -101,6 +103,20 @@ class RecruitmentJoinValidationTest {
         assertEquals(initialCount + 1, recruitment.getNowParticipants());
         assertEquals(initialCount == 2 ? RecruitmentStatus.CLOSED : RecruitmentStatus.OPEN, recruitment.getStatus());
         assertEquals(initialCount == 2 ? RecruitmentCloseReason.FULL : null, recruitment.getCloseReason());
+    }
+
+    @Test
+    void blockBetweenApplicantAndAuthorRejectsNewParticipationWithoutExposingReason() {
+        Recruitments recruitment = recruitment(user(1L), 1);
+        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(userBlockService.isBlockedBetween(2L, 1L)).thenReturn(true);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, 11L));
+
+        assertEquals(ErrorCode.FORBIDDEN, error.getErrorCode());
+        assertEquals("현재 이 모집에 참여할 수 없어요.", error.getMessage());
+        assertEquals(1, recruitment.getNowParticipants());
+        verify(participants, never()).save(any());
     }
 
     @Test

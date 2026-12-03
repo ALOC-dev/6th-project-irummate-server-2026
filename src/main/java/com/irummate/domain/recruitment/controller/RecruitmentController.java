@@ -99,7 +99,7 @@ public class RecruitmentController {
     @Operation(summary = "모집글 상세 조회", description = "숨김 글은 작성자만 조회할 수 있습니다. participating은 MINE·JOINED·LEFT·REMOVED·NONE 중 하나이며, 본인이 강제 제외된 경우에만 removalReason을 제공합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "모집글 상세 정보와 내 참여 상태, 참여 가능 여부, 즐겨찾기 여부 및 공개 상태를 반환합니다."),
-            @ApiResponse(responseCode = "404", description = "사용자 또는 모집글을 찾을 수 없거나, 작성자가 아닌 사용자가 숨김 글을 조회했습니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
+            @ApiResponse(responseCode = "404", description = "모집글을 찾을 수 없거나 현재 사용자가 조회할 수 없는 글입니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
     })
     @GetMapping("/{recruitmentId}")
     public ResponseEntity<GlobalApiResponse<RecruitmentDetailResponseDto>> getRecruitment(

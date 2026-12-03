@@ -65,8 +65,20 @@ public class RecruitmentDetailResponseDto {
             LocalDateTime now,
             String authorId
     ) {
+        return from(recruitment, participating, removalReason, bookmarked, now, authorId, false);
+    }
+
+    public static RecruitmentDetailResponseDto from(
+            Recruitments recruitment,
+            RecruitmentParticipationView participating,
+            String removalReason,
+            boolean bookmarked,
+            LocalDateTime now,
+            String authorId,
+            boolean blockedByAuthor
+    ) {
         // now: 참여 가능 여부 판단 기준 시각(서비스에서 주입된 Clock으로 계산해 전달)
-        boolean joinable = participating.isJoinable(recruitment, now);
+        boolean joinable = participating.isJoinable(recruitment, now, blockedByAuthor);
         boolean full =
                 recruitment.getNowParticipants()
                         >= recruitment.getMaxParticipants();

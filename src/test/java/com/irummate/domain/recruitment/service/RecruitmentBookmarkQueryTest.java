@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipationView;
 import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
@@ -162,7 +163,7 @@ class RecruitmentBookmarkQueryTest {
         statistics.clear();
         try {
             RecruitmentBookmarkService service = new RecruitmentBookmarkService(
-                    bookmarks, mock(RecruitmentsRepository.class), mock(UsersRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), new HashIdsUtils("test-salt", "8"));
+                    bookmarks, mock(RecruitmentsRepository.class), mock(UsersRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), new HashIdsUtils("test-salt", "8"), mock(UserBlockService.class));
             var response = new TransactionTemplate(transactionManager).execute(tx ->
                     service.getMyBookmarks(firstUser, null, null, 10));
 
