@@ -49,6 +49,14 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
            WHEN mr.user_high_id = :userId
            THEN :recommendedAt
            ELSE mr.user_high_recommended_at
+       END,
+       user_low_replenished = CASE
+           WHEN mr.user_low_id = :userId THEN :replenished
+           ELSE mr.user_low_replenished
+       END,
+       user_high_replenished = CASE
+           WHEN mr.user_high_id = :userId THEN :replenished
+           ELSE mr.user_high_replenished
        END
     WHERE mr.match_request_id = :matchRequestId
         AND mr.match_request_id IN (
@@ -109,7 +117,38 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("matchRequestId") Long matchRequestId,
             @Param("userId") Long userId,
             @Param("semester") String semester,
-            @Param("recommendedAt") LocalDateTime recommendedAt
+            @Param("recommendedAt") LocalDateTime recommendedAt,
+            @Param("replenished") boolean replenished
+    );
+
+    // 오늘 발급한 카드는 모두 자리를 차지하며, 최초 카드의 빠른 종료만 자리를 돌려준다.
+    @Query(value = """
+        WITH recommendations AS (
+            SELECT user_low_recommended_at AS recommended_at, user_low_replenished AS replenished,
+                   closed_at, close_reason
+            FROM match_requests
+            WHERE user_low_id = :userId
+              AND user_low_recommended_at >= :startOfToday AND user_low_recommended_at < :startOfTomorrow
+            UNION ALL
+            SELECT user_high_recommended_at, user_high_replenished, closed_at, close_reason
+            FROM match_requests
+            WHERE user_high_id = :userId
+              AND user_high_recommended_at >= :startOfToday AND user_high_recommended_at < :startOfTomorrow
+        )
+        SELECT CASE WHEN COUNT(*) FILTER (WHERE replenished IS NOT TRUE) = 0 THEN 0
+                    ELSE GREATEST(0, :targetCount - COUNT(*) + COUNT(*) FILTER (
+                        WHERE replenished IS NOT TRUE
+                          AND close_reason IS DISTINCT FROM 'BLOCKED'
+                          AND closed_at BETWEEN recommended_at AND recommended_at + INTERVAL '30' MINUTE
+                    ))
+               END
+        FROM recommendations
+        """, nativeQuery = true)
+    int countReplenishableSlots(
+            @Param("userId") Long userId,
+            @Param("startOfToday") LocalDateTime startOfToday,
+            @Param("startOfTomorrow") LocalDateTime startOfTomorrow,
+            @Param("targetCount") int targetCount
     );
 
 
@@ -205,6 +244,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         FROM MatchRequests mr
         WHERE (
             mr.userLow.id = :userId
+            AND mr.userHigh.id NOT IN (:excludedUserIds)
             AND mr.userLowStatus = MatchStatus.NONE
             AND mr.userHighStatus IN (
                 MatchStatus.NONE,
@@ -224,6 +264,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         )
         OR (
             mr.userHigh.id = :userId
+            AND mr.userLow.id NOT IN (:excludedUserIds)
             AND mr.userHighStatus = MatchStatus.NONE
             AND mr.userLowStatus IN (
                 MatchStatus.NONE,
@@ -247,6 +288,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("userId") Long userId,
             @Param("semester") String semester,
             @Param("now") LocalDateTime now,
+            @Param("excludedUserIds") List<Long> excludedUserIds,
             Pageable pageable
     );
 
@@ -441,6 +483,11 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query(value = """
     UPDATE match_requests mr
     SET
+        closed_at = CASE
+            WHEN mr.user_low_status IN ('CLOSED', 'REJECTED') OR mr.user_high_status IN ('CLOSED', 'REJECTED')
+            THEN mr.closed_at
+            ELSE :closedAt
+        END,
         user_low_status = CASE
             WHEN mr.user_low_id IN (:userId1, :userId2)
             THEN 'CLOSED'
@@ -467,7 +514,8 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     int closeOtherMatchRequestsForUsers(
             @Param("userId1") Long userId1,
             @Param("userId2") Long userId2,
-            @Param("confirmedMatchRequestId") Long confirmedMatchRequestId
+            @Param("confirmedMatchRequestId") Long confirmedMatchRequestId,
+            @Param("closedAt") LocalDateTime closedAt
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -506,6 +554,11 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query(value = """
     UPDATE match_requests mr
     SET
+        closed_at = CASE
+            WHEN mr.user_low_status IN ('CLOSED', 'REJECTED') OR mr.user_high_status IN ('CLOSED', 'REJECTED')
+            THEN mr.closed_at
+            ELSE :closedAt
+        END,
         user_low_status = CASE
             WHEN mr.user_low_id = :userId
             THEN 'CLOSED'
@@ -532,5 +585,5 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         FOR NO KEY UPDATE
     )
     """, nativeQuery = true)
-    int closeUnconfirmedMatchRequestsForUser(@Param("userId") Long userId);
+    int closeUnconfirmedMatchRequestsForUser(@Param("userId") Long userId, @Param("closedAt") LocalDateTime closedAt);
 }

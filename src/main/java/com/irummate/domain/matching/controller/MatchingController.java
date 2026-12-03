@@ -2,6 +2,7 @@ package com.irummate.domain.matching.controller;
 
 import com.irummate.domain.matching.dto.ConfirmedContactResponseDto;
 import com.irummate.domain.matching.dto.MatchConfirmRequestDto;
+import com.irummate.domain.matching.dto.MatchingReplenishResponseDto;
 import com.irummate.domain.matching.dto.MatchingRequestDto;
 import com.irummate.domain.matching.dto.MatchingResponseDto;
 import com.irummate.domain.matching.service.MatchingService;
@@ -75,6 +76,22 @@ public class MatchingController {
         matchingService.match(userId);
 
         return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "매칭 성공", null));
+    }
+
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "추가 추천 수와 보충 가능 자리 수를 반환합니다. 후보가 없으면 재시도까지 남은 초를 반환합니다."),
+            @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
+            @ApiResponse(responseCode = "403", description = "매칭 기간, 기숙사 인증 또는 설문 조건을 충족하지 않았습니다."),
+            @ApiResponse(responseCode = "409", description = "이미 최종 매칭되었거나 다른 매칭 추천 요청을 처리 중입니다.")
+    })
+    @RequiresCertification
+    @RequiresMatchDate
+    @PostMapping("/replenish")
+    public ResponseEntity<GlobalApiResponse<MatchingReplenishResponseDto>> replenish(
+            @AuthenticationPrincipal Long userId
+    ) {
+        MatchingReplenishResponseDto result = matchingService.replenish(userId);
+        return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "매칭 카드 보충 처리 완료", result));
     }
 
     @ApiResponses({

@@ -204,11 +204,12 @@ public class UserDetailsService {
                 .filter(Objects::nonNull)
                 .toList();
 
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
-        loginSessionRepository.revokeAllByUserId(userPk, LocalDateTime.now(ZoneId.of("Asia/Seoul")));
+        loginSessionRepository.revokeAllByUserId(userPk, now);
 
         matchRepository.findAllByUserLow_IdOrUserHigh_Id(userPk, userPk)
-                .forEach(match -> match.closeForWithdrawal(userPk));
+                .forEach(match -> match.closeForWithdrawal(userPk, now));
         chatRoomRepository.findMatchRoomsByParticipantId(userPk).forEach(room -> room.close());
         matchRepository.flush();
 

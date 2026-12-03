@@ -32,6 +32,8 @@ import java.time.LocalDateTime;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class MatchRequests {
 
+    public enum CloseReason { BLOCKED }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "match_request_id")
@@ -71,6 +73,13 @@ public class MatchRequests {
     @Column(nullable = false, name = "user_high_status")
     private MatchStatus userHighStatus;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "close_reason")
+    private CloseReason closeReason;
+
+    @Column(name = "closed_at")
+    private LocalDateTime closedAt;
+
     // matchRequest가 생성된 시간(Clock 기준 자동 기록, JpaAuditingConfig)
     @CreatedDate
     @Column(nullable = false, updatable = false)
@@ -83,6 +92,13 @@ public class MatchRequests {
     // userHigh가 추천받은 시간
     @Column(name = "user_high_recommended_at")
     private LocalDateTime userHighRecommendedAt;
+
+    // 같은 매칭이라도 사용자별로 최초 추천과 보충 추천을 구분한다.
+    @Column(name = "user_low_replenished")
+    private Boolean userLowReplenished;
+
+    @Column(name = "user_high_replenished")
+    private Boolean userHighReplenished;
 
 
     public MatchStatus getStatusOf(Long userId) {
@@ -148,7 +164,24 @@ public class MatchRequests {
                 || userHighStatus == MatchStatus.REJECTED;
     }
 
-    public void closeForWithdrawal(Long userId) {
+    // 차단으로 닫힌 카드는 30분 보충 대상에서 제외할 수 있게 사유를 남긴다.
+    public void closeForBlock(LocalDateTime now) {
+        if (isConfirmed() || isRejected()
+                || userLowStatus == MatchStatus.CLOSED || userHighStatus == MatchStatus.CLOSED
+                || (userLowStatus == MatchStatus.NONE && userHighStatus == MatchStatus.NONE)) {
+            return;
+        }
+
+        userLowStatus = MatchStatus.CLOSED;
+        userHighStatus = MatchStatus.CLOSED;
+        closeReason = CloseReason.BLOCKED;
+        closedAt = now;
+    }
+
+    public void closeForWithdrawal(Long userId, LocalDateTime now) {
+        if (userLowStatus != MatchStatus.CLOSED && userHighStatus != MatchStatus.CLOSED && !isRejected()) {
+            closedAt = now;
+        }
         updateStatusOf(userId, MatchStatus.CLOSED);
         if (userLow.getId().equals(userId)) {
             this.userLowPreferences = null;
