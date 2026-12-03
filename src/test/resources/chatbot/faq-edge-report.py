@@ -2,6 +2,7 @@
 import csv
 import json
 import statistics
+import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
@@ -67,6 +68,8 @@ CAUSES = {
 
 def main():
     cases = read("test-cases.json")
+    seed44 = REPORT.name == "faq-seed44-edge-eval"
+    live_count = len(cases) if seed44 else 90
     sources = {faq["id"]: faq for faq in read("faq-source.json")}
     reviews = read("reviews.json", {})
     api_path = REPORT / "mock-api.xml"
@@ -79,8 +82,8 @@ def main():
     for index, case in enumerate(cases):
         row = dict(case)
         rows.append(row)
-        if index >= 90:
-            name = API_TESTS[index - 90]
+        if index >= live_count:
+            name = API_TESTS[index - live_count]
             matches = [(test, verdict) for test, verdict in api.items() if test.startswith(name)]
             test, verdict = matches[0] if len(matches) == 1 else (name, "REVIEW")
             row.update(verdict=verdict, execution=test, executed=verdict != "REVIEW",
@@ -116,7 +119,7 @@ def main():
             causes.append("SELECTOR_FALSE_ACCEPT")
         if kind == "AMBIGUOUS":
             causes.append("AMBIGUOUS_INPUT")
-        if kind == "MULTI_FAQ":
+        if kind == "MULTI_FAQ" and not seed44:
             causes.append("MULTI_FAQ_LIMITATION")
         if kind == "PARTIAL":
             causes.append("PARTIAL_COVERAGE")
@@ -127,6 +130,7 @@ def main():
             row.update(quality=quality, reviewNote=note,
                        verdict="REVIEW" if quality == "REVIEW" else
                        "PASS" if quality == "CORRECT" and (kind == "PARTIAL" or
+                           (seed44 and kind == "MULTI_FAQ") or
                            (kind == "SINGLE_FAQ" and selected in expected)) else "FAIL")
             answer_cause = {"INCORRECT": "ANSWER_INCORRECT", "INCOMPLETE": "ANSWER_INCOMPLETE",
                             "UNSUPPORTED": "ANSWER_HALLUCINATION", "OVERANSWER": "ANSWER_OVERANSWER"}.get(quality)
@@ -134,7 +138,9 @@ def main():
                 causes.append(answer_cause)
         else:
             row["quality"] = "REVIEW"
-    live = [row for row in rows[:90] if row["executed"]]
+        if seed44 and kind == "MULTI_FAQ" and row["verdict"] == "FAIL":
+            causes.append("MULTI_FAQ_LIMITATION" if row["allExpectedInTop3"] else "RETRIEVAL_FAILURE")
+    live = [row for row in rows[:live_count] if row["executed"]]
     save_csv("retrieval-results.csv",
              ["id", "question", "expected", "top1", "l2_1", "top2", "l2_2", "top3", "l2_3", "any_hit", "all_hit", "error"],
              ([r["id"], r["question"], r["expectedFaqIds"],
@@ -179,7 +185,7 @@ def summarize(rows, live):
     correct = sum(r["selected"] in r["expectedFaqIds"] and not r["error"] for r in single)
     summary = [
         "# FAQ Edge Case 평가", "",
-        f"- 실행 {sum(r['executed'] for r in rows)}/100 · PASS {counts['PASS']}/100 · FAIL {counts['FAIL']}/100 · 검토 필요 {counts['REVIEW']}/100",
+        f"- 실행 {sum(r['executed'] for r in rows)}/{len(rows)} · PASS {counts['PASS']} · FAIL {counts['FAIL']} · 검토 필요 {counts['REVIEW']}",
         f"- 단일 FAQ Top-1 {rate(sum(r['top1'] in r['expectedFaqIds'] for r in single), len(single))}",
         f"- 단일 FAQ Recall@3 {rate(len(retrieved), len(single))} · 검색 누락 {len(single)-len(retrieved)}/{len(single)}",
         f"- 단일 FAQ Selector 정확도 {rate(correct, len(single))} · 검색 적중 이후 {rate(correct, len(retrieved))}",
@@ -195,16 +201,34 @@ def summarize(rows, live):
         group = [r for r in rows if r["category"] == category]
         c = Counter(r["verdict"] for r in group)
         summary.append(f"| {category} | {sum(r['executed'] for r in group)}/{len(group)} | {c['PASS']} | {c['FAIL']} | {c['REVIEW']} |")
+    if REPORT.name == "faq-seed44-edge-eval":
+        summary += ["", "## 줄임말과 두 FAQ 질문", ""]
+        models = read("models.json", {})
+        if models:
+            summary.append(f"- 모델 · 임베딩 {models['embedding']} · 선택 {models['selector']} · 생성 {models['answer']}")
+        for category in ("ABBREVIATION", "CONTROL", "EITHER_FAQ", "BOTH_FAQS"):
+            group = [r for r in live if r["category"] == category and not r["error"]]
+            if category == "BOTH_FAQS":
+                result = rate(sum(r["allExpectedInTop3"] for r in group), len(group))
+                summary.append(f"- 두 근거가 모두 Top-3에 포함된 질문 {result}")
+            else:
+                hit = rate(sum(r["hit"] for r in group), len(group))
+                selected = rate(sum(r["selected"] in r["expectedFaqIds"] for r in group), len(group))
+                summary.append(f"- {category} · Recall@3 {hit} · 적합한 FAQ 선택 {selected}")
+        times = [r["elapsedMs"] for r in live if "elapsedMs" in r and not r["error"]]
+        if times:
+            summary.append(f"- 전체 호출 응답 시간 중앙값 {statistics.median(times):g}ms · 범위 {min(times)}–{max(times)}ms")
     summary += ["", "## L2 최근접 거리", "",
                 f"- 단일 FAQ {distribution(single)}", f"- OOS {distribution(none)}",
                 f"- Selector 오선택 {distribution([r for r in single if 'SELECTOR_WRONG_FAQ' in r['causes']])}",
                 f"- OOS 오수락 {distribution([r for r in none if 'SELECTOR_FALSE_ACCEPT' in r['causes']])}",
                 f"- 오거절 전체 {distribution([r for r in single if r['selected'] is None and not r['error']])}",
-                "", "기존 95문항의 Top-1 68/75, Recall@3 75/75, Selector 74/75, OOS 20/20은 별도 평가셋의 기준값이다. "
-                "이번 평가에는 숫자 경계·구어체·복합 질문·근거 조작이 포함되므로 수치 차이만으로 성능 변화를 단정하지 않는다.",
                 "", "단일 FAQ 지표는 정답으로 인정된 ID 중 하나를 기준으로 한다. 복합·부분·모호한 질문은 단일 FAQ 정확도에서 제외한다. "
                 "FAIL은 기대 답변을 충족하지 못한 경우이며, 복합 문항에서 단일 FAQ 구조의 한계를 Selector 오류로 세지 않는다."
                 ]
+    if REPORT.name != "faq-seed44-edge-eval":
+        summary += ["", "기존 95문항의 Top-1 68/75, Recall@3 75/75, Selector 74/75, OOS 20/20은 별도 평가셋의 기준값이다. "
+                    "이번 평가에는 숫자 경계·구어체·복합 질문·근거 조작이 포함되므로 수치 차이만으로 성능 변화를 단정하지 않는다."]
     analysis = REPORT / "analysis.md"
     if analysis.exists():
         summary += ["", analysis.read_text(encoding="utf-8-sig")]
@@ -212,4 +236,8 @@ def summarize(rows, live):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["seed44"]:
+        REPORT = REPORT.with_name("faq-seed44-edge-eval")
+    elif sys.argv[1:]:
+        raise SystemExit("usage: faq-edge-report.py [seed44]")
     main()

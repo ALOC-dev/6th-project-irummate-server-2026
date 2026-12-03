@@ -42,3 +42,41 @@ Copy-Item build/test-results/test/TEST-com.irummate.chatbot.FaqChatControllerTes
 Python 3으로 `src/test/resources/chatbot/faq-edge-report.py`를 실행하면 같은 디렉터리에
 `retrieval-results.csv`, `selector-results.csv`, `answer-results.json`, `failures.md`,
 `summary.md`가 생성된다. `analysis.md`를 추가하면 다음 리포트 생성 시 요약에 포함된다.
+
+## 초기 FAQ 44건 평가
+
+`faq-seed44-edge-cases.json`은 줄임말과 같은 뜻의 일반 표현 5쌍, 어느 FAQ 하나로도
+답할 수 있는 질문 2개, 두 FAQ가 모두 필요한 질문 3개로 구성된다. 결과는
+`build/reports/faq-seed44-edge-eval/`에 기록된다.
+
+Docker에서 처음 한 번 평가 전용 DB를 띄운다. 아래 계정은 로컬 평가 컨테이너 전용이다.
+포트는 루프백에만 바인딩되며, 평가 모드는 이 주소로만 접속한다.
+
+```powershell
+docker run --detach --name irummate-faq-seed44-eval --publish 127.0.0.1:55444:5432 `
+  --env POSTGRES_DB=irummate_faq_seed44 --env POSTGRES_USER=faq_eval `
+  --env POSTGRES_PASSWORD=local_faq_eval `
+  --mount "type=bind,source=$((Resolve-Path init.sql).Path),target=/docker-entrypoint-initdb.d/init.sql,readonly" `
+  pgvector/pgvector:pg17
+```
+
+DB가 준비되면 루트 `.env` 또는 프로세스의 `OPENAI_API_KEY`로 평가를 실행한다.
+처음 실행은 시더가 FAQ 44건을 임베딩한다. 이후 실행은 같은 DB를 재사용하며, 각 신규
+질문은 임베딩·FAQ 선택·답변 생성 단계를 최대 1회씩 호출한다. SDK 재시도는 별도다.
+이전 평가의 문항 결과가 있으면 건너뛴다. FAQ 원문·벡터, 평가 문항 또는 모델 설정이
+달라졌다면 기존 결과 디렉터리를 먼저 보관하고 새 평가를 시작한다.
+
+```powershell
+$env:FAQ_EDGE_LIVE_TEST = 'true'
+$env:FAQ_EDGE_DATASET = 'seed44'
+try {
+    .\gradlew.bat test --rerun --tests 'com.irummate.chatbot.FaqEdgeCaseLiveTest' --console=plain
+    if ($LASTEXITCODE -ne 0) { throw 'FAQ 44건 평가 실패' }
+    python src/test/resources/chatbot/faq-edge-report.py seed44
+} finally {
+    Remove-Item Env:FAQ_EDGE_LIVE_TEST,Env:FAQ_EDGE_DATASET -ErrorAction SilentlyContinue
+}
+```
+
+줄임말과 일반 표현은 Recall@3과 적합한 FAQ 선택률을 비교한다. 두 근거가 필요한 문항은
+두 FAQ가 모두 Top-3에 있었는지와 최종 답변이 두 근거를 포함했는지를 따로 확인한다.
