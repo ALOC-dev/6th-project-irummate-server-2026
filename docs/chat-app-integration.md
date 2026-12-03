@@ -1,8 +1,8 @@
-# 채팅 푸시 앱 연동 및 실기기 확인
+# 채팅 앱 연동 및 실기기 확인
 
 매칭·모집 채팅방의 앱 연동 절차와 Android·iOS 실기기 확인 항목이다. 백엔드 구현은 완료됐으며 앱 연동과 실기기 검증은 진행 전이다.
 
-[채팅 설계와 구독 결정](chat-recruitment-design.md#fcm-추가-후-두-구독을-유지한-이유) · [채팅과 FCM 성능 측정](chat-performance.md)
+[채팅 설계와 구독 결정](chat-recruitment-design.md#채팅-이벤트-구독-통합) · [채팅과 FCM 성능 측정](chat-performance.md)
 
 ## STOMP 구독과 읽음 동기화
 
@@ -10,9 +10,16 @@
 
 | 구독 경로 | 앱에서 사용하는 데이터 |
 |---|---|
-| `/user/queue/chat-events` | `MESSAGE`로 메시지 추가, `READ`로 읽음 상태 갱신 |
-| `/user/queue/chat-notifications` | 방별·전체 미읽음 개수 갱신과 필요한 화면에서의 인앱 배너 |
+| `/user/queue/chat-events` | `MESSAGE`, `READ`, `NOTIFICATION`을 앱 공통 연결에서 수신 |
 | `/user/queue/chat-errors` | 현재 연결의 전송 실패 안내. 응답은 `errorCode`와 `message`를 담는다. |
+
+| 이벤트 `type` | 필드와 앱 처리 |
+|---|---|
+| `MESSAGE` | `roomId`, `messageId`, `senderId`, `senderName`, `senderProfileImageUrl`, `message`, `createdAt`, `isRead`. 대화와 방 목록의 마지막 메시지를 반영한다. 자신의 메시지 반향은 `senderId`로 식별하고, 인앱 배너는 상대 메시지에만 표시한다. |
+| `READ` | `roomId`, `readerId`, `lastReadMessageId`. 읽음 위치를 갱신한다. |
+| `NOTIFICATION` | `roomId`, `messageId`, `unreadCount`, `totalUnreadCount`. 방·탭 미읽음 숫자를 서버 값으로 갱신한다. |
+
+서버는 `MESSAGE`를 미읽음 집계보다 먼저 발행한다. 앱은 두 이벤트의 수신 순서에 의존하지 않고 각 필드를 독립적으로 반영한다. 첫 앱 연동에서는 `/user/queue/chat-events`의 `type`에 따라 처리한다.
 
 ### 읽음 처리
 
@@ -33,12 +40,12 @@
 
 ## 앱 상태별 알림 표시
 
-같은 새 메시지의 WebSocket 개인 알림과 FCM 푸시가 포그라운드에 있는 앱에 모두 도착할 수 있다. 앱이 앞에 있을 때는 WebSocket 이벤트로 화면을 갱신하고, `type=CHAT_MESSAGE`인 FCM의 시스템 배너는 표시하지 않는다.
+같은 새 메시지의 WebSocket 이벤트와 FCM 푸시가 포그라운드에 있는 앱에 모두 도착할 수 있다. 앱이 앞에 있을 때는 WebSocket으로 화면을 갱신하고, `type=CHAT_MESSAGE`인 FCM의 시스템 배너는 표시하지 않는다.
 
 | 앱 상태 | 표시 규칙 |
 |---|---|
 | 해당 채팅방을 보는 중 | 새 메시지를 화면에 추가하고 실제로 확인한 위치까지 읽음 처리한다. 같은 방의 새 메시지 배너는 표시하지 않는다. |
-| 앱에서 다른 화면을 보는 중 | 목록과 미읽음 개수를 갱신한다. 배너가 필요하면 WebSocket 개인 알림에 따른 인앱 배너만 표시한다. |
+| 앱에서 다른 화면을 보는 중 | 상대의 `MESSAGE`를 받으면 목록을 갱신하고 필요한 경우 `messageId`당 인앱 배너를 한 번 표시한다. `NOTIFICATION`은 미읽음 숫자를 갱신한다. |
 | 앱이 백그라운드에 있거나 닫힘 | 수신 설정과 기기 권한이 허용되면 FCM 시스템 알림을 표시한다. 탭해서 들어오면 서버 값으로 채팅 목록과 미읽음 개수를 맞춘다. |
 
 수신자가 메시지를 바로 읽어도, 이미 등록된 푸시 작업은 발송될 수 있다. 현재 서버는 발송 직전에 기기·세션·푸시 설정과 방 멤버십을 확인한다. 읽은 메시지를 발송 전에 제외하는 정책은 별도다. [발송 대상 재확인](../src/main/java/com/irummate/domain/notification/repository/PushJobRepository.java)

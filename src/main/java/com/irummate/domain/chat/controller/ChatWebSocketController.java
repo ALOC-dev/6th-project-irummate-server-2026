@@ -1,6 +1,5 @@
 package com.irummate.domain.chat.controller;
 
-import com.irummate.domain.chat.dto.ChatMessageResponseDto;
 import com.irummate.domain.chat.dto.ChatMessageSendRequestDto;
 import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.chat.service.ChatService;
@@ -39,13 +38,13 @@ public class ChatWebSocketController {
         Long senderId = resolveSenderId(principal);
         Long roomId = requestDto.getRoomId();
 
-        ChatMessageResponseDto responseDto = chatService.sendMessage(
+        var event = chatService.sendMessage(
                 roomId,
                 senderId,
                 requestDto.getMessage()
         );
 
-        chatDelivery.publishMessage(roomId, senderId, responseDto);
+        chatDelivery.publishMessage(senderId, event);
     }
 
     @MessageExceptionHandler(BusinessException.class)

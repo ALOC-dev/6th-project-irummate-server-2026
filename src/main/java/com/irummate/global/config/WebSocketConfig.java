@@ -147,8 +147,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private void validateSubscribe(StompHeaderAccessor accessor) {
         String destination = accessor.getDestination();
         if (CHAT_ERROR_DESTINATION.equals(destination)
-                || ("/user" + ChatSocketSessions.EVENTS_QUEUE).equals(destination)
-                || ("/user" + ChatSocketSessions.NOTIFICATIONS_QUEUE).equals(destination)) {
+                || ("/user" + ChatSocketSessions.EVENTS_QUEUE).equals(destination)) {
             return;
         }
 

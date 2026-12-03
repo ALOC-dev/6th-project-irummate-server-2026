@@ -6,7 +6,6 @@ import { Counter, Trend } from 'k6/metrics';
 const { port, users } = JSON.parse(open(__ENV.CHAT_FIXTURE));
 const rate = Number(__ENV.CHAT_RATE);
 const duration = Number(__ENV.CHAT_SECONDS);
-const single = __ENV.CHAT_SINGLE === 'true';
 const hotRoom = __ENV.CHAT_HOT === 'true';
 const repeat = Number(__ENV.CHAT_REPEAT || 1);
 const senders = hotRoom ? users.filter(user => user.roomId === users[0].roomId) : users;
@@ -40,8 +39,9 @@ export default function ({ connectsAt, startsAt }) {
 
 function runUser(user, startsAt) {
     const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws/chat/websocket');
-    const messageIds = new Set();
-    const unreadIds = new Set();
+    const messageSendTimes = new Map();
+    const notificationReceiveTimes = new Map();
+    const pairedIds = new Set();
     const times = [];
     let expected = 0;
     let finished = false;
@@ -52,6 +52,12 @@ function runUser(user, startsAt) {
         if (reported.has(reason)) return;
         reported.add(reason);
         console.warn('chat fixture user ' + user.id + ': ' + reason);
+    }
+    function recordUnreadWhenPaired(id) {
+        if (messageSendTimes.has(id) && notificationReceiveTimes.has(id) && !pairedIds.has(id)) {
+            unreadMs.add(notificationReceiveTimes.get(id) - messageSendTimes.get(id));
+            pairedIds.add(id);
+        }
     }
     const windowMs = duration * 1000;
     const cycleMs = windowMs + 4000;
@@ -77,7 +83,6 @@ function runUser(user, startsAt) {
             const [header, body] = packet.trimStart().split('\n\n', 2);
             if (header.startsWith('CONNECTED') && !ready) {
                 const subscriptions = ['/user/queue/chat-events', '/user/queue/chat-errors'];
-                if (!single) subscriptions.push('/user/queue/chat-notifications');
                 subscriptions.forEach((destination, id) => socket.send(frame('SUBSCRIBE', { id, destination })));
                 ready = true;
                 continue;
@@ -88,18 +93,28 @@ function runUser(user, startsAt) {
             }
             if (!header.startsWith('MESSAGE') || !body) continue;
             const payload = JSON.parse(body);
-            if (payload.senderId === user.publicId || typeof payload.message !== 'string') continue;
-            const [, id, sentAt] = payload.message.split('|').map(Number);
-            const elapsed = Date.now() - sentAt;
-            if (payload.type === 'MESSAGE') {
-                if (messageIds.has(id)) fail('duplicate message');
-                else messageMs.add(elapsed);
-                messageIds.add(id);
-            }
-            if (Number.isInteger(payload.unreadCount) && Number.isInteger(payload.totalUnreadCount)) {
-                if (unreadIds.has(id)) fail('duplicate unread update');
-                else unreadMs.add(elapsed);
-                unreadIds.add(id);
+            const id = payload.messageId;
+            if (payload.type === 'MESSAGE' && payload.senderId !== user.publicId && typeof payload.message === 'string') {
+                if (messageSendTimes.has(id)) {
+                    fail('duplicate message');
+                    continue;
+                }
+                const sentAt = Number(payload.message.split('|')[2]);
+                messageSendTimes.set(id, sentAt);
+                messageMs.add(Date.now() - sentAt);
+                recordUnreadWhenPaired(id);
+            } else if (payload.type === 'NOTIFICATION') {
+                if (!Number.isInteger(id) || !Number.isInteger(payload.unreadCount)
+                    || !Number.isInteger(payload.totalUnreadCount)) {
+                    fail('invalid unread update');
+                    continue;
+                }
+                if (notificationReceiveTimes.has(id)) {
+                    fail('duplicate unread update');
+                    continue;
+                }
+                notificationReceiveTimes.set(id, Date.now());
+                recordUnreadWhenPaired(id);
             }
         }
     });
@@ -117,8 +132,11 @@ function runUser(user, startsAt) {
     }
     setTimeout(() => {
         finished = true;
-        received.add(messageIds.size);
-        missing.add(Math.abs(expected - messageIds.size) + Math.abs(expected - unreadIds.size));
+        received.add(messageSendTimes.size);
+        missing.add(Math.abs(expected - messageSendTimes.size) + Math.abs(expected - notificationReceiveTimes.size));
+        if (pairedIds.size < Math.min(messageSendTimes.size, notificationReceiveTimes.size)) {
+            fail('message and unread update IDs do not match');
+        }
         failures.add(0);
         socket.close();
     }, Math.max(0, startsAt + repeat * cycleMs - Date.now()));

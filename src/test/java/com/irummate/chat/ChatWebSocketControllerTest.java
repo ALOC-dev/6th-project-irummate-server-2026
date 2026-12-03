@@ -1,6 +1,7 @@
 package com.irummate.chat;
 
-import com.irummate.domain.chat.dto.ChatMessageResponseDto;
+import com.irummate.domain.chat.dto.ChatEventType;
+import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatMessageSendRequestDto;
 import com.irummate.domain.chat.controller.ChatWebSocketController;
 import com.irummate.domain.chat.service.ChatDelivery;
@@ -31,12 +32,16 @@ class ChatWebSocketControllerTest {
         ChatWebSocketController controller = new ChatWebSocketController(chatService, delivery);
         ChatMessageSendRequestDto request = mock(ChatMessageSendRequestDto.class);
         LocalDateTime createdAt = LocalDateTime.of(2026, 9, 24, 20, 0);
-        ChatMessageResponseDto response = new ChatMessageResponseDto(
+        ChatMessageEventDto response = new ChatMessageEventDto(
+                ChatEventType.MESSAGE,
+                7L,
                 106L,
                 "hashed-sender",
                 "hello",
                 createdAt,
-                false
+                false,
+                "Sender",
+                null
         );
         when(request.getRoomId()).thenReturn(7L);
         when(request.getMessage()).thenReturn("hello");
@@ -44,7 +49,7 @@ class ChatWebSocketControllerTest {
 
         controller.sendMessage(request, new WebSocketPrincipal(1L));
 
-        verify(delivery).publishMessage(7L, 1L, response);
+        verify(delivery).publishMessage(1L, response);
     }
 
     @Test

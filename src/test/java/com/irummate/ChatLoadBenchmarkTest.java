@@ -5,9 +5,9 @@ import com.google.firebase.messaging.BatchResponse;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.SendResponse;
-import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.recruitment.dto.RecruitmentCreateRequestDto;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
+import com.irummate.domain.recruitment.service.RecruitmentNotificationService;
 import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
 import com.irummate.domain.recruitment.service.RecruitmentService;
 import jakarta.persistence.EntityManagerFactory;
@@ -17,7 +17,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,9 +40,9 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
     @Autowired RecruitmentService recruitmentService;
     @Autowired RecruitmentParticipationService participation;
     @Autowired EntityManagerFactory entityManagerFactory;
-    @Autowired ChatDelivery delivery;
     @MockitoBean FirebaseApp firebaseApp;
     @MockitoBean FirebaseMessaging firebase;
+    @MockitoBean RecruitmentNotificationService recruitmentNotifications;
 
     @TempDir Path output;
 
@@ -62,28 +61,19 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
         int users = Integer.getInteger("chat.load.users", 200);
         int seconds = Integer.getInteger("chat.load.seconds", 20);
         int repeats = Integer.getInteger("chat.load.repeats", 3);
-        boolean single = Boolean.getBoolean("chat.load.single");
-        boolean compare = Boolean.getBoolean("chat.load.compare");
         String label = System.getProperty("chat.load.label", "baseline");
-        boolean singleFirst = false;
         for (var scenario : System.getProperty("chat.load.scenarios", "2,10,hot").split(",")) {
             int roomSize = scenario.equals("hot") ? 10 : Integer.parseInt(scenario);
             assertThat(users % roomSize).isZero();
             var rates = scenario.equals("hot") ? "10" : System.getProperty("chat.load.rates", "10,25,50");
             for (var rate : rates.split(",")) {
-                var modes = compare ? List.of(singleFirst, !singleFirst) : List.of(single);
-                for (boolean mode : modes) {
-                    if (compare) ReflectionTestUtils.setField(delivery, "singleSubscription", mode);
-                    String caseLabel = compare ? label + (mode ? "-single" : "-dual") : label;
-                    measure(caseLabel, scenario, rate, users, roomSize, seconds, repeats, mode);
-                }
-                singleFirst = !singleFirst;
+                measure(label, scenario, rate, users, roomSize, seconds, repeats);
             }
         }
     }
 
     private void measure(String label, String scenario, String rate, int users, int roomSize,
-                         int seconds, int repeats, boolean single) throws Exception {
+                         int seconds, int repeats) throws Exception {
         var reportDirectory = Path.of("build", "chat-load", label);
         Files.createDirectories(reportDirectory);
         jdbc.execute("TRUNCATE users RESTART IDENTITY CASCADE");
@@ -94,7 +84,7 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
         var process = new ProcessBuilder(System.getProperty("chat.load.k6"), "run", "--quiet",
                 "src/test/resources/chat/chat-load.js");
         process.environment().putAll(Map.of("CHAT_FIXTURE", fixture.toAbsolutePath().toString(),
-                "CHAT_RATE", rate, "CHAT_SECONDS", Integer.toString(seconds), "CHAT_SINGLE", Boolean.toString(single),
+                "CHAT_RATE", rate, "CHAT_SECONDS", Integer.toString(seconds),
                 "CHAT_REPEAT", Integer.toString(repeats), "CHAT_HOT", Boolean.toString(scenario.equals("hot"))));
         process.redirectOutput(log.toFile());
         process.redirectError(reportDirectory.resolve(name + ".stderr.log").toFile());

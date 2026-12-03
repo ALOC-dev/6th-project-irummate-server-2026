@@ -2,6 +2,7 @@ package com.irummate.domain.chat.service;
 
 import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.dto.ChatMemberReadCursor;
+import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatMessageResponseDto;
 import com.irummate.domain.chat.dto.ChatMessagesResponseDto;
 import com.irummate.domain.chat.dto.ChatReadResponseDto;
@@ -243,7 +244,7 @@ public class ChatService {
     }
 
     @Transactional
-    public ChatMessageResponseDto sendMessage(Long roomId, Long senderId, String message) {
+    public ChatMessageEventDto sendMessage(Long roomId, Long senderId, String message) {
         validateSendRequest(roomId, senderId, message);
         Users sender = requireActiveUser(senderId);
         // Serialize inserts in the same room so a later ID cannot become visible before an earlier one.
@@ -268,7 +269,7 @@ public class ChatService {
         }
 
         Boolean isRead = matchRoom ? Boolean.FALSE : null;
-        return ChatMessageResponseDto.from(savedMessage, hashIdsUtils.encode(senderId), isRead);
+        return ChatMessageEventDto.from(roomId, savedMessage, hashIdsUtils.encode(senderId), isRead);
     }
 
     @Transactional

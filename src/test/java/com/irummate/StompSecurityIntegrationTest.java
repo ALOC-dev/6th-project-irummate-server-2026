@@ -3,11 +3,11 @@ package com.irummate;
 import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.entity.ChatRoomStatus;
 import com.irummate.domain.chat.entity.ChatRoomType;
-import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.notification.repository.PushJobRepository;
 import com.irummate.domain.recruitment.dto.RecruitmentCreateRequestDto;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipantRemoveRequestDto;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
+import com.irummate.domain.recruitment.service.RecruitmentNotificationService;
 import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
 import com.irummate.domain.recruitment.service.RecruitmentService;
 import com.irummate.global.exception.BusinessException;
@@ -28,6 +28,7 @@ import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
@@ -36,6 +37,7 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
+import tools.jackson.databind.JsonNode;
 
 import java.lang.reflect.Type;
 import java.net.URI;
@@ -67,8 +69,8 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @Autowired RecruitmentParticipationService recruitmentParticipation;
     @Autowired PushJobRepository pushJobs;
     @Autowired TransactionTemplate transactions;
-    @Autowired ChatDelivery chatDelivery;
     @Autowired UserBlockService userBlocks;
+    @MockitoBean RecruitmentNotificationService recruitmentNotifications;
     private final List<WebSocketStompClient> clients = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
 
@@ -139,7 +141,8 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
 
             userBlocks.unblock(ALICE, BOB);
             sendChat(alice, "after unblock");
-            assertThat(bobEvents.poll(5, TimeUnit.SECONDS)).contains("after unblock");
+            assertThat(receiveMessageAndNotification(bobEvents).message().path("message").asString())
+                    .isEqualTo("after unblock");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isEqualTo(1);
         } finally {
             ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
@@ -181,8 +184,10 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         try {
             bob.session.send(chatHeaders(), ("{\"roomId\":" + groupRoom + ",\"message\":\"group update\"}")
                     .getBytes(StandardCharsets.UTF_8));
-            assertThat(aliceEvents.poll(5, TimeUnit.SECONDS)).contains("group update");
-            assertThat(otherEvents.poll(5, TimeUnit.SECONDS)).contains("group update");
+            assertThat(receiveMessageAndNotification(aliceEvents).message().path("message").asString())
+                    .isEqualTo("group update");
+            assertThat(receiveMessageAndNotification(otherEvents).message().path("message").asString())
+                    .isEqualTo("group update");
             assertThat(chatService.getTotalUnreadCountValue(ALICE)).isEqualTo(1);
             assertThat(jdbc.queryForList("SELECT recipient_id FROM push_jobs", Long.class))
                     .containsExactlyInAnyOrder(ALICE, OUTSIDER);
@@ -259,7 +264,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     void brokerSendForgeryIsRejectedAndExistingSubscriberReceivesNothing() throws Exception {
         var receiver = connect(access(BOB, bobSession));
         String destination = "/queue/user/" + hashIds.encode(BOB);
-        BlockingQueue<String> received = subscribe(receiver, BOB, "/user/queue/chat-notifications");
+        BlockingQueue<String> received = subscribe(receiver, BOB, "/user/queue/chat-events");
         var attacker = connect(access(ALICE, aliceSession));
 
         attacker.session.send(destination, "forged-notification".getBytes(StandardCharsets.UTF_8));
@@ -274,7 +279,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     void rawServerMessageFrameCannotBypassClientSendRestrictions() throws Exception {
         var receiver = connect(access(BOB, bobSession));
         String destination = "/queue/user/" + hashIds.encode(BOB);
-        var received = subscribe(receiver, BOB, "/user/queue/chat-notifications");
+        var received = subscribe(receiver, BOB, "/user/queue/chat-events");
         BlockingQueue<String> frames = new LinkedBlockingQueue<>();
         var rawClient = new StandardWebSocketClient();
         var raw = rawClient.execute(new TextWebSocketHandler() {
@@ -309,31 +314,31 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     void normalApplicationSendStillDeliversRoomMessageAndPersonalNotification() throws Exception {
         var receiver = connect(access(BOB, bobSession));
         var roomMessages = subscribe(receiver, BOB, "/user/queue/chat-events");
-        var notifications = subscribe(receiver, BOB, "/user/queue/chat-notifications");
         var sender = connect(access(ALICE, aliceSession));
         var senderEvents = subscribe(sender, ALICE, "/user/queue/chat-events");
-        var senderNotifications = subscribe(sender, ALICE, "/user/queue/chat-notifications");
         var outsider = connect(access(OUTSIDER, outsiderSession));
         var outsiderEvents = subscribe(outsider, OUTSIDER, "/user/queue/chat-events");
 
         sendChat(sender, "hello");
 
-        String roomMessage = roomMessages.poll(5, TimeUnit.SECONDS);
-        String notification = notifications.poll(5, TimeUnit.SECONDS);
-        assertThat(roomMessage).isNotNull();
-        assertThat(notification).isNotNull();
-        var event = json.readTree(roomMessage);
+        var frames = receiveMessageAndNotification(roomMessages);
+        var event = frames.message();
+        var notification = frames.notification();
         assertThat(event.path("message").asString()).isEqualTo("hello");
         assertThat(event.path("senderId").asString()).isEqualTo(hashIds.encode(ALICE));
+        assertThat(event.path("senderName").asString()).isEqualTo("user-" + ALICE);
+        assertThat(event.has("unreadCount")).isFalse();
         assertThat(event.path("isRead").isBoolean()).isTrue();
         assertThat(event.path("isRead").asBoolean()).isFalse();
-        assertThat(json.readTree(notification).path("message").asString()).isEqualTo("hello");
+        assertThat(notification.path("unreadCount").asInt()).isEqualTo(1);
+        assertThat(notification.path("totalUnreadCount").asInt()).isEqualTo(1);
+        assertThat(notification.has("message")).isFalse();
         assertThat(senderEvents.poll(5, TimeUnit.SECONDS)).contains("hello");
         assertThat(readChat(roomId, event.path("messageId").asLong(), access(BOB, bobSession))).isEqualTo(200);
         assertThat(senderEvents.poll(5, TimeUnit.SECONDS)).contains("\"type\":\"READ\"");
         assertThat(roomMessages.poll(5, TimeUnit.SECONDS)).contains("\"type\":\"READ\"");
         assertThat(outsiderEvents.poll(300, TimeUnit.MILLISECONDS)).isNull();
-        assertThat(senderNotifications).isEmpty();
+        assertThat(senderEvents).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
     }
 
@@ -341,32 +346,27 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     void singleSubscriptionCarriesUnreadCountsEvenWhenChatPushIsOff() throws Exception {
         registerPushDevice(bobSession, "opted-out-member-device");
         jdbc.update("INSERT INTO notification_preferences (user_id, chat) VALUES (?, false)", BOB);
-        ReflectionTestUtils.setField(chatDelivery, "singleSubscription", true);
         ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
         try {
             var receiver = connect(access(BOB, bobSession));
             var roomMessages = subscribe(receiver, BOB, "/user/queue/chat-events");
-            var notifications = subscribe(receiver, BOB, "/user/queue/chat-notifications");
             var sender = connect(access(ALICE, aliceSession));
             var senderEvents = subscribe(sender, ALICE, "/user/queue/chat-events");
 
             sendChat(sender, "single subscription");
 
-            String message = roomMessages.poll(5, TimeUnit.SECONDS);
-            assertThat(message).isNotNull();
-            var event = json.readTree(message);
+            var frames = receiveMessageAndNotification(roomMessages);
+            var event = frames.message();
             assertThat(event.path("message").asString()).isEqualTo("single subscription");
-            assertThat(event.path("unreadCount").asInt()).isEqualTo(1);
-            assertThat(event.path("totalUnreadCount").asInt()).isEqualTo(1);
+            assertThat(frames.notification().path("unreadCount").asInt()).isEqualTo(1);
+            assertThat(frames.notification().path("totalUnreadCount").asInt()).isEqualTo(1);
             assertThat(event.path("senderName").asString()).isEqualTo("user-" + ALICE);
             assertThat(senderEvents.poll(5, TimeUnit.SECONDS)).contains("single subscription");
             assertThat(readChat(roomId, event.path("messageId").asLong(), access(BOB, bobSession))).isEqualTo(200);
             assertThat(roomMessages.poll(5, TimeUnit.SECONDS)).contains("\"type\":\"READ\"");
-            assertThat(notifications.poll(300, TimeUnit.MILLISECONDS)).isNull();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
         } finally {
             ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
-            ReflectionTestUtils.setField(chatDelivery, "singleSubscription", false);
         }
     }
 
@@ -391,16 +391,15 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         var hostEvents = subscribe(hostOtherDevice, ALICE, events);
         var removedEvents = subscribe(removed, BOB, events);
         var removedOtherEvents = subscribe(removedOtherDevice, BOB, events);
-        var removedNotifications = subscribe(removed, BOB, "/user/queue/chat-notifications");
-        var removedOtherNotifications = subscribe(removedOtherDevice, BOB, "/user/queue/chat-notifications");
         var chatErrors = subscribe(removed, BOB, "/user/queue/chat-errors");
         host.session.send(chatHeaders(), ("{\"roomId\":" + groupRoom + ",\"message\":\"before removal\"}")
                 .getBytes(StandardCharsets.UTF_8));
         assertThat(hostEvents.poll(5, TimeUnit.SECONDS)).contains("before removal");
-        assertThat(removedEvents.poll(5, TimeUnit.SECONDS)).contains("before removal");
-        assertThat(removedOtherEvents.poll(5, TimeUnit.SECONDS)).contains("before removal");
-        assertThat(removedNotifications.poll(5, TimeUnit.SECONDS)).contains("before removal", "\"unreadCount\":1");
-        assertThat(removedOtherNotifications.poll(5, TimeUnit.SECONDS)).contains("before removal");
+        var before = receiveMessageAndNotification(removedEvents);
+        var beforeOtherDevice = receiveMessageAndNotification(removedOtherEvents);
+        assertThat(before.message().path("message").asString()).isEqualTo("before removal");
+        assertThat(before.notification().path("unreadCount").asInt()).isEqualTo(1);
+        assertThat(beforeOtherDevice).isEqualTo(before);
 
         recruitmentParticipation.removeParticipant(ALICE, recruitmentId, RecruitmentParticipantRemoveRequestDto.builder()
                 .targetUserId(hashIds.encode(BOB)).removalReason("Group test removal").build());
@@ -422,11 +421,11 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
                 .isEqualTo(3);
         assertThat(removedEvents.poll(300, TimeUnit.MILLISECONDS)).isNull();
         assertThat(removedOtherEvents).isEmpty();
-        assertThat(removedNotifications).isEmpty();
-        assertThat(removedOtherNotifications).isEmpty();
         sendChat(host, "other room still works");
-        assertThat(removedEvents.poll(5, TimeUnit.SECONDS)).contains("other room still works", "\"roomId\":" + roomId);
-        assertThat(removedOtherEvents.poll(5, TimeUnit.SECONDS)).contains("other room still works");
+        var otherRoom = receiveMessageAndNotification(removedEvents);
+        assertThat(otherRoom.message().path("message").asString()).isEqualTo("other room still works");
+        assertThat(otherRoom.message().path("roomId").asLong()).isEqualTo(roomId);
+        assertThat(receiveMessageAndNotification(removedOtherEvents)).isEqualTo(otherRoom);
     }
 
     @Test
@@ -522,6 +521,32 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         connection.session.subscribe("/queue/user/" + hashIds.encode(BOB), discardingHandler());
         assertThat(connection.errors.poll(5, TimeUnit.SECONDS)).contains("INVALID_WEBSOCKET_DESTINATION");
     }
+
+    @Test
+    void oldChatNotificationSubscriptionIsRejected() throws Exception {
+        var connection = connect(access(ALICE, aliceSession));
+        connection.session.subscribe("/user/queue/chat-notifications", discardingHandler());
+        assertThat(connection.errors.poll(5, TimeUnit.SECONDS)).contains("INVALID_WEBSOCKET_DESTINATION");
+    }
+
+    private MessageAndNotification receiveMessageAndNotification(BlockingQueue<String> frames) throws Exception {
+        String firstFrame = frames.poll(5, TimeUnit.SECONDS);
+        String secondFrame = frames.poll(5, TimeUnit.SECONDS);
+        assertThat(firstFrame).isNotNull();
+        assertThat(secondFrame).isNotNull();
+        var first = json.readTree(firstFrame);
+        var second = json.readTree(secondFrame);
+        boolean messageFirst = "MESSAGE".equals(first.path("type").asString());
+        var message = messageFirst ? first : second;
+        var notification = messageFirst ? second : first;
+        assertThat(message.path("type").asString()).isEqualTo("MESSAGE");
+        assertThat(notification.path("type").asString()).isEqualTo("NOTIFICATION");
+        assertThat(notification.path("messageId")).isEqualTo(message.path("messageId"));
+        assertThat(notification.path("roomId")).isEqualTo(message.path("roomId"));
+        return new MessageAndNotification(message, notification);
+    }
+
+    private record MessageAndNotification(JsonNode message, JsonNode notification) {}
 
     private int readChat(long targetRoomId, long messageId, String token) throws Exception {
         HttpRequest read = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/chat/rooms/" + targetRoomId + "/read"))

@@ -2,14 +2,11 @@ package com.irummate.domain.chat.service;
 
 import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.chat.dto.ChatMessageEventDto;
-import com.irummate.domain.chat.dto.ChatMessageResponseDto;
-import com.irummate.domain.chat.dto.ChatNotificationDto;
+import com.irummate.domain.chat.dto.ChatNotificationEventDto;
 import com.irummate.domain.chat.dto.ChatReadEventDto;
 import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
-import com.irummate.domain.user.repository.UsersRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -31,49 +28,35 @@ public class ChatDelivery {
     private final LoginSessionRepository loginSessions;
     private final ChatSocketSessions sockets;
     private final ChatMessageRepository messages;
-    private final UsersRepository users;
     private final SimpMessagingTemplate messaging;
 
-    @Value("${chat.delivery.single-subscription:false}")
-    private volatile boolean singleSubscription;
-
     @Transactional
-    public void publishMessage(Long roomId, Long senderId, ChatMessageResponseDto message) {
-        boolean combineNotifications = singleSubscription;
+    public void publishMessage(Long senderId, ChatMessageEventDto message) {
+        Long roomId = message.getRoomId();
         List<ChatSocketSessions.Socket> recipients = lockRoomAndFindRecipients(roomId);
-        ChatMessageEventDto event = ChatMessageEventDto.from(roomId, message);
         for (var socket : recipients) {
-            if (!combineNotifications || senderId.equals(socket.principal().getUserId())) {
-                send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE, event);
-            }
+            send(socket, roomId, message);
         }
 
         var otherSockets = recipients.stream().filter(socket -> !senderId.equals(socket.principal().getUserId())).toList();
         if (otherSockets.isEmpty()) return;
 
-        var sender = users.findById(senderId).orElseThrow();
         List<Long> userIds = otherSockets.stream().map(socket -> socket.principal().getUserId()).distinct().toList();
         var unread = messages.countUnreadByRecipients(roomId, userIds).stream()
                 .collect(Collectors.toMap(ChatMessageRepository.RecipientUnreadCount::getUserId, Function.identity()));
         for (var socket : otherSockets) {
             var count = unread.get(socket.principal().getUserId());
-            var notification = new ChatNotificationDto(roomId, message.getSenderId(), sender.getNickname(),
-                    sender.getProfileImageUrl(), message.getMessage(), message.getCreatedAt(),
+            var notification = new ChatNotificationEventDto(roomId, message.getMessageId(),
                     count == null ? 0 : count.getUnreadCount().intValue(),
                     count == null ? 0 : count.getTotalUnreadCount().intValue());
-            if (combineNotifications) {
-                send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE,
-                        ChatMessageEventDto.from(roomId, message, notification));
-            } else {
-                send(socket, roomId, ChatSocketSessions.NOTIFICATIONS_QUEUE, notification);
-            }
+            send(socket, roomId, notification);
         }
     }
 
     @Transactional
     public void publishRead(Long roomId, ChatReadEventDto event) {
         for (var socket : lockRoomAndFindRecipients(roomId)) {
-            send(socket, roomId, ChatSocketSessions.EVENTS_QUEUE, event);
+            send(socket, roomId, event);
         }
     }
 
@@ -92,13 +75,13 @@ public class ChatDelivery {
                 .equals(authorized.get(socket.principal().getSessionId()))).toList();
     }
 
-    private void send(ChatSocketSessions.Socket socket, Long roomId, String queue, Object payload) {
+    private void send(ChatSocketSessions.Socket socket, Long roomId, Object payload) {
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         headers.setSessionId(socket.id());
         headers.setHeader(ChatSocketSessions.ROOM_HEADER, roomId);
         headers.setHeader(ChatSocketSessions.SOCKET_HEADER, socket.id());
         headers.setLeaveMutable(true);
         // Using the socket ID as the user destination confines this message to that exact socket.
-        messaging.convertAndSendToUser(socket.id(), queue, payload, headers.getMessageHeaders());
+        messaging.convertAndSendToUser(socket.id(), ChatSocketSessions.EVENTS_QUEUE, payload, headers.getMessageHeaders());
     }
 }
