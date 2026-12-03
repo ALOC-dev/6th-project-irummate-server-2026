@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.recruitment.dto.RecruitmentBookmarkCursorDto;
 import com.irummate.domain.recruitment.dto.RecruitmentBookmarkListResponseDto;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipationView;
@@ -32,6 +33,7 @@ public class RecruitmentBookmarkService {
     private final UsersRepository usersRepository;
     private final Clock clock;
     private final HashIdsUtils hashIdsUtils;
+    private final UserBlockService userBlockService;
 
     @Transactional(readOnly = true)
     public RecruitmentBookmarkListResponseDto getMyBookmarks(
@@ -60,7 +62,7 @@ public class RecruitmentBookmarkService {
                                 row.getAuthorId().equals(userId),
                                 row.getParticipantStatus()),
                         hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), true,
-                        now
+                        now, row.isBlockedByAuthor()
                 ))
                 .toList();
 
@@ -88,10 +90,10 @@ public class RecruitmentBookmarkService {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
 
-        // 모집 상태와 관계없이 등록 가능. 숨김 처리된 글은 등록 불가
+        // 모집 상태와 관계없이 등록할 수 있지만, 목록에서 숨긴 글은 새로 등록할 수 없다.
         Recruitments recruitment = recruitmentsRepository.findById(recruitmentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
-        if (!recruitment.isVisible()) {
+        if (!recruitment.isVisible() || userBlockService.isBlockedBy(userId, recruitment.getAuthor().getId())) {
             throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
         }
 

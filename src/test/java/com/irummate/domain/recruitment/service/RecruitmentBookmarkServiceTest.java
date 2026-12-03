@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipationView;
 import com.irummate.domain.recruitment.entity.*;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
@@ -30,7 +31,8 @@ class RecruitmentBookmarkServiceTest {
     private final RecruitmentsRepository recruitments = mock(RecruitmentsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final HashIdsUtils hashIdsUtils = new HashIdsUtils("test-salt", "8");
-    private final RecruitmentBookmarkService service = new RecruitmentBookmarkService(bookmarks, recruitments, users, Clock.system(ZoneId.of("Asia/Seoul")), hashIdsUtils);
+    private final UserBlockService userBlockService = mock(UserBlockService.class);
+    private final RecruitmentBookmarkService service = new RecruitmentBookmarkService(bookmarks, recruitments, users, Clock.system(ZoneId.of("Asia/Seoul")), hashIdsUtils, userBlockService);
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(123456000);
 
     @Test
@@ -123,6 +125,9 @@ class RecruitmentBookmarkServiceTest {
     @Test
     void repeatedRegistrationSucceedsWithoutLockingPost() {
         Recruitments recruitment = mock(Recruitments.class);
+        Users author = mock(Users.class);
+        when(author.getId()).thenReturn(1L);
+        when(recruitment.getAuthor()).thenReturn(author);
         when(recruitment.isVisible()).thenReturn(true);
         when(users.existsById(2L)).thenReturn(true);
         when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
@@ -146,6 +151,22 @@ class RecruitmentBookmarkServiceTest {
                 () -> service.addBookmark(2L, 11L)).getErrorCode());
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
                 () -> service.addBookmark(2L, 99L)).getErrorCode());
+        verifyNoInteractions(bookmarks);
+    }
+
+    @Test
+    void blockedAuthorsPostCannotBeBookmarked() {
+        Recruitments recruitment = mock(Recruitments.class);
+        Users author = mock(Users.class);
+        when(author.getId()).thenReturn(1L);
+        when(recruitment.getAuthor()).thenReturn(author);
+        when(recruitment.isVisible()).thenReturn(true);
+        when(users.existsById(2L)).thenReturn(true);
+        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(userBlockService.isBlockedBy(2L, 1L)).thenReturn(true);
+
+        assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
+                () -> service.addBookmark(2L, 11L)).getErrorCode());
         verifyNoInteractions(bookmarks);
     }
 

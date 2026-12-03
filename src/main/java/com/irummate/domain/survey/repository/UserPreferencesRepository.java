@@ -56,6 +56,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
           AND up.is_completed = true
           AND up.is_matched = false
           AND up.user_id != :myUserId
+          AND up.user_id <> ALL (CAST(:excludedUserIds AS bigint[]))
           AND ud.gender = :gender
           AND up.smoking_status = :smokingStatus
           AND EXISTS (
@@ -81,6 +82,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
             @Param("vector") String vector,   // ← PGvector에서 String으로
             @Param("semester") String semester,
             @Param("now") LocalDateTime now,
+            @Param("excludedUserIds") Long[] excludedUserIds,
             @Param("limit") int limit
     );
 
@@ -103,6 +105,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
          AND up.is_completed = true
          AND up.is_matched = false
          AND up.user_id != :myUserId
+         AND up.user_id <> ALL (CAST(:excludedUserIds AS bigint[]))
          AND ud.gender = :gender
          AND EXISTS (
              SELECT 1 FROM certifications c
@@ -126,6 +129,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
             @Param("vector") String vector,
             @Param("semester") String semester,
             @Param("now") LocalDateTime now,
+            @Param("excludedUserIds") Long[] excludedUserIds,
             @Param("limit") int limit
     );
 

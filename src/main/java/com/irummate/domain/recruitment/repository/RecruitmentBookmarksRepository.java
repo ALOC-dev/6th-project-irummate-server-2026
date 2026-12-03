@@ -23,7 +23,7 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
     List<Long> findBookmarkedRecruitmentIds(@Param("userId") Long userId,
                                           @Param("recruitmentIds") Collection<Long> recruitmentIds);
 
-    // 내 즐겨찾기를 등록순으로 조회. 숨김 글은 제외하고 참여 상태도 함께 조회
+    // 내 즐겨찾기를 등록순으로 조회하면서 참여 상태와 작성자의 차단 여부도 함께 가져온다.
     @Query("""
             select b.id as bookmarkId,
                    b.bookmarkedAt as bookmarkedAt,
@@ -31,14 +31,20 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
                    a.id as authorId,
                    a.nickname as authorNickname,
                    a.profileImageUrl as authorProfileImageUrl,
-                   p.status as participantStatus
+                   p.status as participantStatus,
+                   case when incoming.id is not null then true else false end as blockedByAuthor
             from RecruitmentBookmarks b
             join b.recruitment r
             join r.author a
             left join RecruitmentParticipants p
                 on p.recruitment = r and p.user.id = :userId
+            left join UserBlock incoming on incoming.blocker.id = a.id and incoming.blocked.id = :userId
             where b.user.id = :userId
               and r.visibility = :visibility
+              and not exists (
+                  select ub.id from UserBlock ub
+                  where ub.blocker.id = :userId and ub.blocked.id = a.id
+              )
               and (
                   :cursorId is null
                   or b.bookmarkedAt < :cursorBookmarkedAt
@@ -77,5 +83,6 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
         String getAuthorNickname();
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
+        boolean isBlockedByAuthor();
     }
 }

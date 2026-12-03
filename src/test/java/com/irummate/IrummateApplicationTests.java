@@ -24,6 +24,7 @@ import com.irummate.domain.chatbot.init.DormitoryFaqSeeder;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.matching.service.MatchingService;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.entity.RecruitmentStatus;
@@ -183,6 +184,9 @@ class IrummateApplicationTests {
 
     @Autowired
     private MatchingService matchingService;
+
+    @Autowired
+    private UserBlockService userBlockService;
 
     @Autowired
     private AdminUserService adminUserService;
@@ -530,12 +534,12 @@ class IrummateApplicationTests {
         }
         String vector = "[0,0,0,0,0,0,0,0,0]";
 
-        var filtered = preferencesRepository.findNewRecommendationCandidates(me, "FEMALE", 1, vector, semester, now, 10);
+        var filtered = preferencesRepository.findNewRecommendationCandidates(me, "FEMALE", 1, vector, semester, now, new Long[0], 10);
         assertThat(filtered).extracting(UserPreferencesRepository.RecommendationCandidate::getUserId)
                 .containsExactly(near, far);
         assertThat(filtered.getFirst().getMatchPercentage()).isGreaterThan(filtered.getLast().getMatchPercentage());
 
-        var relaxed = preferencesRepository.findNewRecommendationCandidatesIgnoringSmoking(me, "FEMALE", vector, semester, now, 10);
+        var relaxed = preferencesRepository.findNewRecommendationCandidatesIgnoringSmoking(me, "FEMALE", vector, semester, now, new Long[0], 10);
         assertThat(relaxed).extracting(UserPreferencesRepository.RecommendationCandidate::getUserId)
                 .containsExactly(near, differentSmoking, far);
     }
@@ -572,9 +576,9 @@ class IrummateApplicationTests {
         entityManager.clear();
 
         var filtered = preferencesRepository.findNewRecommendationCandidates(
-                me, "FEMALE", 1, "[0,0,0,0,0,0,0,0,0]", semester, now, 10);
+                me, "FEMALE", 1, "[0,0,0,0,0,0,0,0,0]", semester, now, new Long[0], 10);
         var relaxed = preferencesRepository.findNewRecommendationCandidatesIgnoringSmoking(
-                me, "FEMALE", "[0,0,0,0,0,0,0,0,0]", semester, now, 10);
+                me, "FEMALE", "[0,0,0,0,0,0,0,0,0]", semester, now, new Long[0], 10);
         assertThat(filtered).extracting(UserPreferencesRepository.RecommendationCandidate::getUserId)
                 .containsExactlyElementsOf(expected ? List.of(candidate) : List.of());
         assertThat(relaxed).extracting(UserPreferencesRepository.RecommendationCandidate::getUserId)
@@ -596,17 +600,139 @@ class IrummateApplicationTests {
         entityManager.flush();
         entityManager.clear();
         assertThat(matchRepository.insertCandidateIfAbsent(low, high, low, high, 90.0)).isEqualTo(1);
-        Long matchId = matchRepository.findAvailableCandidates(requester, semester, now, PageRequest.of(0, 30))
+        Long matchId = matchRepository.findAvailableCandidates(requester, semester, now, List.of(0L), PageRequest.of(0, 30))
                 .getFirst().getId();
 
         // 후보 조회 이후 인증이 만료되어도 최종 추천에서 제외
         jdbcTemplate.update("UPDATE certifications SET expires_at = ? WHERE user_id = ?", now, receiver);
-        assertThat(matchRepository.findAvailableCandidates(requester, semester, now, PageRequest.of(0, 30))).isEmpty();
-        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now)).isZero();
+        assertThat(matchRepository.findAvailableCandidates(requester, semester, now, List.of(0L), PageRequest.of(0, 30))).isEmpty();
+        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now, false)).isZero();
 
         jdbcTemplate.update("UPDATE certifications SET expires_at = ? WHERE user_id = ?", now.plusDays(1), receiver);
-        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now)).isEqualTo(1);
+        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now, false)).isEqualTo(1);
         entityManager.clear();
+    }
+
+    @Test
+    @Transactional
+    void matchingExcludesBothBlockDirectionsFromStoredAndNewCandidates() {
+        Long blockedLow = savePreferences("blocked-low", 1, 1, "FEMALE");
+        Long requester = savePreferences("block-requester", 1, 1, "FEMALE");
+        Long blockedHigh = savePreferences("blocked-high", 1, 1, "FEMALE");
+        Long blockedNew = savePreferences("blocked-new", 1, 1, "FEMALE");
+        Long blockedRelaxed = savePreferences("blocked-relaxed", 1, 2, "FEMALE");
+        Long available = savePreferences("block-available", 2, 1, "FEMALE");
+        saveApprovedMatchingCertifications(blockedLow, requester, blockedHigh, blockedNew, blockedRelaxed, available);
+        entityManager.flush();
+        entityManager.clear();
+
+        matchRepository.insertCandidateIfAbsent(blockedLow, requester, blockedLow, requester, 95.0);
+        matchRepository.insertCandidateIfAbsent(requester, blockedHigh, requester, blockedHigh, 94.0);
+        userBlockService.block(requester, blockedLow);
+        userBlockService.block(blockedLow, requester);
+        userBlockService.block(blockedHigh, requester);
+        userBlockService.block(requester, blockedNew);
+        userBlockService.block(blockedRelaxed, requester);
+
+        matchingService.match(requester);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(matchingService.getMatchingStatus(requester))
+                .extracting(card -> card.getUserId())
+                .containsExactly(hashIdsUtils.encode(available));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM match_requests WHERE user_low_id = ? AND user_high_id IN (?, ?)",
+                Long.class, requester, blockedNew, blockedRelaxed)).isZero();
+    }
+
+    @Test
+    @Transactional
+    void blockingClosesOnlyThePairAndKeepsTheCardVisibleForItsRecommendationDay() {
+        Long first = savePreferences("block-card-first", 1, 1, "FEMALE");
+        Long second = savePreferences("block-card-second", 1, 1, "FEMALE");
+        Long third = savePreferences("block-card-third", 1, 1, "FEMALE");
+        LocalDateTime startOfToday = LocalDateTime.now(ZoneId.of("Asia/Seoul")).toLocalDate().atStartOfDay();
+        MatchRequests pair = persistHeartMatch(first, second);
+        pair.recommend(first, startOfToday.plusMinutes(1));
+        pair.recommend(second, startOfToday.plusMinutes(1));
+        pair.updateStatusOf(first, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(second, MatchStatus.HEART);
+        MatchRequests unrelated = persistHeartMatch(first, third);
+        entityManager.flush();
+
+        userBlockService.block(second, first);
+        userBlockService.block(second, first);
+        entityManager.flush();
+        entityManager.clear();
+
+        MatchRequests closed = matchRepository.findById(pair.getId()).orElseThrow();
+        assertThat(closed.getUserLowStatus()).isEqualTo(MatchStatus.CLOSED);
+        assertThat(closed.getUserHighStatus()).isEqualTo(MatchStatus.CLOSED);
+        assertThat(closed.getCloseReason()).isEqualTo(MatchRequests.CloseReason.BLOCKED);
+        LocalDateTime startOfTomorrow = startOfToday.plusDays(1);
+        assertThat(matchRepository.findAllVisibleByUserId(first, startOfToday, startOfTomorrow))
+                .extracting(MatchRequests::getId).containsExactlyInAnyOrder(pair.getId(), unrelated.getId());
+        assertThat(matchRepository.findAllVisibleByUserId(second, startOfToday, startOfTomorrow))
+                .extracting(MatchRequests::getId).containsExactly(pair.getId());
+        assertThat(matchRepository.findAllVisibleByUserId(first, startOfTomorrow, startOfTomorrow.plusDays(1)))
+                .extracting(MatchRequests::getId).containsExactly(unrelated.getId());
+        assertThat(matchRepository.findAllVisibleByUserId(second, startOfTomorrow, startOfTomorrow.plusDays(1))).isEmpty();
+    }
+
+    @Test
+    @Transactional
+    void blockingPreservesMutuallyConfirmedMatch() {
+        Long first = savePreferences("block-confirmed-first", 1, 1, "FEMALE");
+        Long second = savePreferences("block-confirmed-second", 1, 1, "FEMALE");
+        MatchRequests pair = persistHeartMatch(first, second);
+        pair.updateStatusOf(first, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(second, MatchStatus.FINAL_CONFIRMED);
+        entityManager.flush();
+
+        userBlockService.block(first, second);
+        entityManager.flush();
+        entityManager.clear();
+
+        MatchRequests confirmed = matchRepository.findById(pair.getId()).orElseThrow();
+        assertThat(confirmed.isConfirmed()).isTrue();
+        assertThat(confirmed.getCloseReason()).isNull();
+    }
+
+    @Test
+    @Transactional
+    void replenishmentCountsInitialShortageAndOnlyEligibleInitialClosures() {
+        LocalDateTime start = LocalDateTime.of(2026, 12, 3, 0, 0);
+        LocalDateTime recommendedAt = start.plusHours(12);
+        Long lower = savePreferences("replenish-lower", 1, 1, "FEMALE");
+        Long viewer = savePreferences("replenish-viewer", 1, 1, "FEMALE");
+        Long laterClosed = savePreferences("replenish-late", 1, 1, "FEMALE");
+        Long blocked = savePreferences("replenish-blocked", 1, 1, "FEMALE");
+        Long replacement = savePreferences("replenish-replacement", 1, 1, "FEMALE");
+
+        assertThat(matchRepository.countReplenishableSlots(viewer, start, start.plusDays(1), 3)).isZero();
+        MatchRequests early = persistHeartMatch(lower, viewer);
+        early.recommend(viewer, recommendedAt);
+        early.closeForWithdrawal(lower, recommendedAt.plusMinutes(30));
+        MatchRequests late = persistHeartMatch(viewer, laterClosed);
+        late.recommend(viewer, recommendedAt);
+        late.closeForWithdrawal(laterClosed, recommendedAt.plusMinutes(31));
+        entityManager.flush();
+        assertThat(matchRepository.countReplenishableSlots(viewer, start, start.plusDays(1), 3)).isEqualTo(2);
+
+        MatchRequests blockedPair = persistHeartMatch(viewer, blocked);
+        blockedPair.recommend(viewer, recommendedAt);
+        blockedPair.closeForBlock(recommendedAt.plusMinutes(10));
+        entityManager.flush();
+        assertThat(matchRepository.countReplenishableSlots(viewer, start, start.plusDays(1), 3)).isEqualTo(1);
+
+        MatchRequests replenishedPair = persistHeartMatch(viewer, replacement);
+        replenishedPair.recommend(viewer, recommendedAt.plusMinutes(32));
+        replenishedPair.closeForWithdrawal(replacement, recommendedAt.plusMinutes(40));
+        entityManager.flush();
+        jdbcTemplate.update("UPDATE match_requests SET user_low_replenished = true WHERE match_request_id = ?",
+                replenishedPair.getId());
+        assertThat(matchRepository.countReplenishableSlots(viewer, start, start.plusDays(1), 3)).isZero();
     }
 
     @Test
@@ -1357,6 +1483,7 @@ class IrummateApplicationTests {
             return result;
         });
         Long confirmedId = ids[0], acId = ids[1], bdId = ids[2], cdId = ids[3];
+        LocalDateTime closedAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
 
         EntityManager holder = entityManagerFactory.createEntityManager();
         var executor = Executors.newSingleThreadExecutor();
@@ -1366,7 +1493,7 @@ class IrummateApplicationTests {
             holder.find(MatchRequests.class, acId, LockModeType.PESSIMISTIC_WRITE);
 
             var closing = executor.submit(() -> tx.execute(status ->
-                    matchRepository.closeOtherMatchRequestsForUsers(a, b, confirmedId)));
+                    matchRepository.closeOtherMatchRequestsForUsers(a, b, confirmedId, closedAt)));
 
             // 건너뛰지 않고 잠금이 풀릴 때까지 기다림
             Thread.sleep(500);
@@ -1387,7 +1514,7 @@ class IrummateApplicationTests {
 
             // 이미 CLOSED인 쪽은 다시 대상이 되지 않음
             Integer closedAgain = tx.execute(status ->
-                    matchRepository.closeOtherMatchRequestsForUsers(a, b, confirmedId));
+                    matchRepository.closeOtherMatchRequestsForUsers(a, b, confirmedId, closedAt));
             assertThat(closedAgain).isZero();
         } finally {
             if (holder.getTransaction().isActive()) holder.getTransaction().rollback();
@@ -1505,7 +1632,7 @@ class IrummateApplicationTests {
         // 확정 처리와 추천이 겹쳐 CLOSED되지 않고 남은 행: 요청자에게 추천된 상태
         matchRepository.insertCandidateIfAbsent(low, high, low, high, 90.0);
         Long matchId = matchRepository.findByIdsWithoutLock(low, high).orElseThrow().getId();
-        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now)).isEqualTo(1);
+        assertThat(matchRepository.recommendCandidateIfAvailable(matchId, requester, semester, now, false)).isEqualTo(1);
 
         // 한쪽이 이미 다른 사람과 최종 확정된 상태
         Long confirmed = confirmedSide.equals("receiver") ? receiver : requester;
@@ -1554,7 +1681,7 @@ class IrummateApplicationTests {
             var skipped = executor.submit(() -> {
                 long startedAt = System.nanoTime();
                 Integer updated = tx.execute(status ->
-                        matchRepository.recommendCandidateIfAvailable(fixture[2], fixture[0], semester, now));
+                        matchRepository.recommendCandidateIfAvailable(fixture[2], fixture[0], semester, now, false));
                 return new long[]{updated, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)};
             }).get(5, TimeUnit.SECONDS);
             assertThat(skipped[0]).isZero();
@@ -1566,7 +1693,7 @@ class IrummateApplicationTests {
             // 잠금이 풀리면 정상 추천
             holder.getTransaction().rollback();
             Integer updated = tx.execute(status ->
-                    matchRepository.recommendCandidateIfAvailable(fixture[2], fixture[0], semester, now));
+                    matchRepository.recommendCandidateIfAvailable(fixture[2], fixture[0], semester, now, false));
             assertThat(updated).isEqualTo(1);
             assertThat(jdbcTemplate.queryForObject(
                     "SELECT user_low_status FROM match_requests WHERE match_request_id = ?",

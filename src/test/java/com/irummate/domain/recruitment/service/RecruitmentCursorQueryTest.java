@@ -24,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -126,6 +127,40 @@ class RecruitmentCursorQueryTest {
                 bookmarks.findBookmarkedRecruitmentIds(authorId, posts))));
         assertTrue(bookmarks.existsByUser_IdAndRecruitment_Id(authorId, posts.getFirst()));
         assertFalse(bookmarks.existsByUser_IdAndRecruitment_Id(authorId, posts.get(1)));
+    }
+
+    @Test
+    @Transactional
+    void listFiltersOnlyOutgoingBlocksBeforeApplyingPageSize() {
+        Long blocked = jdbc.queryForObject("""
+                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('cursor-blocked', 'blocked-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                """, Long.class, now, now);
+        Long ownPost = insertClosing(now.plusHours(2), 1, 10);
+        Long blockedPost = insertClosing(now.plusHours(1), 1, 10);
+        jdbc.update("UPDATE recruitments SET author_id = ?, created_at = ? WHERE id = ?", blocked, now, blockedPost);
+        jdbc.update("INSERT INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)", authorId, blocked, now);
+
+        assertEquals(List.of(ownPost), ids(find(null, null, null, 1)));
+        assertEquals(List.of(ownPost), ids(findClosing(null, null, null, 1)));
+        var visibleToBlocked = repository.findRecruitmentList(
+                blocked, null, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 2));
+        assertEquals(List.of(blockedPost, ownPost), ids(visibleToBlocked));
+        assertFalse(visibleToBlocked.getFirst().isBlockedByAuthor());
+        assertTrue(visibleToBlocked.getLast().isBlockedByAuthor());
+        assertTrue(repository.findClosingSoonRecruitmentList(
+                blocked, null, RecruitmentVisibility.VISIBLE, RecruitmentStatus.OPEN,
+                now, now.plusHours(24), null, null, PageRequest.of(0, 2)).getLast().isBlockedByAuthor());
+
+        jdbc.update("INSERT INTO recruitment_bookmarks (user_id, recruitment_id, bookmarked_at) VALUES (?, ?, ?)",
+                blocked, ownPost, now);
+        assertTrue(bookmarks.findMyBookmarks(blocked, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 1))
+                .getFirst().isBlockedByAuthor());
+        var detail = repository.findVisibleDetail(blocked, ownPost, RecruitmentVisibility.VISIBLE).orElseThrow();
+        assertTrue(detail.isBlockedByAuthor());
+        assertTrue(detail.isBookmarked());
+        assertEquals("cursor-author", detail.getRecruitment().getAuthor().getNickname());
+        assertTrue(repository.findVisibleDetail(authorId, blockedPost, RecruitmentVisibility.VISIBLE).isEmpty());
     }
 
     @Test

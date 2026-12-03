@@ -1,8 +1,10 @@
 package com.irummate.domain.matching.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.matching.dto.ConfirmedContactResponseDto;
+import com.irummate.domain.matching.dto.MatchingReplenishResponseDto;
 import com.irummate.domain.matching.dto.MatchingResponseDto;
 import com.irummate.domain.matching.dto.PreferredAnswerDto;
 import com.irummate.domain.matching.entity.MatchRequests;
@@ -34,6 +36,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -47,6 +50,8 @@ import static com.irummate.domain.matching.util.MatchingDtoMapper.toCardStatus;
 public class MatchingService {
 
     private static final int EXISTING_CANDIDATE_LIMIT = 20;
+    private static final int DAILY_CARD_COUNT = 3;
+    private static final Duration EMPTY_REPLENISH_RETRY_DELAY = Duration.ofMinutes(5);
 
     private final MatchRepository matchRepository;
     private final UserPreferencesRepository userPreferencesRepository;
@@ -54,6 +59,7 @@ public class MatchingService {
     private final UsersRepository usersRepository;
     private final ChatService chatService;
     private final NotificationService notificationService;
+    private final UserBlockService userBlockService;
     private final HashIdsUtils hashIdsUtils;
     private final Clock clock;
 
@@ -350,55 +356,84 @@ public class MatchingService {
 
 
     @Transactional
-    public void match(Long userId){
-        applyLockTimeout();
-
-        // 가장 먼저 본인 preferences 잠금
-        UserPreferences myPreference;
-        // 잠금 실패 시 대기 없이 바로 예외
-        // 연속 매칭 시도에 빠르게 대응
-        try {
-            myPreference =
-                    userPreferencesRepository.findByUserIdForUpdate(userId)
-                            .orElseThrow(() ->
-                                    new BusinessException(ErrorCode.SURVEY_REQUIRED));
-        } catch (PessimisticLockingFailureException e) {
-            throw new BusinessException(
-                    ErrorCode.MATCH_IN_PROGRESS
-            );
-        }
-
-        // 잠금 조회한 설문으로 완료 여부 확인
-        validateSurveyCompleted(myPreference);
-
-        // User 데이터
-        Users me = myPreference.getUser();
-
-
-        // 이미 최종확정을 지은 상태인지 확인
-        if(myPreference.getIsMatched()){
-            throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
-        }
-
-        // 오늘 이미 매칭을 돌렸는지 확인
+    public void match(Long userId) {
+        UserPreferences myPreference = lockRecommendationPreferences(userId);
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDate today = now.toLocalDate();
-        String semester = SemesterUtils.currentSemester(clock);
-
-        LocalDateTime startOfToday = today.atStartOfDay();
-        LocalDateTime startOfTomorrow = today.plusDays(1).atStartOfDay();
-
-        LocalDateTime myRerolledAt = me.getUserPreferences().getRerolledAt();
-
-        boolean isRerolledToday = myRerolledAt != null
-                && !myRerolledAt.isBefore(startOfToday)
-                && myRerolledAt.isBefore(startOfTomorrow);
-
-        if (isRerolledToday) {
+        if (hasRecommendationToday(myPreference, now.toLocalDate())) {
             throw new BusinessException(ErrorCode.MATCH_ALREADY_REROLLED_TODAY);
         }
+        if (recommendCards(userId, myPreference, now, DAILY_CARD_COUNT, false) == 0) {
+            throw new BusinessException(ErrorCode.MATCH_CANDIDATE_NOT_FOUND);
+        }
+        myPreference.updateIsRerolled(now);
+    }
 
+    @Transactional
+    public MatchingReplenishResponseDto replenish(Long userId) {
+        // 최초 추천과 같은 설문 행을 잠가 동시 요청이 한 자리를 중복으로 채우지 않게 한다.
+        UserPreferences myPreference = lockRecommendationPreferences(userId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDate today = now.toLocalDate();
+        if (!hasRecommendationToday(myPreference, today)) {
+            return new MatchingReplenishResponseDto(0, 0, 0);
+        }
 
+        int slots = matchRepository.countReplenishableSlots(
+                userId, today.atStartOfDay(), today.plusDays(1).atStartOfDay(), DAILY_CARD_COUNT);
+        if (slots == 0) {
+            return new MatchingReplenishResponseDto(0, 0, 0);
+        }
+
+        LocalDateTime lastFailure = myPreference.getLastFailedReplenishAt();
+        if (lastFailure != null) {
+            Duration remainingDelay = Duration.between(now, lastFailure.plus(EMPTY_REPLENISH_RETRY_DELAY));
+            if (!remainingDelay.isNegative() && !remainingDelay.isZero()) {
+                long retryAfterSeconds = remainingDelay.toSeconds() + (remainingDelay.getNano() > 0 ? 1 : 0);
+                return new MatchingReplenishResponseDto(0, slots, retryAfterSeconds);
+            }
+        }
+
+        int addedCount = recommendCards(userId, myPreference, now, slots, true);
+        if (addedCount == 0) {
+            // 실패한 요청은 자리를 소비하지 않는다. 후보 재조회만 5분 뒤에 허용한다.
+            myPreference.recordFailedReplenish(LocalDateTime.now(clock));
+            return new MatchingReplenishResponseDto(0, slots, EMPTY_REPLENISH_RETRY_DELAY.toSeconds());
+        }
+        return new MatchingReplenishResponseDto(addedCount, slots - addedCount, 0);
+    }
+
+    private boolean hasRecommendationToday(UserPreferences preference, LocalDate today) {
+        LocalDateTime rerolledAt = preference.getRerolledAt();
+        return rerolledAt != null && rerolledAt.toLocalDate().equals(today);
+    }
+
+    private UserPreferences lockRecommendationPreferences(Long userId) {
+        applyLockTimeout();
+        UserPreferences preference;
+        try {
+            preference = userPreferencesRepository.findByUserIdForUpdate(userId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.SURVEY_REQUIRED));
+        } catch (PessimisticLockingFailureException e) {
+            throw new BusinessException(ErrorCode.MATCH_IN_PROGRESS);
+        }
+
+        validateSurveyCompleted(preference);
+        if (Boolean.TRUE.equals(preference.getIsMatched())) {
+            throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
+        }
+        return preference;
+    }
+
+    // 최초 추천과 보충은 후보 순위와 차단 제외 규칙을 공유한다.
+    private int recommendCards(Long userId, UserPreferences myPreference, LocalDateTime now, int limit,
+                               boolean replenished) {
+        Users me = myPreference.getUser();
+        String semester = SemesterUtils.currentSemester(clock);
+        // 매칭 요청에서 양방향 차단 ID를 한 번 조회해 모든 후보 조회에 재사용한다.
+        List<Long> blockedUserIds = userBlockService.findBlockedCounterpartIds(userId);
+        // JPQL NOT IN에는 빈 목록 대신 회원 ID로 쓰지 않는 0을 넣는다.
+        List<Long> excludedIdsForJpql = blockedUserIds.isEmpty() ? List.of(0L) : blockedUserIds;
+        Long[] excludedIdsForSql = blockedUserIds.toArray(Long[]::new);
 
         // 사용자에게 추천되지 않은 Match 관계 조회
         // 높은 매칭 점수의 사용자가 후보자가 되어있을 가능성이 높으므로
@@ -408,6 +443,7 @@ public class MatchingService {
                         userId,
                         semester,
                         now,
+                        excludedIdsForJpql,
                         PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                 );
 
@@ -431,6 +467,7 @@ public class MatchingService {
                 vector,
                 semester,
                 now,
+                excludedIdsForSql,
                 10
             );
 
@@ -456,6 +493,7 @@ public class MatchingService {
                                 userId,
                                 semester,
                                 now,
+                                excludedIdsForJpql,
                                 PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                         );
             }
@@ -478,6 +516,7 @@ public class MatchingService {
                     vector,
                     semester,
                     now,
+                    excludedIdsForSql,
                     10
             );
 
@@ -504,56 +543,23 @@ public class MatchingService {
                                 userId,
                                 semester,
                                 now,
+                                excludedIdsForJpql,
                                 PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                         );
             }
 
         }
 
-        // 추천해줄 후보자가 1명도 없으면 예외 발생
-        // 한명이라도 존재하면 추천
-        if(candidates.size() <= 0) {
-            throw new BusinessException(ErrorCode.MATCH_CANDIDATE_NOT_FOUND);
-        }
-
-
-        // 후보자들 중 최상위 후보자 3명을 추천
-        // 후보자 리스트들 중 다양한 상황(동시 요청, 추천 update 실패 등)을 고려하여
-        // 3명을 확보할 때까지 반복(변수 상황으로 인해 최상위 후보자 3명이 아닐 수도 있음)
+        // 실제로 추천 상태를 갱신한 카드만 채운 자리로 계산한다.
         int recommendedCount = 0;
-
         for (MatchRequests candidate : candidates) {
-            if (recommendedCount >= 3) {
+            if (recommendedCount == limit) {
                 break;
             }
-
-            int updatedCount =
-                    recommendCandidateIfAvailable(candidate, userId, semester, now);
-
-            // 후보자 업데이트를 실패하면,
-            // 추천 후보자 수를 늘리지 않고 continue
-            if (updatedCount == 0) {
-                // 다른 요청으로 상태가 변경된 후보
-                continue;
-            }
-
-            recommendedCount++;
+            recommendedCount += matchRepository.recommendCandidateIfAvailable(
+                    candidate.getId(), userId, semester, now, replenished);
         }
-
-
-        // 추천할 후보가 하나도 없으면 예외 발생
-        // 후보자가 있었어도 동시 요청 등의 문제로 인해
-        // 후보자 상태를 업데이트 하지 못했을 때 발생
-        if (recommendedCount == 0) {
-            throw new BusinessException(
-                    ErrorCode.MATCH_CANDIDATE_NOT_FOUND
-            );
-        }
-
-
-        // 오늘 매칭을 돌렸음을 update
-        myPreference.updateIsRerolled(now);
-
+        return recommendedCount;
     }
 
     // 새 후보자 MatchRequest들을 배열로 펼쳐 한 번의 INSERT로 저장하는 함수
@@ -751,24 +757,8 @@ public class MatchingService {
         matchRepository.closeOtherMatchRequestsForUsers(
                 userId,
                 receiverId,
-                confirmedMatchRequest.getId()
-        );
-    }
-
-
-    // 추천을 위한 update 쿼리
-    // 성공 실패 여부를 반환
-    private int recommendCandidateIfAvailable(
-            MatchRequests candidate,
-            Long userId,
-            String semester,
-            LocalDateTime recommendedAt
-    ) {
-        return matchRepository.recommendCandidateIfAvailable(
-                candidate.getId(),
-                userId,
-                semester,
-                recommendedAt
+                confirmedMatchRequest.getId(),
+                LocalDateTime.now(clock)
         );
     }
 
@@ -787,7 +777,7 @@ public class MatchingService {
         userPreferencesRepository.findByUserIdForUpdateWaiting(userId);
 
         // 2. 매칭 요청을 먼저 닫음(id 순서로 잠금)
-        matchRepository.closeUnconfirmedMatchRequestsForUser(userId);
+        matchRepository.closeUnconfirmedMatchRequestsForUser(userId, LocalDateTime.now(clock));
 
         // 3. 채팅방은 마지막에 닫음(엔티티 변경 → 커밋 시 UPDATE)
         //    → 확정 처리와 같은 테이블 순서(match_requests → chat_rooms)

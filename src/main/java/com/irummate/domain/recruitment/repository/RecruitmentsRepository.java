@@ -52,7 +52,35 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
 
 
 
+    // 작성자, 내 참여 이력, 즐겨찾기, 참여 제한을 상세 조회 한 번에 가져온다.
+    @Query("""
+        select r as recruitment,
+               p.status as participantStatus,
+               p.removalReason as removalReason,
+               case when b.id is not null then true else false end as bookmarked,
+               case when incoming.id is not null then true else false end as blockedByAuthor
+        from Recruitments r
+        join fetch r.author a
+        left join RecruitmentParticipants p on p.recruitment = r and p.user.id = :userId
+        left join RecruitmentBookmarks b on b.recruitment = r and b.user.id = :userId
+        left join UserBlock incoming on incoming.blocker.id = a.id and incoming.blocked.id = :userId
+        where r.id = :recruitmentId
+          and (a.id = :userId or (
+              r.visibility = :visibility
+              and not exists (
+                  select ub.id from UserBlock ub
+                  where ub.blocker.id = :userId and ub.blocked.id = a.id
+              )
+          ))
+        """)
+    Optional<RecruitmentDetailRow> findVisibleDetail(
+            @Param("userId") Long userId,
+            @Param("recruitmentId") Long recruitmentId,
+            @Param("visibility") RecruitmentVisibility visibility
+    );
+
     // 커서보다 오래된 글만 조회. 내 참여·즐겨찾기와 작성자 필드를 함께 조회
+    // 내가 차단한 작성자의 글은 제외하고, 나를 차단한 작성자의 글은 참여 제한만 표시한다.
     // 두 커서 값은 함께 검증되므로, 커서 유무는 PostgreSQL에서 null 타입이 명확한 ID로 판단
     @Query("""
         select r as recruitment,
@@ -60,7 +88,8 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
                a.nickname as authorNickname,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
-               case when b.id is not null then true else false end as bookmarked
+               case when b.id is not null then true else false end as bookmarked,
+               case when incoming.id is not null then true else false end as blockedByAuthor
         from Recruitments r
         join r.author a
         left join RecruitmentParticipants p
@@ -69,7 +98,12 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         left join RecruitmentBookmarks b
             on b.recruitment = r
             and b.user.id = :userId
+        left join UserBlock incoming on incoming.blocker.id = a.id and incoming.blocked.id = :userId
         where r.visibility = :visibility
+          and not exists (
+              select ub.id from UserBlock ub
+              where ub.blocker.id = :userId and ub.blocked.id = a.id
+          )
           and (:category is null or r.category = :category)
           and (
               :cursorId is null
@@ -89,6 +123,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
 
 
     // 24시간 이내 마감 또는 정원 80% 이상인 모집 중 글만 선별한 뒤 페이징
+    // 최신순과 같은 단방향 차단 조건을 페이지 조회에 적용한다.
     // 인원은 작성자 포함. 나눗셈 대신 long 곱셈으로 비율과 큰 정원을 정확하게 비교
     @Query("""
         select r as recruitment,
@@ -96,14 +131,20 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
                a.nickname as authorNickname,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
-               case when b.id is not null then true else false end as bookmarked
+               case when b.id is not null then true else false end as bookmarked,
+               case when incoming.id is not null then true else false end as blockedByAuthor
         from Recruitments r
         join r.author a
         left join RecruitmentParticipants p
             on p.recruitment = r and p.user.id = :userId
         left join RecruitmentBookmarks b
             on b.recruitment = r and b.user.id = :userId
+        left join UserBlock incoming on incoming.blocker.id = a.id and incoming.blocked.id = :userId
         where r.visibility = :visibility
+          and not exists (
+              select ub.id from UserBlock ub
+              where ub.blocker.id = :userId and ub.blocked.id = a.id
+          )
           and r.status = :status
           and r.deadlineAt > :now
           and r.activityAt > :now
@@ -190,5 +231,14 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
         boolean isBookmarked();
+        boolean isBlockedByAuthor();
+    }
+
+    interface RecruitmentDetailRow {
+        Recruitments getRecruitment();
+        RecruitmentParticipantStatus getParticipantStatus();
+        String getRemovalReason();
+        boolean isBookmarked();
+        boolean isBlockedByAuthor();
     }
 }

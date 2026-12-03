@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 // 차단 관계의 저장·삭제 및 조회 쿼리
 public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
@@ -39,6 +40,22 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
             """, nativeQuery = true)
     // 공통 양방향 검증용으로 전체 목록 대신 존재 여부만 조회한다.
     boolean existsBetween(@Param("userA") Long userA, @Param("userB") Long userB);
+
+    // 현재 페이지에 포함된 회원 중 내가 차단한 회원만 조회한다.
+    @Query("""
+            SELECT b.blocked.id FROM UserBlock b
+            WHERE b.blocker.id = :userId AND b.blocked.id IN (:targetIds)
+            """)
+    List<Long> findBlockedIdsAmong(@Param("userId") Long userId,
+                                   @Param("targetIds") List<Long> targetIds);
+
+    // 내가 차단한 회원과 나를 차단한 회원의 내부 ID를 한 번에 조회한다.
+    @Query(value = """
+            SELECT blocked_id FROM user_blocks WHERE blocker_id = :userId
+            UNION
+            SELECT blocker_id FROM user_blocks WHERE blocked_id = :userId
+            """, nativeQuery = true)
+    List<Long> findBlockedCounterpartIds(@Param("userId") Long userId);
 
     @Modifying
     @Query("DELETE FROM UserBlock b WHERE b.blocker.id = :blockerId AND b.blocked.id = :blockedId")

@@ -28,7 +28,7 @@ public enum RecruitmentParticipationView {
     }
 
     // 목록과 상세에서 같은 기준으로 계산. 실제 참여 요청에서는 잠금 획득 후 다시 검증
-    public boolean isJoinable(Recruitments recruitment, LocalDateTime now) {
-        return this == NONE && recruitment.canAcceptParticipant(now);
+    public boolean isJoinable(Recruitments recruitment, LocalDateTime now, boolean blockedByAuthor) {
+        return this == NONE && !blockedByAuthor && recruitment.canAcceptParticipant(now);
     }
 }

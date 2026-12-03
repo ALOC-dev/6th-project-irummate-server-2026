@@ -40,6 +40,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          labels: com.irummate.environment=test
           tags: |
             ${{ env.IMAGE }}:test
             ${{ env.IMAGE }}:test-${{ github.sha }}
@@ -57,7 +58,7 @@ jobs:
             --document-name "AWS-RunShellScript" \
             --comment "Deploy test ${{ github.sha }}" \
             --parameters '{"commands":[
-              "sudo -u ubuntu bash -c \"cd /home/ubuntu/irummate-server && git switch test && git pull --ff-only origin test && docker compose --env-file .env.test -f docker-compose.test.yml pull app && docker compose --env-file .env.test -f docker-compose.test.yml up -d\""
+              "sudo -u ubuntu flock -w 30 /home/ubuntu/.irummate-test-deploy.lock bash -c \"cd /home/ubuntu/irummate-server && git switch test && git pull --ff-only origin test && bash .github/scripts/deploy-test.sh\""
             ]}' \
             --query "Command.CommandId" \
             --output text)

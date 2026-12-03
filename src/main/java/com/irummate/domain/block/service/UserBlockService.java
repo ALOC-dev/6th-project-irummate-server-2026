@@ -3,6 +3,8 @@ package com.irummate.domain.block.service;
 import com.irummate.domain.block.dto.BlockedUserResponseDto;
 import com.irummate.domain.block.dto.UserBlocksResponseDto;
 import com.irummate.domain.block.repository.UserBlockRepository;
+import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -14,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Set;
 
 // 차단 API 처리와 다른 도메인에서 재사용할 검증을 담당한다. ID는 실제 회원 PK를 받는다.
 @Service
@@ -23,6 +27,8 @@ public class UserBlockService {
     private final UserBlockRepository userBlockRepository;
     private final UsersRepository usersRepository;
     private final HashIdsUtils hashIdsUtils;
+    private final UserPreferencesRepository userPreferencesRepository;
+    private final MatchRepository matchRepository;
 
     @Transactional
     // 차단 버튼 요청: 본인 → 상대방 관계를 저장하며 중복 요청은 무시한다.
@@ -33,7 +39,12 @@ public class UserBlockService {
         }
         requireUser(blockerId);
         requireUser(blockedId);
-        userBlockRepository.insertIfAbsent(blockerId, blockedId, LocalDateTime.now(ZoneId.of("Asia/Seoul")));
+
+        // 추천·확정과 동시에 처리될 때도 차단 전에 생성된 카드를 같은 트랜잭션에서 닫는다.
+        userPreferencesRepository.findAllByIdsForUpdate(List.of(blockerId, blockedId));
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        userBlockRepository.insertIfAbsent(blockerId, blockedId, now);
+        matchRepository.findByIds(blockerId, blockedId).ifPresent(match -> match.closeForBlock(now));
     }
 
     @Transactional
@@ -58,6 +69,21 @@ public class UserBlockService {
                 .toList();
         return new UserBlocksResponseDto(content, result.getNumber(), result.getSize(),
                 result.getTotalElements(), result.getTotalPages());
+    }
+
+    // 화면에 표시할 회원의 차단 여부를 한 번에 확인한다. 대상이 없으면 조회하지 않는다.
+    public Set<Long> findBlockedIdsAmong(Long userId, List<Long> targetIds) {
+        validateId(userId);
+        if (targetIds.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(userBlockRepository.findBlockedIdsAmong(userId, targetIds));
+    }
+
+    // 추천 후보에서 제외할 양방향 차단 상대의 내부 ID를 반환한다.
+    public List<Long> findBlockedCounterpartIds(Long userId) {
+        validateId(userId);
+        return userBlockRepository.findBlockedCounterpartIds(userId);
     }
 
     // 상태 조회 API용: 내가 상대방을 차단했는지만 확인한다.

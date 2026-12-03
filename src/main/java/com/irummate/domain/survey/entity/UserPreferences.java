@@ -112,6 +112,9 @@ public class UserPreferences {
     @Column(name = "rerolled_at")
     private LocalDateTime rerolledAt;
 
+    @Column(name = "last_failed_replenish_at")
+    private LocalDateTime lastFailedReplenishAt;
+
     // 설문 내용이 마지막으로 저장(최초 제출/수정)된 시각
     // 내부 기록용으로 응답에는 노출하지 않음
     @Column(name = "survey_updated_at")
@@ -127,7 +130,14 @@ public class UserPreferences {
         }
     }
 
-    public void updateIsRerolled(LocalDateTime now) {this.rerolledAt = now;}
+    public void updateIsRerolled(LocalDateTime now) {
+        this.rerolledAt = now;
+        this.lastFailedReplenishAt = null;
+    }
+
+    public void recordFailedReplenish(LocalDateTime now) {
+        this.lastFailedReplenishAt = now;
+    }
 
     public void updateIsMatched() {
         this.isMatched = true;

@@ -52,53 +52,22 @@ public class RecruitmentService {
 
 
     @Transactional(readOnly = true)
-    public RecruitmentDetailResponseDto getRecruitment(
-            Long userId,
-            Long recruitmentId
-    ){
+    public RecruitmentDetailResponseDto getRecruitment(Long userId, Long recruitmentId) {
+        // 공개 범위를 적용하고 내 참여 상태, 즐겨찾기, 차단 여부를 한 번에 조회한다.
+        var row = recruitmentsRepository.findVisibleDetail(userId, recruitmentId, RecruitmentVisibility.VISIBLE)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+        Recruitments recruitment = row.getRecruitment();
+        Long authorId = recruitment.getAuthor().getId();
 
-        // recruitment에 대한 유저 정보 계산을 위한 유저 검색
-        Users user = usersRepository.findById(userId)
-                .orElseThrow(()-> new BusinessException(ErrorCode.USER_NOT_FOUND));
-
-
-        // recruitment 상세 정보 조회
-        Recruitments recruitment = recruitmentsRepository.findById(recruitmentId)
-                .orElseThrow(()-> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
-
-
-
-        // 게시글 소유자 확인
-        boolean mine =
-                recruitment.getAuthor().getId().equals(userId);
-
-
-
-        // 숨김 처리된 글인지 확인
-        // 숨김 처리된 글은 사용자에게 공개되지 않으므로 숨김 처리
-        // 단, 작성자는 조회 가능
-        if(!mine && recruitment.getVisibility() == RecruitmentVisibility.HIDDEN){
-            throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
-        }
-
-        // 로그인 사용자 본인의 참여 기록만 조회
-        RecruitmentParticipants myParticipation = recruitmentParticipantsRepository
-                .findByRecruitment_IdAndUser_Id(recruitmentId, userId)
-                .orElse(null);
-
-        // Dto로 변환해 반환
         return RecruitmentDetailResponseDto.from(
                 recruitment,
-                RecruitmentParticipationView.from(
-                        mine, myParticipation == null ? null : myParticipation.getStatus()
-                ),
-                myParticipation == null ? null : myParticipation.getRemovalReason(),
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                RecruitmentParticipationView.from(authorId.equals(userId), row.getParticipantStatus()),
+                row.getRemovalReason(),
+                row.isBookmarked(),
                 LocalDateTime.now(clock),
-                hashIdsUtils.encode(recruitment.getAuthor().getId())
+                hashIdsUtils.encode(authorId),
+                row.isBlockedByAuthor()
         );
-
-
     }
 
 
@@ -140,7 +109,7 @@ public class RecruitmentService {
                                 row.getParticipantStatus()
                         ),
                         hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), row.isBookmarked(),
-                        now
+                        now, row.isBlockedByAuthor()
                 ))
                 .toList();
 

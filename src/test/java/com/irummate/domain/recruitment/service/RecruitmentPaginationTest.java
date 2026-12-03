@@ -1,5 +1,6 @@
 package com.irummate.domain.recruitment.service;
 
+import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.service.RecruitmentChatRoomService;
 
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
@@ -11,10 +12,11 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import java.time.ZoneId;
 import java.time.Clock;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -24,7 +26,7 @@ class RecruitmentPaginationTest {
     private final RecruitmentParticipantsRepository participants = mock(RecruitmentParticipantsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final RecruitmentParticipationService participationService =
-            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class));
+            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), mock(UserBlockService.class));
 
     @ParameterizedTest
     @CsvSource({"-1,10", "0,0", "0,-1", "0,51", "0,100000"})
@@ -41,7 +43,7 @@ class RecruitmentPaginationTest {
     void validHistoryPaginationReachesRepository(int page, int size) {
         PageRequest pageable = PageRequest.of(page, size);
         when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(1L, pageable))
-                .thenReturn(Page.empty());
+                .thenReturn(List.of());
 
         assertTrue(participationService.getMyParticipation(1L, page, size).isEmpty());
         verify(participants).findAllByUser_IdOrderByJoinedAtDescIdDesc(1L, pageable);
