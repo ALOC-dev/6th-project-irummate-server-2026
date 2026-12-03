@@ -51,13 +51,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         // 프론트에서 최초로 웹소켓 연결을 맺는 endpoint
         registry.addEndpoint("/ws/chat")
-                // 프론트 로컬 개발 서버와 백엔드 정적 테스트 페이지에서만 웹소켓 연결을 허용한다.
                 .setAllowedOriginPatterns(
                         "https://localhost",     // Android
                         "capacitor://localhost", // iOS
                         "http://localhost.com:5173",
                         "https://www.irummate.com",
-                        "https://irummate.com"
+                        "https://irummate.com",
+                        "https://test.irummate.com"
                 )
                 .withSockJS();
     }
