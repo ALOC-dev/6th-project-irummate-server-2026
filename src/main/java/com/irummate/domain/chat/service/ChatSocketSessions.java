@@ -20,7 +20,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ChatSocketSessions {
 
     public static final String EVENTS_QUEUE = "/queue/chat-events";
-    public static final String NOTIFICATIONS_QUEUE = "/queue/chat-notifications";
     static final String ROOM_HEADER = "chatRoomId";
     static final String SOCKET_HEADER = "chatTargetSocket";
 
@@ -63,8 +62,7 @@ public class ChatSocketSessions {
     public boolean allowsOutbound(Message<?> message) {
         var headers = message.getHeaders();
         String destination = SimpMessageHeaderAccessor.getDestination(headers);
-        boolean protectedQueue = destination != null && (destination.startsWith(EVENTS_QUEUE + "-user")
-                || destination.startsWith(NOTIFICATIONS_QUEUE + "-user"));
+        boolean protectedQueue = destination != null && destination.startsWith(EVENTS_QUEUE + "-user");
         Object room = headers.get(ROOM_HEADER);
         if (!protectedQueue && room == null) return true;
         String socketId = SimpMessageHeaderAccessor.getSessionId(headers);

@@ -1,6 +1,6 @@
 package com.irummate.domain.chat.dto;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
+import com.irummate.domain.chat.entity.ChatMessage;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
@@ -17,32 +17,20 @@ public class ChatMessageEventDto {
     private final String message;
     private final LocalDateTime createdAt;
     private final Boolean isRead;
-    @JsonInclude(JsonInclude.Include.NON_NULL)
     private final String senderName;
-    @JsonInclude(JsonInclude.Include.NON_NULL)
     private final String senderProfileImageUrl;
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private final Integer unreadCount;
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private final Integer totalUnreadCount;
 
-    public static ChatMessageEventDto from(Long roomId, ChatMessageResponseDto message) {
-        return from(roomId, message, null);
-    }
-
-    public static ChatMessageEventDto from(Long roomId, ChatMessageResponseDto message, ChatNotificationDto notification) {
+    public static ChatMessageEventDto from(Long roomId, ChatMessage message, String senderId, Boolean isRead) {
         return new ChatMessageEventDto(
                 ChatEventType.MESSAGE,
                 roomId,
-                message.getMessageId(),
-                message.getSenderId(),
+                message.getId(),
+                senderId,
                 message.getMessage(),
                 message.getCreatedAt(),
-                message.getIsRead(),
-                notification == null ? null : notification.getSenderName(),
-                notification == null ? null : notification.getSenderProfileImageUrl(),
-                notification == null ? null : notification.getUnreadCount(),
-                notification == null ? null : notification.getTotalUnreadCount()
+                isRead,
+                message.getSender().getNickname(),
+                message.getSender().getProfileImageUrl()
         );
     }
 }
