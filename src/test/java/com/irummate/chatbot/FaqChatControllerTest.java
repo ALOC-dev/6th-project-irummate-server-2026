@@ -6,6 +6,7 @@ import com.irummate.domain.chatbot.service.FaqAnswerService;
 import com.irummate.domain.chatbot.service.FaqChatService;
 import com.irummate.domain.chatbot.service.FaqSearchService;
 import com.irummate.domain.chatbot.service.FaqSelectionService;
+import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
@@ -62,6 +63,7 @@ class FaqChatControllerTest {
     @Autowired private JwtTokenProvider tokens;
     @Autowired private HashIdsUtils hashIds;
     @MockitoBean private UsersRepository users;
+    @MockitoBean private PrivacyConsentService consents;
     @MockitoSpyBean private FaqChatService chat;
     @MockitoBean private FaqSearchService search;
     @MockitoBean private FaqSelectionService selector;
@@ -84,11 +86,23 @@ class FaqChatControllerTest {
                 .andExpect(jsonPath("$.data.answer").value("야간 통행금지 시간은 없습니다."));
 
         verify(chat).chat(QUESTION);
-        var order = inOrder(search, selector, answerService);
+        var order = inOrder(consents, search, selector, answerService);
+        order.verify(consents).requireFaqTransferConsent(42L);
         order.verify(search).search(QUESTION);
         order.verify(selector).select(QUESTION, candidates);
         order.verify(answerService).generateAnswer(QUESTION, selected);
         verifyNoMoreInteractions(search, selector, answerService);
+    }
+
+    @Test
+    void missingConsentStopsTheQuestionBeforeSearch() throws Exception {
+        doThrow(new BusinessException(ErrorCode.FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED))
+                .when(consents).requireFaqTransferConsent(42L);
+        mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
+                        .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED"));
+        verifyNoInteractions(chat, search, selector, answerService);
     }
 
     @Test
