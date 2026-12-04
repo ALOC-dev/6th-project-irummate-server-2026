@@ -3,6 +3,7 @@ package com.irummate.domain.calendar.dto;
 import com.irummate.domain.calendar.entity.CalendarEvent;
 import com.irummate.domain.calendar.entity.CalendarEvent.Category;
 import com.irummate.domain.calendar.entity.CalendarEvent.SourceType;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -24,6 +25,7 @@ public final class CalendarEventDto {
             @Positive Long noticeId
     ) {}
 
+    @Schema(name = "CalendarEvent")
     public record Item(long id, String title, Category category, String audience, String description, boolean allDay,
                        OffsetDateTime startAt, OffsetDateTime endAt, SourceType sourceType, Long noticeId,
                        String noticeUrl) {
