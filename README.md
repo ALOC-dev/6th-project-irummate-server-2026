@@ -339,13 +339,7 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 ### FAQ 챗봇 `/api/chatbot`
 
-첫 질문을 보내기 전에 `GET /api/privacy/consents/me`에서 `FAQ_OPENAI_TRANSFER` 항목을 확인합니다. `status`가 `AGREED`이고 `documentVersion`이 `currentDocumentVersion`과 같으면 바로 질문을 보낼 수 있습니다. 가입 동의와 인증 자료 학습 동의는 이 항목에 영향을 주지 않습니다.
-
-> 관련 FAQ를 찾고 답변을 만들기 위해 입력한 질문을 OpenAI로 보냅니다. 이름, 학번, 전화번호 등 개인정보는 입력하지 마세요. 질문을 전송할까요?
-
-- **동의하고 보내기**를 선택하면 `PUT /api/privacy/consents/FAQ_OPENAI_TRANSFER`에 `{"action":"AGREE","documentVersion":"1.0"}`을 보냅니다. 사용자가 확인한 안내문 버전을 사용하고, `204` 응답을 받은 뒤 `POST /api/chatbot/ask`를 호출합니다.
-- **취소**를 선택하면 동의와 질문 모두 전송하지 않습니다. 철회 시 같은 PUT 경로로 `{"action":"WITHDRAW"}`를 보냅니다.
-- 현재 버전의 동의 없이 질문하면 서버는 FAQ 검색 전에 `403 FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED`를 반환합니다. 앱은 동의 화면을 다시 표시합니다.
+[FAQ 챗봇 프론트 연동 안내](docs/faq-chatbot-app-integration.md)
 
 기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
 
