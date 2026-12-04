@@ -96,6 +96,7 @@ public class SecurityConfig {
                         // 아래에 적힌 주소들은 로그인 없이 누구나 '무사 통과(permitAll)'할 수 있도록 열어둠
                         .requestMatchers(
                                 "/api/auth/kakao/**", // 카카오 로그인 관련 주소들
+                                "/api/auth/apple/**", // Apple 로그인 및 nonce 발급
                                 "/api/auth/refresh",   // 토큰 만료 시 재발급받는 주소
                                 "/api/auth/logout",
                                 "/api/auth/status",
