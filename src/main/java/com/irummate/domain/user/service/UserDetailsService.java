@@ -14,6 +14,8 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.KakaoProperties;
+import com.irummate.domain.user.entity.AuthProvider;
+import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.domain.auth.repository.LoginSessionRepository;
@@ -57,6 +59,7 @@ public class UserDetailsService {
 
 
     private final UsersRepository usersRepository;
+    private final AppleCredentialService appleCredentialService;
     private final PrivacyConsentService privacyConsentService;
     private final UserDetailsRepository userDetailsRepository;
     private final LoginSessionRepository loginSessionRepository;
@@ -190,7 +193,7 @@ public class UserDetailsService {
     public void withdraw(Long userId) {
         Long userPk = Long.valueOf(userId);
 
-        Users user = usersRepository.findById(userPk)
+        Users user = usersRepository.findByIdForUpdate(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         if (user.getStatus() == UserStatus.WITHDRAWN) {
@@ -198,6 +201,7 @@ public class UserDetailsService {
         }
 
         String oauthId = user.getOauthId();
+        AuthProvider provider = user.getProvider();
         List<String> imageKeys = certificationRepository.findAllByUser_IdOrderByCreatedAtDesc(userPk)
                 .stream()
                 .map(Certification::getImageKey)
@@ -206,6 +210,7 @@ public class UserDetailsService {
 
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
+        if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);
         loginSessionRepository.revokeAllByUserId(userPk, now);
 
         matchRepository.findAllByUserLow_IdOrUserHigh_Id(userPk, userPk)
@@ -221,7 +226,7 @@ public class UserDetailsService {
         }
         certificationRepository.deleteAllByUser_Id(userPk);
 
-        runExternalCleanupAfterCommit(oauthId, imageKeys);
+        runExternalCleanupAfterCommit(userPk, provider, oauthId, imageKeys);
     }
 
     private void validateAge(Integer age) {
@@ -233,7 +238,7 @@ public class UserDetailsService {
         return requested != null && !Objects.equals(current, requested);
     }
 
-    private void runExternalCleanupAfterCommit(String oauthId, List<String> imageKeys) {
+    private void runExternalCleanupAfterCommit(Long userPk, AuthProvider provider, String oauthId, List<String> imageKeys) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -244,10 +249,18 @@ public class UserDetailsService {
                         log.warn("Failed to delete certification image after withdrawal. key={}", key, e);
                     }
                 });
-                try {
-                    unlinkKakaoUser(oauthId);
-                } catch (Exception e) {
-                    log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                if (provider == AuthProvider.KAKAO) {
+                    try {
+                        unlinkKakaoUser(oauthId);
+                    } catch (Exception e) {
+                        log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                    }
+                } else if (provider == AuthProvider.APPLE) {
+                    try {
+                        appleCredentialService.revokePending(userPk);
+                    } catch (Exception e) {
+                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk);
+                    }
                 }
             }
         });

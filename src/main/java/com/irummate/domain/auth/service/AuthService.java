@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.service;
 
+import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.KakaoTokenResponseDto;
 import com.irummate.domain.auth.dto.KakaoUserInfoResponseDto;
@@ -10,6 +11,7 @@ import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
+import com.irummate.domain.user.entity.AuthProvider;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
@@ -22,6 +24,7 @@ import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -52,6 +55,10 @@ import java.util.Optional;
 public class AuthService {
 
     private final KakaoProperties kakaoProperties;
+    private final AppleTokenVerifier appleTokenVerifier;
+    private final AppleOAuthClient appleOAuthClient;
+    private final AppleCredentialService appleCredentialService;
+    private final EntityManager entityManager;
     private final UsersRepository usersRepository;
     private final UserPreferencesRepository userPreferencesRepository;
     private final CertificationRepository certificationRepository;
@@ -70,6 +77,29 @@ public class AuthService {
         KakaoUserInfoResponseDto userInfo = getKakaoUserInfo(tokenResponse.getAccessToken());
 
         UserRegistration userRegistration = findOrCreateUser(userInfo);
+        return issueLoginResult(userRegistration);
+    }
+
+    @Transactional
+    public LoginResult loginOrRegisterWithApple(AppleLoginRequestDto request) {
+        AppleTokenVerifier.AppleClaims claims = appleTokenVerifier.verify(request.getIdentityToken(), request.getNonce());
+        var tokens = appleOAuthClient.exchange(request.getAuthorizationCode());
+        var exchangedClaims = appleTokenVerifier.verifyClaims(tokens.identityToken(), request.getNonce());
+        if (!claims.sub().equals(exchangedClaims.sub())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        // Serialize initial registration for the same Apple identity across server instances.
+        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))")
+                .setParameter("identity", "APPLE:" + claims.sub()).getSingleResult();
+        UserRegistration userRegistration = findOrCreateAppleUser(claims, request);
+        usersRepository.findByIdForUpdate(userRegistration.user().getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        validateAccountUsable(userRegistration.user());
+        appleCredentialService.store(userRegistration.user().getId(), tokens.refreshToken());
+        return issueLoginResult(userRegistration);
+    }
+
+    private LoginResult issueLoginResult(UserRegistration userRegistration) {
         Users user = userRegistration.user();
         validateAccountUsable(user);
         Long internalUserId = user.getId();
@@ -193,17 +223,40 @@ public class AuthService {
     private UserRegistration findOrCreateUser(KakaoUserInfoResponseDto userInfo) {
         String oauthId = userInfo.getId().toString();
 
-        Optional<Users> existingUser = usersRepository.findByOauthId(oauthId);
+        Optional<Users> existingUser = usersRepository.findByProviderAndOauthId(AuthProvider.KAKAO, oauthId);
         if (existingUser.isPresent()) {
             return new UserRegistration(existingUser.get(), false);
         }
 
         KakaoUserInfoResponseDto.KakaoAccount.Profile profile = userInfo.getKakaoAccount().getProfile();
         Users newUser = Users.builder()
+                .provider(AuthProvider.KAKAO)
                 .oauthId(oauthId)
                 .email(userInfo.getKakaoAccount().getEmail())
                 .nickname(profile.getNickname())
                 .profileImageUrl(profile.getProfileImageUrl())
+                .build();
+
+        return new UserRegistration(usersRepository.save(newUser), true);
+    }
+
+    private UserRegistration findOrCreateAppleUser(AppleTokenVerifier.AppleClaims claims, AppleLoginRequestDto request) {
+        Optional<Users> existingUser = usersRepository.findByProviderAndOauthId(AuthProvider.APPLE, claims.sub());
+        if (existingUser.isPresent()) {
+            return new UserRegistration(existingUser.get(), false);
+        }
+
+        String email = claims.email();
+        String nickname = request.getNickname() != null && !request.getNickname().isBlank()
+                ? request.getNickname().trim()
+                : "이룸이" + claims.sub().substring(0, Math.min(6, claims.sub().length()));
+
+        Users newUser = Users.builder()
+                .provider(AuthProvider.APPLE)
+                .oauthId(claims.sub())
+                .email(email)
+                .nickname(nickname)
+                .profileImageUrl(null)
                 .build();
 
         return new UserRegistration(usersRepository.save(newUser), true);

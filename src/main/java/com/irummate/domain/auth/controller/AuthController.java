@@ -1,8 +1,10 @@
 package com.irummate.domain.auth.controller;
 
+import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
 import com.irummate.domain.auth.service.AuthService;
+import com.irummate.domain.auth.service.AppleNonceService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
@@ -10,6 +12,7 @@ import com.irummate.global.jwt.JwtProperties;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -32,7 +35,14 @@ public class AuthController {
     );
 
     private final AuthService authService;
+    private final AppleNonceService appleNonceService;
     private final JwtProperties jwtProperties;
+
+    @GetMapping("/apple/nonce")
+    public GlobalApiResponse<String> appleNonce(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return GlobalApiResponse.success(HttpStatus.OK, "Apple nonce 발급 성공", appleNonceService.issue());
+    }
 
     /**
      * [GET] /api/auth/kakao/callback
@@ -60,6 +70,21 @@ public class AuthController {
         servletResponse.addHeader("Set-Cookie", refreshTokenCookie.toString());
 
         // 4. [최종 반환]: 프론트엔드에게 Access Token과 유저 간략 정보가 담긴 데이터를 규격 상자에 담아 반환합니다.
+        return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "Access Token 반환 성공", loginResult.response()));
+    }
+
+    /**
+     * [POST] /api/auth/apple/login
+     * 역할: 앱에서 Apple 로그인 후 받은 identityToken(및 최초 로그인 시 선택 정보)을 검증하고 토큰을 발급합니다.
+     */
+    @PostMapping("/apple/login")
+    public ResponseEntity<GlobalApiResponse<?>> appleLogin(
+            @Valid @RequestBody AppleLoginRequestDto request,
+            HttpServletResponse servletResponse
+    ) {
+        AuthService.LoginResult loginResult = authService.loginOrRegisterWithApple(request);
+        ResponseCookie refreshTokenCookie = createRefreshCookie(loginResult.refreshToken());
+        servletResponse.addHeader("Set-Cookie", refreshTokenCookie.toString());
         return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "Access Token 반환 성공", loginResult.response()));
     }
 
