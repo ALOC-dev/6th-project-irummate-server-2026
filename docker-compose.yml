@@ -4,7 +4,7 @@ services:
     container_name: irummate-postgres
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5432:5432"
+      - "5432:5432"
     environment:
       POSTGRES_DB: ${DB_USERNAME}
       POSTGRES_USER: ${DB_USERNAME}
