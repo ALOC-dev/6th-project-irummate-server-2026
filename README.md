@@ -337,6 +337,12 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 각 개인 채널은 연결마다 한 번씩 구독합니다. `roomId`로 방을 구분하고 `type`에 따라 `MESSAGE`는 대화와 인앱 배너, `READ`는 읽음 표시, `NOTIFICATION`은 방별·전체 미읽음 수에 반영합니다. 모집글이 생성될 때 방과 작성자 멤버가 함께 생성되고, 참여·탈퇴·강퇴도 채팅 멤버 상태에 반영됩니다. 강퇴된 사용자의 해당 방 이벤트는 열린 연결에서도 차단됩니다. [채팅 앱 연동](docs/chat-app-integration.md)
 
+### FAQ 챗봇 `/api/chatbot`
+
+[FAQ 챗봇 프론트 연동 안내](docs/faq-chatbot-app-integration.md)
+
+기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
+
 ### 관리자 `/api/admin`
 
 | 메서드 | 경로 | 설명 |

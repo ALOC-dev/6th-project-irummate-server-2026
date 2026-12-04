@@ -215,6 +215,7 @@ API 오류를 NONE으로 집계하지 않으며 해당 실행을 실패시킨다
 `Content-Type: application/json`을 보낸다. 요청 본문은 `{"question":"기숙사 통금 있어?"}`이며,
 정상 응답과 FAQ 범위 밖 응답은 모두 HTTP 200의 `data.answer`에 들어 있다.
 빈 질문과 500자 초과 질문은 HTTP 400, 인증 실패는 기존 JWT 정책에 따라 HTTP 401이다.
+현재 버전의 FAQ 질문 전송 동의가 없으면 검색 전에 HTTP 403 `FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED`를 반환한다. 동의·철회 API와 첫 질문 처리 순서는 [FAQ 챗봇 프론트 연동 안내](../../../../docs/faq-chatbot-app-integration.md)를 참고한다.
 
 운영 전에는 사용자별 요청 횟수 제한을 설계한다. FAQ 일회성 적재와 변경 항목만 재임베딩하는 흐름을 마련하고,
 행정실 승인 후 신규 FAQ를 추가해 검색과 Selector를 다시 평가한다. 프론트엔드 연동과 E2E 검증도 남아 있다.

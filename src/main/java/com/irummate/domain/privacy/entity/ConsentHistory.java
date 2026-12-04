@@ -43,4 +43,8 @@ public class ConsentHistory {
     public boolean matches(ConsentChoice.Action expectedAction, String version) {
         return action == expectedAction && documentVersion.equals(version);
     }
+
+    public ConsentChoice choice() {
+        return new ConsentChoice(action.status(), documentVersion, createdAt);
+    }
 }

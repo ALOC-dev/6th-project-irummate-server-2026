@@ -8,4 +8,5 @@ import java.util.Optional;
 
 public interface ConsentHistoryRepository extends JpaRepository<ConsentHistory, Long> {
     Optional<ConsentHistory> findFirstByUserIdAndConsentTypeOrderByIdAsc(Long userId, ConsentType consentType);
+    Optional<ConsentHistory> findFirstByUserIdAndConsentTypeOrderByIdDesc(Long userId, ConsentType consentType);
 }
