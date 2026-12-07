@@ -2,7 +2,6 @@ package com.irummate.domain.calendar.service;
 
 import com.irummate.domain.calendar.dto.CalendarExtractionOutput.Candidate;
 import com.irummate.domain.calendar.entity.CalendarEvent.Details;
-import com.irummate.domain.calendar.repository.CalendarExtractionJobRepository.ClaimedJob;
 
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -27,15 +26,15 @@ final class CalendarCandidateValidator {
 
     private CalendarCandidateValidator() {}
 
-    static Optional<Details> validate(Candidate candidate, ClaimedJob job) {
+    static Optional<Details> validate(Candidate candidate, LocalDate publishedAt, String body) {
         if (candidate == null || candidate.title == null || candidate.title.isBlank()
                 || candidate.title.length() > 200 || candidate.category == null || candidate.evidence == null
-                || candidate.evidence.isBlank() || !job.bodyText().contains(candidate.evidence)
+                || candidate.evidence.isBlank() || !body.contains(candidate.evidence)
                 || value(candidate.reviewReason) != null) {
             return Optional.empty();
         }
         try {
-            return verifyDates(candidate, job.publishedAt());
+            return verifyDates(candidate, publishedAt);
         } catch (DateTimeException e) {
             return Optional.empty();
         }

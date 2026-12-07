@@ -20,7 +20,8 @@ public class CalendarEventExtractionService {
             Keep the event title and audience in Korean. Use YYYY-MM-DD for dates and HH:mm for times.
             Use one item per event. For a time point, omit the end fields. For date-only periods,
             return the last date written in the notice, inclusive. Put a single deadline in the start fields.
-            For evidence, copy the relevant continuous excerpt of the original body verbatim, including the dates.
+            For evidence, copy only the shortest continuous excerpt that contains the relevant dates and times.
+            Copy the excerpt verbatim and keep it to 600 characters or fewer.
             If a relevant event has ambiguous dates or is only in an attachment, set reviewReason.
             Do not invent dates or times. When no schedule is mentioned, return an empty schedules array.
             """;
@@ -36,14 +37,14 @@ public class CalendarEventExtractionService {
         this.model = model;
     }
 
-    public CalendarExtractionOutput extract(ClaimedJob job) {
+    public CalendarExtractionOutput extract(ClaimedJob job, String body) {
         var params = ResponseCreateParams.builder().model(model).instructions(INSTRUCTIONS).store(false)
                 .input("""
                         제목: %s
                         게시일: %s
                         본문:
                         %s
-                        """.formatted(job.title(), job.publishedAt(), job.bodyText()))
+                        """.formatted(job.title(), job.publishedAt(), body))
                 .text(CalendarExtractionOutput.class).build();
         var response = client.responses().create(params, REQUEST_OPTIONS);
         if (response.error().isPresent() || response.status().filter(ResponseStatus.COMPLETED::equals).isEmpty()) {

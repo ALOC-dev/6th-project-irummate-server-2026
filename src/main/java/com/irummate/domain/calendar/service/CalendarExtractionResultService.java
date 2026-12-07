@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Clock;
 import java.util.LinkedHashSet;
@@ -25,6 +26,8 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class CalendarExtractionResultService {
+    private static final int MAX_EVIDENCE_LENGTH = 600;
+
     private final CalendarExtractionJobRepository jobs;
     private final CalendarEventRepository events;
     private final NoticeRepository notices;
@@ -32,7 +35,7 @@ public class CalendarExtractionResultService {
     private final Clock clock;
 
     @Transactional
-    public void complete(ClaimedJob job, CalendarExtractionOutput output) {
+    public void complete(ClaimedJob job, CalendarExtractionOutput output, String body) {
         var notice = notices.lockById(job.noticeId()).orElseThrow();
         if (notice.getBodyVersion() != job.bodyVersion()) {
             jobs.finish(job, Status.SUPERSEDED, null, null, 0);
@@ -40,6 +43,14 @@ public class CalendarExtractionResultService {
         }
 
         JsonNode result = json.valueToTree(output.schedules);
+        for (JsonNode item : result) {
+            if (item instanceof ObjectNode candidate) {
+                String evidence = candidate.path("evidence").asText("");
+                if (evidence.length() > MAX_EVIDENCE_LENGTH || evidence.equals(body) || !body.contains(evidence)) {
+                    candidate.put("evidence", "");
+                }
+            }
+        }
         String payload = json.writeValueAsString(result);
         var previous = jobs.findPreviousResult(job);
         if (previous.isPresent()) {
@@ -52,7 +63,7 @@ public class CalendarExtractionResultService {
 
         var newEvents = new LinkedHashSet<Details>();
         for (var candidate : output.schedules) {
-            var details = CalendarCandidateValidator.validate(candidate, job);
+            var details = CalendarCandidateValidator.validate(candidate, job.publishedAt(), body);
             if (details.isEmpty()) {
                 jobs.finish(job, Status.REVIEW_REQUIRED, payload, "AMBIGUOUS_EVENT", 0);
                 return;

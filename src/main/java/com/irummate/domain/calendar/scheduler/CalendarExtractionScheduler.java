@@ -6,6 +6,7 @@ import com.irummate.domain.calendar.repository.CalendarExtractionJobRepository.C
 import com.irummate.domain.calendar.service.CalendarEventExtractionService;
 import com.irummate.domain.calendar.service.CalendarExtractionResultService;
 import com.irummate.domain.notice.event.NoticesIngested;
+import com.irummate.domain.notice.service.NoticeBodyFetcher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,16 +26,19 @@ public class CalendarExtractionScheduler {
     private static final int MAX_ATTEMPTS = 3;
 
     private final CalendarExtractionJobRepository jobs;
+    private final NoticeBodyFetcher noticeBodyFetcher;
     private final CalendarEventExtractionService extraction;
     private final CalendarExtractionResultService results;
     private final ThreadPoolTaskScheduler worker;
     private final AtomicBoolean drainQueued = new AtomicBoolean();
 
     public CalendarExtractionScheduler(CalendarExtractionJobRepository jobs,
+                                       NoticeBodyFetcher noticeBodyFetcher,
                                        CalendarEventExtractionService extraction,
                                        CalendarExtractionResultService results,
                                        @Qualifier("calendarTaskScheduler") ThreadPoolTaskScheduler worker) {
         this.jobs = jobs;
+        this.noticeBodyFetcher = noticeBodyFetcher;
         this.extraction = extraction;
         this.results = results;
         this.worker = worker;
@@ -78,7 +82,8 @@ public class CalendarExtractionScheduler {
         }
 
         try {
-            results.complete(job, extraction.extract(job));
+            String body = noticeBodyFetcher.fetch(job.externalId());
+            results.complete(job, extraction.extract(job, body), body);
         } catch (RuntimeException e) {
             log.warn("기숙사 일정 추출 실패: jobId={}, attempt={}, type={}",
                     job.id(), job.attempts(), e.getClass().getSimpleName());
