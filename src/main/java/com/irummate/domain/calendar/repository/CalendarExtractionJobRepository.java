@@ -39,11 +39,11 @@ public class CalendarExtractionJobRepository {
                 FROM candidate c, dormitory_notices n
                 WHERE j.id = c.id AND n.id = j.notice_id
                 RETURNING j.id, j.notice_id, j.body_version, j.attempt_count,
-                    n.body_version AS current_version, n.title, n.published_at, n.body_text
+                    n.body_version AS current_version, n.title, n.published_at, n.external_id
                 """).param("lease", lease).query((row, index) -> new ClaimedJob(
                 row.getLong("id"), row.getLong("notice_id"), row.getInt("body_version"),
                 row.getInt("attempt_count"), row.getInt("current_version"), row.getString("title"),
-                row.getObject("published_at", LocalDate.class), row.getString("body_text"), lease)).optional();
+                row.getObject("published_at", LocalDate.class), row.getString("external_id"), lease)).optional();
     }
 
     public boolean finish(ClaimedJob job, Status status, String result, String error, int delaySeconds) {
@@ -90,7 +90,7 @@ public class CalendarExtractionJobRepository {
     }
 
     public record ClaimedJob(long id, long noticeId, int bodyVersion, int attempts, int currentVersion,
-                             String title, LocalDate publishedAt, String bodyText, UUID lease) {}
+                             String title, LocalDate publishedAt, String externalId, UUID lease) {}
 
     public record ReviewRow(long id, long noticeId, int bodyVersion, String title, String url,
                             String result, String reason) {}

@@ -1,7 +1,6 @@
 BEGIN;
 
 ALTER TABLE dormitory_notices
-    ADD COLUMN IF NOT EXISTS body_text text,
     ADD COLUMN IF NOT EXISTS body_version integer NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS calendar_events (
