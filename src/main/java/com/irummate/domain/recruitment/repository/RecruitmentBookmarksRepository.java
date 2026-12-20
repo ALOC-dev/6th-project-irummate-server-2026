@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Collection;
+import java.util.UUID;
 
 public interface RecruitmentBookmarksRepository extends JpaRepository<RecruitmentBookmarks, Long> {
 
@@ -72,8 +73,12 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
 
     // 본인의 즐겨찾기만 삭제. 기록이 없으면 0 반환
     @Modifying
-    @Query("DELETE FROM RecruitmentBookmarks b WHERE b.user.id = :userId AND b.recruitment.id = :recruitmentId")
-    int deleteBookmark(@Param("userId") Long userId, @Param("recruitmentId") Long recruitmentId);
+    @Query("""
+            delete from RecruitmentBookmarks b
+            where b.user.id = :userId
+              and b.recruitment.id = (select r.id from Recruitments r where r.publicId = :recruitmentId)
+            """)
+    int deleteBookmark(@Param("userId") Long userId, @Param("recruitmentId") UUID recruitmentId);
 
     interface RecruitmentBookmarkRow {
         Long getBookmarkId();

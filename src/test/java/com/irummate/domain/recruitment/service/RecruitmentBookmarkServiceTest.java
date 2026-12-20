@@ -23,6 +23,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -43,7 +44,7 @@ class RecruitmentBookmarkServiceTest {
 
         var response = service.getMyBookmarks(2L, null, null, 2);
 
-        assertEquals(List.of(901L, 902L), response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
+        assertEquals(List.of(postUuid(901), postUuid(902)), response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
         assertTrue(response.getItems().stream().allMatch(item -> item.isBookmarked()));
         assertEquals(List.of(hashIdsUtils.encode(1L), hashIdsUtils.encode(1L)),
                 response.getItems().stream().map(item -> item.getAuthorId()).toList());
@@ -107,7 +108,7 @@ class RecruitmentBookmarkServiceTest {
     ) {
         Users author = Users.builder().nickname("작성자").build();
         ReflectionTestUtils.setField(author, "id", authorId);
-        Recruitments recruitment = Recruitments.builder().author(author).title("즐겨찾기 모집글")
+        Recruitments recruitment = Recruitments.builder().publicId(postUuid(postId)).author(author).title("즐겨찾기 모집글")
                 .category(RecruitmentCategory.MEAL).status(RecruitmentStatus.OPEN)
                 .visibility(RecruitmentVisibility.VISIBLE).nowParticipants(1).maxParticipants(3)
                 .createdAt(now.minusDays(1)).deadlineAt(now.plusDays(1)).activityAt(now.plusDays(2)).build();
@@ -130,14 +131,15 @@ class RecruitmentBookmarkServiceTest {
         when(recruitment.getAuthor()).thenReturn(author);
         when(recruitment.isVisible()).thenReturn(true);
         when(users.existsById(2L)).thenReturn(true);
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(recruitment));
+        when(recruitment.getId()).thenReturn(11L);
         when(bookmarks.insertIfAbsent(eq(2L), eq(11L), any())).thenReturn(1, 0);
 
-        assertDoesNotThrow(() -> service.addBookmark(2L, 11L));
-        assertDoesNotThrow(() -> service.addBookmark(2L, 11L));
+        assertDoesNotThrow(() -> service.addBookmark(2L, postUuid(11)));
+        assertDoesNotThrow(() -> service.addBookmark(2L, postUuid(11)));
 
-        verify(recruitments, times(2)).findById(11L);
-        verify(recruitments, never()).findByIdForUpdate(anyLong());
+        verify(recruitments, times(2)).findByPublicId(postUuid(11));
+        verify(recruitments, never()).findByPublicIdForUpdate(any());
         verify(bookmarks, times(2)).insertIfAbsent(eq(2L), eq(11L), any());
     }
 
@@ -145,12 +147,12 @@ class RecruitmentBookmarkServiceTest {
     void hiddenAndMissingPostsReturnSameErrorWithoutInserting() {
         Recruitments hidden = mock(Recruitments.class);
         when(users.existsById(2L)).thenReturn(true);
-        when(recruitments.findById(11L)).thenReturn(Optional.of(hidden));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(hidden));
 
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
-                () -> service.addBookmark(2L, 11L)).getErrorCode());
+                () -> service.addBookmark(2L, postUuid(11))).getErrorCode());
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
-                () -> service.addBookmark(2L, 99L)).getErrorCode());
+                () -> service.addBookmark(2L, postUuid(99))).getErrorCode());
         verifyNoInteractions(bookmarks);
     }
 
@@ -162,40 +164,40 @@ class RecruitmentBookmarkServiceTest {
         when(recruitment.getAuthor()).thenReturn(author);
         when(recruitment.isVisible()).thenReturn(true);
         when(users.existsById(2L)).thenReturn(true);
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(recruitment));
         when(userBlockService.isBlockedBy(2L, 1L)).thenReturn(true);
 
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
-                () -> service.addBookmark(2L, 11L)).getErrorCode());
+                () -> service.addBookmark(2L, postUuid(11))).getErrorCode());
         verifyNoInteractions(bookmarks);
     }
 
     @Test
     void missingUserCannotRegisterBookmark() {
         assertEquals(ErrorCode.USER_NOT_FOUND, assertThrows(BusinessException.class,
-                () -> service.addBookmark(2L, 11L)).getErrorCode());
+                () -> service.addBookmark(2L, postUuid(11))).getErrorCode());
         verifyNoInteractions(recruitments, bookmarks);
     }
 
     @Test
     void removalSucceedsWithoutCheckingHiddenOrMissingPost() {
-        when(bookmarks.deleteBookmark(2L, 11L)).thenReturn(1, 0);
+        when(bookmarks.deleteBookmark(2L, postUuid(11))).thenReturn(1, 0);
 
-        assertDoesNotThrow(() -> service.removeBookmark(2L, 11L));
-        assertDoesNotThrow(() -> service.removeBookmark(2L, 11L));
+        assertDoesNotThrow(() -> service.removeBookmark(2L, postUuid(11)));
+        assertDoesNotThrow(() -> service.removeBookmark(2L, postUuid(11)));
 
-        verify(bookmarks, times(2)).deleteBookmark(2L, 11L);
+        verify(bookmarks, times(2)).deleteBookmark(2L, postUuid(11));
         verifyNoInteractions(recruitments, users);
     }
 
     @Test
     void invalidIdsAreRejectedBeforeQuerying() {
         assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
-                () -> service.addBookmark(null, 11L)).getErrorCode());
+                () -> service.addBookmark(null, postUuid(11))).getErrorCode());
         assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
-                () -> service.addBookmark(2L, 0L)).getErrorCode());
+                () -> service.addBookmark(2L, null)).getErrorCode());
         assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
-                () -> service.removeBookmark(-1L, 11L)).getErrorCode());
+                () -> service.removeBookmark(-1L, postUuid(11))).getErrorCode());
         assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
                 () -> service.removeBookmark(2L, null)).getErrorCode());
         verifyNoInteractions(bookmarks, recruitments, users);

@@ -17,18 +17,21 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long> {
+
+    Optional<Recruitments> findByPublicId(UUID publicId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
     SELECT r
     FROM Recruitments r
-    WHERE r.id = :recruitmentId
+    WHERE r.publicId = :recruitmentId
     """)
-    Optional<Recruitments> findByIdForUpdate(
-            @Param("recruitmentId") Long recruitmentId
+    Optional<Recruitments> findByPublicIdForUpdate(
+            @Param("recruitmentId") UUID recruitmentId
     );
 
     // 마감 사유와 무관하게 시작이 임박한 공개 글을 잠가 수정·취소와 직렬화
@@ -64,7 +67,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         left join RecruitmentParticipants p on p.recruitment = r and p.user.id = :userId
         left join RecruitmentBookmarks b on b.recruitment = r and b.user.id = :userId
         left join UserBlock incoming on incoming.blocker.id = a.id and incoming.blocked.id = :userId
-        where r.id = :recruitmentId
+        where r.publicId = :recruitmentId
           and (a.id = :userId or (
               r.visibility = :visibility
               and not exists (
@@ -75,13 +78,13 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         """)
     Optional<RecruitmentDetailRow> findVisibleDetail(
             @Param("userId") Long userId,
-            @Param("recruitmentId") Long recruitmentId,
+            @Param("recruitmentId") UUID recruitmentId,
             @Param("visibility") RecruitmentVisibility visibility
     );
 
     // 커서보다 오래된 글만 조회. 내 참여·즐겨찾기와 작성자 필드를 함께 조회
     // 내가 차단한 작성자의 글은 제외하고, 나를 차단한 작성자의 글은 참여 제한만 표시한다.
-    // 두 커서 값은 함께 검증되므로, 커서 유무는 PostgreSQL에서 null 타입이 명확한 ID로 판단
+    // 첫 페이지의 null 커서도 PostgreSQL이 타입을 알 수 있도록 UUID로 명시
     @Query("""
         select r as recruitment,
                a.id as authorId,
@@ -106,18 +109,18 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
           )
           and (:category is null or r.category = :category)
           and (
-              :cursorId is null
+              cast(:cursorId as java.util.UUID) is null
               or r.createdAt < :cursorCreatedAt
-              or (r.createdAt = :cursorCreatedAt and r.id < :cursorId)
+              or (r.createdAt = :cursorCreatedAt and r.publicId < :cursorId)
           )
-        order by r.createdAt desc, r.id desc
+        order by r.createdAt desc, r.publicId desc
         """)
     List<RecruitmentListRow> findRecruitmentList(
             @Param("userId") Long userId,
             @Param("category") RecruitmentCategory category,
             @Param("visibility") RecruitmentVisibility visibility,
             @Param("cursorCreatedAt") LocalDateTime cursorCreatedAt,
-            @Param("cursorId") Long cursorId,
+            @Param("cursorId") UUID cursorId,
             Pageable pageable
     );
 
@@ -155,11 +158,11 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
               or cast(r.nowParticipants as long) * 100 >= cast(r.maxParticipants as long) * 80
           )
           and (
-              :cursorId is null
+              cast(:cursorId as java.util.UUID) is null
               or r.deadlineAt > :cursorDeadlineAt
-              or (r.deadlineAt = :cursorDeadlineAt and r.id < :cursorId)
+              or (r.deadlineAt = :cursorDeadlineAt and r.publicId < :cursorId)
           )
-        order by r.deadlineAt asc, r.id desc
+        order by r.deadlineAt asc, r.publicId desc
         """)
     List<RecruitmentListRow> findClosingSoonRecruitmentList(
             @Param("userId") Long userId,
@@ -169,7 +172,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
             @Param("now") LocalDateTime now,
             @Param("closingBefore") LocalDateTime closingBefore,
             @Param("cursorDeadlineAt") LocalDateTime cursorDeadlineAt,
-            @Param("cursorId") Long cursorId,
+            @Param("cursorId") UUID cursorId,
             Pageable pageable
     );
 

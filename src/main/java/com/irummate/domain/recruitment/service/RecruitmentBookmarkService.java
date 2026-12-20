@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.time.Clock;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -82,7 +83,7 @@ public class RecruitmentBookmarkService {
     }
 
     @Transactional
-    public void addBookmark(Long userId, Long recruitmentId) {
+    public void addBookmark(Long userId, UUID recruitmentId) {
         validateIds(userId, recruitmentId);
 
         // 즐겨찾기를 등록하는 사용자 확인
@@ -91,7 +92,7 @@ public class RecruitmentBookmarkService {
         }
 
         // 모집 상태와 관계없이 등록할 수 있지만, 목록에서 숨긴 글은 새로 등록할 수 없다.
-        Recruitments recruitment = recruitmentsRepository.findById(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicId(recruitmentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
         if (!recruitment.isVisible() || userBlockService.isBlockedBy(userId, recruitment.getAuthor().getId())) {
             throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
@@ -99,11 +100,11 @@ public class RecruitmentBookmarkService {
 
         // 게시글 잠금 없이 유니크 제약으로 중복 등록 방지
         recruitmentBookmarksRepository.insertIfAbsent(
-                userId, recruitmentId, LocalDateTime.now(clock));
+                userId, recruitment.getId(), LocalDateTime.now(clock));
     }
 
     @Transactional
-    public void removeBookmark(Long userId, Long recruitmentId) {
+    public void removeBookmark(Long userId, UUID recruitmentId) {
         validateIds(userId, recruitmentId);
 
         // 숨김 여부와 관계없이 해제 가능. 이미 해제된 경우에도 성공
@@ -111,8 +112,8 @@ public class RecruitmentBookmarkService {
     }
 
     // 잘못된 ID가 쿼리에 전달되지 않도록 확인
-    private void validateIds(Long userId, Long recruitmentId) {
-        if (userId == null || userId <= 0 || recruitmentId == null || recruitmentId <= 0) {
+    private void validateIds(Long userId, UUID recruitmentId) {
+        if (userId == null || userId <= 0 || recruitmentId == null) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
     }

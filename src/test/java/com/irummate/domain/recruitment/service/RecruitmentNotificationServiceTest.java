@@ -14,6 +14,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -77,7 +78,7 @@ class RecruitmentNotificationServiceTest {
         var event = captor.getValue();
         assertEquals(NotificationCategory.RECRUITMENT, event.category());
         assertEquals("RECRUITMENT", event.targetType());
-        assertEquals("11", event.targetId());
+        assertEquals(postUuid(11).toString(), event.targetId());
         return event;
     }
 
@@ -85,7 +86,7 @@ class RecruitmentNotificationServiceTest {
     private Recruitments recruitment() {
         Users author = Users.builder().nickname("작성자").build();
         ReflectionTestUtils.setField(author, "id", 1L);
-        return Recruitments.builder().id(11L).author(author).title("저녁 식사")
+        return Recruitments.builder().id(11L).publicId(postUuid(11)).author(author).title("저녁 식사")
                 .activityAt(start.toLocalDateTime()).build();
     }
 }

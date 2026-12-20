@@ -24,7 +24,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.UUID;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -44,10 +46,10 @@ class RecruitmentClosingSoonServiceTest {
         var response = service.getRecruitments(2L, RecruitmentCategory.MEAL, RecruitmentSort.CLOSING_SOON,
                 null, null, null, 2);
 
-        assertEquals(List.of(11L, 10L), response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
+        assertEquals(List.of(postUuid(11), postUuid(10)), response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
         assertTrue(response.getItems().getFirst().isBookmarked());
         assertTrue(response.isHasNext());
-        assertEquals(10L, response.getNextCursor().getId());
+        assertEquals(postUuid(10), response.getNextCursor().getId());
         assertEquals(NOW.plusHours(2), response.getNextCursor().getDeadlineAt());
         assertNull(response.getNextCursor().getCreatedAt());
         ArgumentCaptor<LocalDateTime> now = ArgumentCaptor.forClass(LocalDateTime.class);
@@ -64,9 +66,9 @@ class RecruitmentClosingSoonServiceTest {
     void lastPageHasNoNextCursorAndForwardsDeadlineBoundary(int count) {
         var rows = Stream.of(row(11L, NOW.plusHours(1)), row(10L, NOW.plusHours(2))).limit(count).toList();
         when(repository.findClosingSoonRecruitmentList(eq(2L), isNull(), eq(RecruitmentVisibility.VISIBLE),
-                eq(RecruitmentStatus.OPEN), any(), any(), eq(NOW), eq(12L), eq(PageRequest.of(0, 3)))).thenReturn(rows);
+                eq(RecruitmentStatus.OPEN), any(), any(), eq(NOW), eq(postUuid(12)), eq(PageRequest.of(0, 3)))).thenReturn(rows);
 
-        var response = service.getRecruitments(2L, null, RecruitmentSort.CLOSING_SOON, null, NOW, 12L, 2);
+        var response = service.getRecruitments(2L, null, RecruitmentSort.CLOSING_SOON, null, NOW, postUuid(12), 2);
 
         assertEquals(count, response.getItems().size());
         assertFalse(response.isHasNext());
@@ -76,7 +78,7 @@ class RecruitmentClosingSoonServiceTest {
     @ParameterizedTest
     @MethodSource("invalidCursors")
     void invalidOrMixedCursorIsRejectedBeforeQuery(RecruitmentSort sort, LocalDateTime createdAt,
-                                                  LocalDateTime deadlineAt, Long id) {
+                                                  LocalDateTime deadlineAt, UUID id) {
         assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
                 () -> service.getRecruitments(2L, null, sort, createdAt, deadlineAt, id, 10)).getErrorCode());
         verifyNoInteractions(repository);
@@ -85,14 +87,12 @@ class RecruitmentClosingSoonServiceTest {
     static Stream<Arguments> invalidCursors() {
         return Stream.of(
                 Arguments.of(null, null, null, null),
-                Arguments.of(RecruitmentSort.LATEST, null, NOW, 1L),
-                Arguments.of(RecruitmentSort.LATEST, NOW, NOW, 1L),
-                Arguments.of(RecruitmentSort.CLOSING_SOON, NOW, null, 1L),
-                Arguments.of(RecruitmentSort.CLOSING_SOON, NOW, NOW, 1L),
+                Arguments.of(RecruitmentSort.LATEST, null, NOW, postUuid(1)),
+                Arguments.of(RecruitmentSort.LATEST, NOW, NOW, postUuid(1)),
+                Arguments.of(RecruitmentSort.CLOSING_SOON, NOW, null, postUuid(1)),
+                Arguments.of(RecruitmentSort.CLOSING_SOON, NOW, NOW, postUuid(1)),
                 Arguments.of(RecruitmentSort.CLOSING_SOON, null, NOW, null),
-                Arguments.of(RecruitmentSort.CLOSING_SOON, null, null, 1L),
-                Arguments.of(RecruitmentSort.CLOSING_SOON, null, NOW, 0L),
-                Arguments.of(RecruitmentSort.CLOSING_SOON, null, NOW, -1L));
+                Arguments.of(RecruitmentSort.CLOSING_SOON, null, null, postUuid(1)));
     }
 
     @ParameterizedTest
@@ -105,7 +105,7 @@ class RecruitmentClosingSoonServiceTest {
     }
 
     private RecruitmentsRepository.RecruitmentListRow row(Long id, LocalDateTime deadlineAt) {
-        Recruitments recruitment = Recruitments.builder().id(id).title("마감 임박 글")
+        Recruitments recruitment = Recruitments.builder().id(id).publicId(postUuid(id)).title("마감 임박 글")
                 .category(RecruitmentCategory.MEAL).status(RecruitmentStatus.OPEN).visibility(RecruitmentVisibility.VISIBLE)
                 .createdAt(NOW.minusDays(id)).deadlineAt(deadlineAt).activityAt(deadlineAt.plusHours(1))
                 .nowParticipants(1).maxParticipants(3).build();

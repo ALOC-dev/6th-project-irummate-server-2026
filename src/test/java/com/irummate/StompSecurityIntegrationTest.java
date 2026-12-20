@@ -151,7 +151,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
 
     @Test
     void blockedUserCanJoinExistingRecruitmentRoomAndTheFlagIsPrivate() throws Exception {
-        long recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
+        var recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
                 .category(RecruitmentCategory.MEAL).title("Block policy test").maxParticipants(2)
                 .activityAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1)).build()).getRecruitmentId();
         recruitmentParticipation.joinRecruitment(OUTSIDER, recruitmentId);
@@ -372,7 +372,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
 
     @Test
     void removedRecruitmentMemberStopsReceivingEventsOnBothOpenSockets() throws Exception {
-        long recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
+        var recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
                 .category(RecruitmentCategory.MEAL).title("Group chat test").maxParticipants(2)
                 .activityAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1)).build()).getRecruitmentId();
         long groupRoom = chatService.getChatRooms(ALICE).getRooms().stream()

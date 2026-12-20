@@ -7,12 +7,13 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Getter
 @Builder
 public class RecruitmentLeaveResponseDto {
 
-    private final Long recruitmentId;
+    private final UUID recruitmentId;
 
     // 나가기 처리 후 내 참여 상태와 나간 시각
     private final RecruitmentParticipationView participating;
@@ -31,7 +32,7 @@ public class RecruitmentLeaveResponseDto {
         Recruitments recruitment = participant.getRecruitment();
 
         return RecruitmentLeaveResponseDto.builder()
-                .recruitmentId(recruitment.getId())
+                .recruitmentId(recruitment.getPublicId())
                 .participating(RecruitmentParticipationView.from(false, participant.getStatus()))
                 .leftAt(participant.getLeftAt())
                 .nowParticipants(recruitment.getNowParticipants())

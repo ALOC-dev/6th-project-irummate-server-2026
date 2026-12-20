@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -127,8 +128,8 @@ class RecruitmentBookmarkQueryTest {
         Long previousId = jdbc.queryForObject(
                 "SELECT id FROM recruitment_bookmarks WHERE user_id = ?", Long.class, firstUser);
 
-        int removed = tx.execute(status -> bookmarks.deleteBookmark(firstUser, recruitmentId));
-        int repeatedRemoval = tx.execute(status -> bookmarks.deleteBookmark(firstUser, recruitmentId));
+        int removed = tx.execute(status -> bookmarks.deleteBookmark(firstUser, publicId(recruitmentId)));
+        int repeatedRemoval = tx.execute(status -> bookmarks.deleteBookmark(firstUser, publicId(recruitmentId)));
         assertEquals(1, removed);
         assertEquals(0, repeatedRemoval);
         assertEquals(secondUser, jdbc.queryForObject("SELECT user_id FROM recruitment_bookmarks", Long.class));
@@ -167,7 +168,7 @@ class RecruitmentBookmarkQueryTest {
             var response = new TransactionTemplate(transactionManager).execute(tx ->
                     service.getMyBookmarks(firstUser, null, null, 10));
 
-            assertEquals(List.of(ended, cancelled, closed, recruitmentId),
+            assertEquals(List.of(ended, cancelled, closed, recruitmentId).stream().map(this::publicId).toList(),
                     response.getItems().stream().map(item -> item.getRecruitmentId()).toList());
             assertEquals(List.of(RecruitmentParticipationView.NONE, RecruitmentParticipationView.NONE,
                             RecruitmentParticipationView.LEFT, RecruitmentParticipationView.MINE),
@@ -216,6 +217,10 @@ class RecruitmentBookmarkQueryTest {
 
     private List<Long> bookmarkIds(List<RecruitmentBookmarksRepository.RecruitmentBookmarkRow> rows) {
         return rows.stream().map(row -> row.getBookmarkId()).toList();
+    }
+
+    private UUID publicId(Long id) {
+        return jdbc.queryForObject("SELECT public_id FROM recruitments WHERE id = ?", UUID.class, id);
     }
 
     private Long insertBookmark(Long userId, Long postId, LocalDateTime time) {

@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Getter
 @AllArgsConstructor
@@ -27,7 +28,7 @@ public class ChatRoomResponseDto { //JSON 응답 Key 설정
     private Boolean canConfirm;
     private RecruitmentInfo recruitment;
 
-    public record RecruitmentInfo(Long recruitmentId, String title, RecruitmentCategory category,
+    public record RecruitmentInfo(UUID recruitmentId, String title, RecruitmentCategory category,
                                   Integer participantCount, boolean hasBlockedParticipant) {
     }
 }

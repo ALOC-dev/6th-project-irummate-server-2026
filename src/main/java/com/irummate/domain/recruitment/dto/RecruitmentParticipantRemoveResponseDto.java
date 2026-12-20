@@ -8,12 +8,13 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Getter
 @Builder
 public class RecruitmentParticipantRemoveResponseDto {
 
-    private final Long recruitmentId;
+    private final UUID recruitmentId;
 
     // 강제 제외된 사용자의 공개 ID(HashIds)와 처리 결과
     private final String targetUserId;
@@ -34,7 +35,7 @@ public class RecruitmentParticipantRemoveResponseDto {
         Recruitments recruitment = participant.getRecruitment();
 
         return RecruitmentParticipantRemoveResponseDto.builder()
-                .recruitmentId(recruitment.getId())
+                .recruitmentId(recruitment.getPublicId())
                 .targetUserId(targetUserId)
                 .participantStatus(participant.getStatus())
                 .removalReason(participant.getRemovalReason())

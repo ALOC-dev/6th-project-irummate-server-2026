@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Set;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
@@ -115,7 +116,8 @@ class RecruitmentCursorQueryTest {
             assertEquals(20, response.getItems().size());
             assertEquals(20, response.getItems().stream().map(item -> item.getRecruitmentId()).distinct().count());
             assertFalse(response.isHasNext());
-            response.getItems().forEach(item -> assertEquals(saved.contains(item.getRecruitmentId()), item.isBookmarked()));
+            var savedPublicIds = saved.stream().map(id -> postUuid(id)).toList();
+            response.getItems().forEach(item -> assertEquals(savedPublicIds.contains(item.getRecruitmentId()), item.isBookmarked()));
             assertEquals("other-author", response.getItems().get(1).getAuthorNickname());
             assertEquals(1, statistics.getPrepareStatementCount());
         } finally {
@@ -156,11 +158,11 @@ class RecruitmentCursorQueryTest {
                 blocked, ownPost, now);
         assertTrue(bookmarks.findMyBookmarks(blocked, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 1))
                 .getFirst().isBlockedByAuthor());
-        var detail = repository.findVisibleDetail(blocked, ownPost, RecruitmentVisibility.VISIBLE).orElseThrow();
+        var detail = repository.findVisibleDetail(blocked, postUuid(ownPost), RecruitmentVisibility.VISIBLE).orElseThrow();
         assertTrue(detail.isBlockedByAuthor());
         assertTrue(detail.isBookmarked());
         assertEquals("cursor-author", detail.getRecruitment().getAuthor().getNickname());
-        assertTrue(repository.findVisibleDetail(authorId, blockedPost, RecruitmentVisibility.VISIBLE).isEmpty());
+        assertTrue(repository.findVisibleDetail(authorId, postUuid(blockedPost), RecruitmentVisibility.VISIBLE).isEmpty());
     }
 
     @Test
@@ -288,7 +290,7 @@ class RecruitmentCursorQueryTest {
     ) {
         return new TransactionTemplate(transactionManager).execute(tx -> repository.findClosingSoonRecruitmentList(
                 authorId, category, RecruitmentVisibility.VISIBLE, RecruitmentStatus.OPEN,
-                now, now.plusHours(24), cursorTime, cursorId, PageRequest.of(0, limit)));
+                now, now.plusHours(24), cursorTime, cursorId == null ? null : postUuid(cursorId), PageRequest.of(0, limit)));
     }
 
     private Long insertClosing(LocalDateTime deadline, int count, int capacity) {
@@ -302,7 +304,7 @@ class RecruitmentCursorQueryTest {
             RecruitmentCategory category, LocalDateTime cursorTime, Long cursorId, int limit
     ) {
         return new TransactionTemplate(transactionManager).execute(tx -> repository.findRecruitmentList(
-                authorId, category, RecruitmentVisibility.VISIBLE, cursorTime, cursorId, PageRequest.of(0, limit)));
+                authorId, category, RecruitmentVisibility.VISIBLE, cursorTime, cursorId == null ? null : postUuid(cursorId), PageRequest.of(0, limit)));
     }
 
     private List<Long> ids(List<RecruitmentsRepository.RecruitmentListRow> rows) {
@@ -310,11 +312,13 @@ class RecruitmentCursorQueryTest {
     }
 
     private Long insert(LocalDateTime createdAt, String category, String visibility) {
-        return jdbc.queryForObject("""
+        Long id = jdbc.queryForObject("""
                 INSERT INTO recruitments (
                     author_id, title, category, status, visibility, activity_at, deadline_at,
                     now_participants, max_participants, created_at, updated_at
                 ) VALUES (?, 'cursor-test', ?, 'OPEN', ?, ?, ?, 1, 3, ?, ?) RETURNING id
                 """, Long.class, authorId, category, visibility, now.plusDays(2), now.plusDays(1), createdAt, createdAt);
+        jdbc.update("UPDATE recruitments SET public_id = ? WHERE id = ?", postUuid(id), id);
+        return id;
     }
 }

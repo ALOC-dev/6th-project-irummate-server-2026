@@ -34,6 +34,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -118,7 +119,10 @@ class ChatServiceTest {
         when(chatRoomRepository.findRoomListItemsByUserId(1L)).thenReturn(List.of(
                 recruitmentRoom(2L, now), recruitmentRoom(1L, now.plusSeconds(1))));
 
-        assertThat(chatService.getChatRooms(1L).getRooms())
+        var rooms = chatService.getChatRooms(1L).getRooms();
+        assertThat(rooms.getFirst().getRoomId()).isEqualTo(2L);
+        assertThat(rooms.getFirst().getRecruitment().recruitmentId()).isEqualTo(new UUID(1L, 2L));
+        assertThat(rooms)
                 .extracting(ChatRoomResponseDto::getStatus)
                 .containsExactly(ChatRoomStatus.CLOSED, ChatRoomStatus.OPEN);
     }
@@ -221,7 +225,7 @@ class ChatServiceTest {
 
     private ChatRoomListItemDto recruitmentRoom(Long roomId, LocalDateTime closeAt) {
         return new ChatRoomListItemDto(roomId, ChatRoomType.RECRUITMENT, null, null, null,
-                ChatRoomStatus.OPEN, closeAt, null, null, roomId, "Group room", null, 2, false);
+                ChatRoomStatus.OPEN, closeAt, null, null, new UUID(1L, roomId), "Group room", null, 2, false);
     }
 
     private void givenTime(LocalDateTime time) {

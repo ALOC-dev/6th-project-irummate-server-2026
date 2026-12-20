@@ -27,6 +27,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -51,15 +52,15 @@ class RecruitmentParticipantsServiceTest {
     @Test
     void listUsesPublicIdsAndMarksViewer() {
         Recruitments recruitment = recruitment();
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(recruitment));
         var participantRows = List.of(
                 row(1L, RecruitmentParticipantRole.HOST, now.minusHours(2)),
                 row(2L, RecruitmentParticipantRole.MEMBER, now.minusHours(1)));
         when(participants.findParticipantRows(11L, RecruitmentParticipantStatus.JOINED)).thenReturn(participantRows);
 
-        var response = service.getRecruitmentParticipants(2L, 11L);
+        var response = service.getRecruitmentParticipants(2L, postUuid(11));
 
-        assertEquals(11L, response.getRecruitmentId());
+        assertEquals(postUuid(11), response.getRecruitmentId());
         assertEquals(2, response.getNowParticipants());
         assertEquals(3, response.getMaxParticipants());
         assertEquals(List.of(hashIds.encode(1L), hashIds.encode(2L)),
@@ -77,10 +78,10 @@ class RecruitmentParticipantsServiceTest {
     void nonAuthorCannotReadHiddenPostParticipants() {
         Recruitments recruitment = recruitment();
         ReflectionTestUtils.setField(recruitment, "visibility", RecruitmentVisibility.HIDDEN);
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(recruitment));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.getRecruitmentParticipants(2L, 11L));
+                () -> service.getRecruitmentParticipants(2L, postUuid(11)));
 
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, error.getErrorCode());
         verifyNoInteractions(participants);
@@ -90,12 +91,12 @@ class RecruitmentParticipantsServiceTest {
     void authorCanReadParticipantsOfOwnHiddenPost() {
         Recruitments recruitment = recruitment();
         ReflectionTestUtils.setField(recruitment, "visibility", RecruitmentVisibility.HIDDEN);
-        when(recruitments.findById(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicId(postUuid(11))).thenReturn(Optional.of(recruitment));
         var host = row(1L, RecruitmentParticipantRole.HOST, now.minusHours(2));
         when(participants.findParticipantRows(11L, RecruitmentParticipantStatus.JOINED))
                 .thenReturn(List.of(host));
 
-        var response = service.getRecruitmentParticipants(1L, 11L);
+        var response = service.getRecruitmentParticipants(1L, postUuid(11));
 
         assertTrue(response.getParticipants().getFirst().isMe());
         assertEquals(hashIds.encode(1L), response.getParticipants().getFirst().getUserId());
@@ -104,7 +105,7 @@ class RecruitmentParticipantsServiceTest {
     @Test
     void missingPostDoesNotQueryParticipants() {
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.getRecruitmentParticipants(2L, 99L));
+                () -> service.getRecruitmentParticipants(2L, postUuid(99)));
         assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, error.getErrorCode());
         verifyNoInteractions(participants);
     }
@@ -116,11 +117,11 @@ class RecruitmentParticipantsServiceTest {
         ReflectionTestUtils.setField(recruitment, "closeReason", RecruitmentCloseReason.FULL);
         ReflectionTestUtils.setField(recruitment, "nowParticipants", 3);
         RecruitmentParticipants target = RecruitmentParticipants.joinAsMember(recruitment, member, now.minusHours(1));
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
         when(participants.findByRecruitment_IdAndUser_Id(11L, 2L)).thenReturn(Optional.of(target));
         String targetPublicId = hashIds.encode(2L);
 
-        var response = service.removeParticipant(1L, 11L, RecruitmentParticipantRemoveRequestDto.builder()
+        var response = service.removeParticipant(1L, postUuid(11), RecruitmentParticipantRemoveRequestDto.builder()
                 .targetUserId(targetPublicId).removalReason("  제외 사유  ").build());
 
         assertEquals(targetPublicId, response.getTargetUserId());
@@ -137,10 +138,10 @@ class RecruitmentParticipantsServiceTest {
     @Test
     void invalidPublicIdDoesNotQueryOrModifyTarget() {
         Recruitments recruitment = recruitment();
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.removeParticipant(1L, 11L, invalidIdRequest()));
+                () -> service.removeParticipant(1L, postUuid(11), invalidIdRequest()));
 
         assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
         assertEquals(2, recruitment.getNowParticipants());
@@ -159,10 +160,10 @@ class RecruitmentParticipantsServiceTest {
         Recruitments recruitment = recruitment();
         ReflectionTestUtils.setField(recruitment, "visibility", visibility);
         ReflectionTestUtils.setField(recruitment, "status", status);
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.removeParticipant(actor, 11L, invalidIdRequest()));
+                () -> service.removeParticipant(actor, postUuid(11), invalidIdRequest()));
 
         assertEquals(expected, error.getErrorCode());
         verifyNoInteractions(participants);
@@ -178,6 +179,7 @@ class RecruitmentParticipantsServiceTest {
                 .visibility(RecruitmentVisibility.VISIBLE).nowParticipants(2).maxParticipants(3)
                 .deadlineAt(now.plusDays(1)).activityAt(now.plusDays(2)).build();
         ReflectionTestUtils.setField(recruitment, "id", 11L);
+        ReflectionTestUtils.setField(recruitment, "publicId", postUuid(11));
         return recruitment;
     }
 

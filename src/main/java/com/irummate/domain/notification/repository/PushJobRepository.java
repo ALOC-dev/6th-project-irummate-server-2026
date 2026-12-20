@@ -105,7 +105,7 @@ public class PushJobRepository {
                   AND CASE WHEN (j.payload #>> '{data,type}') = 'RECRUITMENT_ACTIVITY_REMINDER' THEN EXISTS (
                       SELECT 1 FROM recruitments r
                       JOIN recruitment_participants rp ON rp.recruitment_id = r.id
-                      WHERE r.id = CAST(j.payload #>> '{data,targetId}' AS bigint)
+                      WHERE r.public_id = CAST(j.payload #>> '{data,targetId}' AS uuid)
                         AND r.activity_at = (j.expires_at AT TIME ZONE 'Asia/Seoul')
                         AND r.visibility = 'VISIBLE' AND r.status IN ('OPEN', 'CLOSED')
                         AND rp.user_id = j.recipient_id AND rp.status = 'JOINED'

@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -63,7 +64,7 @@ class RecruitmentParticipationResponseTest {
         stubDetail(recruitment, participant, false, false);
 
         RecruitmentResponseDto list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
-        RecruitmentDetailResponseDto detail = service.getRecruitment(2L, 11L);
+        RecruitmentDetailResponseDto detail = service.getRecruitment(2L, postUuid(11));
 
         assertEquals(hashIdsUtils.encode(recruitment.getAuthor().getId()), list.getAuthorId());
         assertEquals(list.getAuthorId(), detail.getAuthorId());
@@ -149,7 +150,7 @@ class RecruitmentParticipationResponseTest {
 
         var list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
         verifyNoInteractions(bookmarks);
-        var detail = service.getRecruitment(2L, 11L);
+        var detail = service.getRecruitment(2L, postUuid(11));
 
         assertEquals(bookmarked, list.isBookmarked());
         assertEquals(bookmarked, detail.isBookmarked());
@@ -171,7 +172,7 @@ class RecruitmentParticipationResponseTest {
         stubDetail(recruitment, null, false, true);
 
         var list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
-        var detail = service.getRecruitment(2L, 11L);
+        var detail = service.getRecruitment(2L, postUuid(11));
 
         assertEquals("모집글", list.getTitle());
         assertEquals(list.getTitle(), detail.getTitle());
@@ -277,7 +278,7 @@ class RecruitmentParticipationResponseTest {
         when(row.getRemovalReason()).thenReturn(participant == null ? null : participant.getRemovalReason());
         when(row.isBookmarked()).thenReturn(bookmarked);
         when(row.isBlockedByAuthor()).thenReturn(blockedByAuthor);
-        when(recruitments.findVisibleDetail(2L, recruitment.getId(), RecruitmentVisibility.VISIBLE))
+        when(recruitments.findVisibleDetail(2L, recruitment.getPublicId(), RecruitmentVisibility.VISIBLE))
                 .thenReturn(Optional.of(row));
     }
 
@@ -288,6 +289,7 @@ class RecruitmentParticipationResponseTest {
                 .priceType(RecruitmentPriceType.SPLIT).amount(20000)
                 .deadlineAt(now.plusDays(1)).activityAt(now.plusDays(2)).build();
         ReflectionTestUtils.setField(recruitment, "id", 11L);
+        ReflectionTestUtils.setField(recruitment, "publicId", postUuid(11));
         return recruitment;
     }
 

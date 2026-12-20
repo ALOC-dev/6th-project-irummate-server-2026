@@ -17,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/recruitments")
@@ -34,13 +35,13 @@ public class RecruitmentBookmarkController {
     @Operation(summary = "모집글 즐겨찾기 등록", description = "공개된 글은 모집 상태와 관계없이 등록할 수 있습니다. 중복 요청은 기존 기록과 등록 시각을 유지한 채 성공합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "즐겨찾기 등록 성공 메시지를 반환하며 data는 생략합니다. 이미 등록된 경우에도 동일하게 성공합니다."),
-            @ApiResponse(responseCode = "400", description = "모집글 ID는 양수여야 합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class))),
+            @ApiResponse(responseCode = "400", description = "모집글 ID는 UUID 형식이어야 합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class))),
             @ApiResponse(responseCode = "404", description = "사용자 또는 모집글을 찾을 수 없거나 모집글이 숨김 상태입니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
     })
     @PutMapping("/{recruitmentId}/bookmark")
     public ResponseEntity<GlobalApiResponse<Void>> addBookmark(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId
+            @PathVariable UUID recruitmentId
     ) {
         recruitmentBookmarkService.addBookmark(userId, recruitmentId);
         return ResponseEntity.ok(GlobalApiResponse.success(
@@ -51,12 +52,12 @@ public class RecruitmentBookmarkController {
     @Operation(summary = "모집글 즐겨찾기 해제", description = "본인의 즐겨찾기만 삭제합니다. 숨김 글도 해제할 수 있으며 모집글이나 즐겨찾기 기록이 없어도 성공합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "즐겨찾기 해제 성공 메시지를 반환하며 data는 생략합니다. 이미 해제된 경우에도 동일하게 성공합니다."),
-            @ApiResponse(responseCode = "400", description = "모집글 ID는 양수여야 합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
+            @ApiResponse(responseCode = "400", description = "모집글 ID는 UUID 형식이어야 합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))
     })
     @DeleteMapping("/{recruitmentId}/bookmark")
     public ResponseEntity<GlobalApiResponse<Void>> removeBookmark(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId
+            @PathVariable UUID recruitmentId
     ) {
         recruitmentBookmarkService.removeBookmark(userId, recruitmentId);
         return ResponseEntity.ok(GlobalApiResponse.success(
