@@ -16,6 +16,14 @@ import java.util.Optional;
 
 @Repository
 public interface UsersRepository extends JpaRepository<Users, Long> {
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM users
+                WHERE status <> 'WITHDRAWN'
+                  AND lower(btrim(nickname)) = lower(btrim(:nickname))
+                  AND id <> :excludedId)
+            """, nativeQuery = true)
+    boolean isNicknameTaken(@Param("nickname") String nickname, @Param("excludedId") Long excludedId);
+
     public Optional<Users> findByOauthId(String oauthId);
     Optional<Users> findByProviderAndOauthId(AuthProvider provider, String oauthId);
     public Optional<Users> findById(Long userId);

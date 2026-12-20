@@ -15,6 +15,7 @@ import com.irummate.domain.user.entity.AuthProvider;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.domain.user.service.NicknameService;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.global.config.KakaoProperties;
 import com.irummate.global.exception.BusinessException;
@@ -60,6 +61,7 @@ public class AuthService {
     private final AppleCredentialService appleCredentialService;
     private final EntityManager entityManager;
     private final UsersRepository usersRepository;
+    private final NicknameService nicknameService;
     private final UserPreferencesRepository userPreferencesRepository;
     private final CertificationRepository certificationRepository;
     private final JwtTokenProvider jwtTokenProvider;
@@ -233,7 +235,7 @@ public class AuthService {
                 .provider(AuthProvider.KAKAO)
                 .oauthId(oauthId)
                 .email(userInfo.getKakaoAccount().getEmail())
-                .nickname(profile.getNickname())
+                .nickname(nicknameService.generateForRegistration(profile.getNickname()))
                 .profileImageUrl(profile.getProfileImageUrl())
                 .build();
 
@@ -255,7 +257,7 @@ public class AuthService {
                 .provider(AuthProvider.APPLE)
                 .oauthId(claims.sub())
                 .email(email)
-                .nickname(nickname)
+                .nickname(nicknameService.generateForRegistration(nickname))
                 .profileImageUrl(null)
                 .build();
 
