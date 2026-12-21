@@ -73,7 +73,7 @@ public class CertificationPresignService {
             throw new BusinessException(ErrorCode.USER_DETAILS_REQUIRED);
         }
 
-        String semester = SemesterUtils.currentSemester();
+        String semester = SemesterUtils.currentSemester(clock);
         ensureUploadUrlIssuable(userId, semester);
 
 
