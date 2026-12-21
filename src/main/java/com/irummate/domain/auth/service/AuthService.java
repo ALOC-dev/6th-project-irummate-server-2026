@@ -228,13 +228,13 @@ public class AuthService {
             return new UserRegistration(existingUser.get(), false);
         }
 
-        KakaoUserInfoResponseDto.KakaoAccount.Profile profile = userInfo.getKakaoAccount().getProfile();
+        KakaoUserInfoResponseDto.KakaoAccount.Profile profile = userInfo.getKakaoAccount() == null ? null : userInfo.getKakaoAccount().getProfile();
         Users newUser = Users.builder()
                 .provider(AuthProvider.KAKAO)
                 .oauthId(oauthId)
-                .email(userInfo.getKakaoAccount().getEmail())
-                .nickname(profile.getNickname())
-                .profileImageUrl(profile.getProfileImageUrl())
+                .email(userInfo.getKakaoAccount() == null ? null : userInfo.getKakaoAccount().getEmail())
+                .nickname(null)
+                .profileImageUrl(profile == null ? null : profile.getProfileImageUrl())
                 .build();
 
         return new UserRegistration(usersRepository.save(newUser), true);
@@ -247,15 +247,11 @@ public class AuthService {
         }
 
         String email = claims.email();
-        String nickname = request.getNickname() != null && !request.getNickname().isBlank()
-                ? request.getNickname().trim()
-                : "이룸이" + claims.sub().substring(0, Math.min(6, claims.sub().length()));
-
         Users newUser = Users.builder()
                 .provider(AuthProvider.APPLE)
                 .oauthId(claims.sub())
                 .email(email)
-                .nickname(nickname)
+                .nickname(null)
                 .profileImageUrl(null)
                 .build();
 
@@ -336,8 +332,7 @@ public class AuthService {
                     KakaoUserInfoResponseDto.class
             ).getBody();
 
-            if (response == null || response.getId() == null || response.getKakaoAccount() == null
-                    || response.getKakaoAccount().getProfile() == null) {
+            if (response == null || response.getId() == null) {
                 throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
             }
             return response;

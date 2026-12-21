@@ -23,6 +23,19 @@ public class GlobalExceptionController {
 
     // 요청 관리 Handler
     // JSON 형식 오류를 공통 400 응답으로 처리
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleIntegrityViolation(
+            org.springframework.dao.DataIntegrityViolationException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
+                    && "uk_users_nickname_live".equals(violation.getConstraintName())) {
+                return errorResponse(ErrorCode.DUPLICATE_NICKNAME,
+                        ErrorCode.DUPLICATE_NICKNAME.getMessage(), null);
+            }
+        }
+        return handleException(e);
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<GlobalApiResponse<?>> handleInputFormat(HttpMessageNotReadableException e) {
         log.warn("Invalid request body: {}", e.getClass().getSimpleName());

@@ -22,6 +22,7 @@ public class KakaoUserInfoResponseDto {
         @Getter
         @NoArgsConstructor
         public static class Profile {
+            @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
             private String nickname;
             @JsonProperty("profile_image_url")
             private String profileImageUrl;

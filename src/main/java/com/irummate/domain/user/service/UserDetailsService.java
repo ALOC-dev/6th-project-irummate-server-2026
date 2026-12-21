@@ -59,6 +59,7 @@ public class UserDetailsService {
 
 
     private final UsersRepository usersRepository;
+    private final NicknameService nicknameService;
     private final AppleCredentialService appleCredentialService;
     private final PrivacyConsentService privacyConsentService;
     private final UserDetailsRepository userDetailsRepository;
@@ -175,12 +176,17 @@ public class UserDetailsService {
     public UserProfileUpdateResponseDto updateProfile(Long userId, UserProfileUpdateRequestDto request) {
         Long userPk = Long.valueOf(userId);
         // 1. 수정할 유저를 DB에서 찾습니다.
-        Users user = usersRepository.findById(userPk)
+        Users user = usersRepository.findByIdForUpdate(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         // 2. 더티 체킹: 엔티티 객체의 값을 바꿔줍니다.
         // 스프링은 트랜잭션 안에서 객체의 값이 바뀌면, 메서드가 끝날 때 자동으로 DB에 UPDATE 쿼리를 날려줍니다.
-        user.updateProfile(request.getNickname(), request.getProfileImageUrl());
+        if (request.getNickname() != null && user.getNickname() != null) {
+            throw new BusinessException(ErrorCode.NICKNAME_ALREADY_SET);
+        }
+        String nickname = request.getNickname() == null ? null
+                : nicknameService.validateForUpdate(request.getNickname(), userPk);
+        user.updateProfile(nickname, request.getProfileImageUrl());
 
         // 3. 수정 완료된 결과를 가방에 담아 돌려줍니다.
         return UserProfileUpdateResponseDto.builder()

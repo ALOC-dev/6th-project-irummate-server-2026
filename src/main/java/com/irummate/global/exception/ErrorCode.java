@@ -73,6 +73,8 @@ public enum ErrorCode {
     RECRUITMENT_PARTICIPANT_NOT_FOUND(HttpStatus.NOT_FOUND, "해당 모집글의 참여자를 찾을 수 없습니다."),
 
     // ── 409 ──
+    NICKNAME_ALREADY_SET(HttpStatus.CONFLICT, "Nickname can only be set once."),
+    DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
     UPDATE_CONFLICT(HttpStatus.CONFLICT, "요청한 데이터가 변경되었습니다. 다시 조회 후 시도해주세요."),
     CONSENT_VERSION_CONFLICT(HttpStatus.CONFLICT, "현재 동의서를 다시 확인해 주세요."),
     ONBOARDING_CONSENT_ALREADY_SUBMITTED(HttpStatus.CONFLICT, "가입 동의 제출이 이미 완료됐습니다."),
