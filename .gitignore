@@ -38,10 +38,14 @@ out/
 
 ### .env ###
 .env
-.env.test
+.env.*
+!.env.example
+!.env.test.example
+!.env.prod.example
 
 ### Server credentials ###
 /secrets/
+/secrets-prod/
 
 ### Local test pages ###
 websocket-chat-test.html

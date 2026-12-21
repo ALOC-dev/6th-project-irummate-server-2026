@@ -1,122 +1,56 @@
-# 테스트 서버용 (AWS EC2 + PostgreSQL)
-# 실행:
+# 테스트 EC2에서 실행
 # docker compose --env-file .env.test -f docker-compose.test.yml up -d
-
+# 기존 DB 볼륨을 유지하기 위해 프로젝트명과 볼륨명을 변경하지 않는다.
 services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: irummate-test-postgres
     restart: unless-stopped
-
     environment:
-      POSTGRES_DB: ${DB_USERNAME}
-      POSTGRES_USER: ${DB_USERNAME}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-
+      POSTGRES_DB: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - postgres_test_data:/var/lib/postgresql/data
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   app:
+    extends:
+      file: docker-compose.common.yml
+      service: app
     image: ghcr.io/aloc-dev/irummate-server:test
     container_name: irummate-test-app
-    restart: unless-stopped
-
     depends_on:
       postgres:
         condition: service_healthy
-
-    ports:
-      - "127.0.0.1:8080:8080"
-
+    mem_limit: ${APP_MEMORY_LIMIT:-1g}
     environment:
-      TZ: Asia/Seoul
-
       JAVA_TOOL_OPTIONS: >-
         -Duser.timezone=Asia/Seoul
-        -Xms128m
-        -Xmx512m
-
-      DB_URL: jdbc:postgresql://postgres:5432/${DB_USERNAME}
-      DB_USERNAME: ${DB_USERNAME}
-      DB_PASSWORD: ${DB_PASSWORD}
-
-      CLOUD_AWS_S3_BUCKET: ${CLOUD_AWS_S3_BUCKET}
-      CLOUD_AWS_REGION: ${CLOUD_AWS_REGION:-ap-northeast-2}
-
-      KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID}
-      KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET}
-      KAKAO_REDIRECT_URI: ${KAKAO_REDIRECT_URI}
-      KAKAO_ADMIN_KEY: ${KAKAO_ADMIN_KEY}
-
-      NOTICE_INGEST_KEY: ${NOTICE_INGEST_KEY:-}
-
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env.test}
-
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_ACCESS_TOKEN_EXPIRATION: ${JWT_ACCESS_TOKEN_EXPIRATION:-3600000}
-      JWT_REFRESH_TOKEN_EXPIRATION: ${JWT_REFRESH_TOKEN_EXPIRATION:-1209600000}
-
-      HASHIDS_SALT: ${HASHIDS_SALT}
-      HASHIDS_MIN_LENGTH: ${HASHIDS_MIN_LENGTH:-8}
-
-      NOTIFICATION_PUSH_ENABLED: ${NOTIFICATION_PUSH_ENABLED:-false}
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/run/secrets/firebase.json}
-
+        -XX:MaxRAMPercentage=50.0
+        -XX:+ExitOnOutOfMemoryError
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_USERNAME:?DB_USERNAME is required}
     volumes:
       - ./secrets:/run/secrets:ro
 
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
   nginx:
-    image: nginx:1.27-alpine
+    extends:
+      file: docker-compose.common.yml
+      service: nginx
     container_name: irummate-test-nginx
-    restart: unless-stopped
-
-    ports:
-      - "80:80"
-      - "443:443"
-
     volumes:
       - ./nginx-test/conf.d:/etc/nginx/conf.d:ro
-      - ./certbot-www:/var/www/certbot:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
-
-    depends_on:
-      - app
-
-    command: >-
-      /bin/sh -c "while :; do sleep 6h & wait $${!}; nginx -s reload; done
-      & nginx -g 'daemon off;'"
-
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
 
   certbot:
-    image: certbot/certbot
+    extends:
+      file: docker-compose.common.yml
+      service: certbot
     container_name: irummate-test-certbot
-    restart: unless-stopped
-
-    volumes:
-      - /etc/letsencrypt:/etc/letsencrypt
-      - ./certbot-www:/var/www/certbot
-
-    entrypoint: >-
-      /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot
-      -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
 
 volumes:
   postgres_test_data:

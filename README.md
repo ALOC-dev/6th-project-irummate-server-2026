@@ -198,54 +198,87 @@ cd 6th-project-irummate-server-2026
 
 ### 2. 환경 변수 설정
 
-프로젝트 루트에 `.env` 파일을 생성합니다. (`spring.config.import`로 자동 로드됩니다.)
+환경별 예시 파일을 서버 프로젝트 루트에 복사하고 빈 필수값을 채웁니다. 실제 설정 파일과 Firebase 인증 파일은 Git에 올리지 않습니다.
 
-```dotenv
-# Database
-DB_URL=jdbc:postgresql://localhost:5432/irummate
-DB_USERNAME=your_username
-DB_PASSWORD=your_password
+| 환경 | 예시 파일 | 실제 파일 | PostgreSQL | Firebase 인증 파일 |
+| --- | --- | --- | --- | --- |
+| 로컬 | `.env.example` | `.env` | 호스트의 `127.0.0.1:5432` | `./secrets/firebase.json` |
+| 테스트 EC2 | `.env.test.example` | `.env.test` | Compose 내부 `postgres:5432` | `./secrets/firebase.json` |
+| 운영 EC2 | `.env.prod.example` | `.env.prod` | 외부 DB의 JDBC URL | `./secrets-prod/firebase.json` |
 
-# Kakao OAuth
-KAKAO_CLIENT_ID=your_client_id
-KAKAO_CLIENT_SECRET=your_client_secret
-KAKAO_REDIRECT_URI=http://localhost:8080/api/auth/kakao/callback
-KAKAO_ADMIN_KEY=your_admin_key
-
-# JWT
-JWT_SECRET=your_jwt_secret_key
-JWT_ACCESS_TOKEN_EXPIRATION=3600000
-JWT_REFRESH_TOKEN_EXPIRATION=1209600000
-
-# Hashids
-HASHIDS_SALT=your_salt
-HASHIDS_MIN_LENGTH=8
-```
-
-> AWS 자격 증명은 EC2 인스턴스 프로파일 또는 로컬 AWS CLI 설정을 통해 주입됩니다.
-> S3 버킷과 리전은 `application.properties`에 정의되어 있습니다.
+- 서버용 Compose는 DB 계정, S3 버킷, 카카오 설정, JWT 키, HashIds 솔트, OpenAI 키가 비면 실행 전에 중단합니다. 운영에서는 `DB_URL`도 필수입니다. 테스트 DB 주소는 Compose가 지정합니다.
+- 환경별로 S3 버킷, 인증 키, Firebase 프로젝트를 구분합니다. AWS 자격 증명은 EC2 인스턴스 프로파일 또는 로컬 AWS CLI 설정을 사용합니다.
+- `NOTICE_INGEST_KEY`가 비어 있으면 외부 공지 수집이 비활성화됩니다. 푸시는 기본적으로 꺼져 있으며 활성화할 때만 해당 환경의 인증 파일이 필요합니다.
+- 모델과 달력 추출 옵션은 생략하면 `application.properties`의 기본값을 사용합니다. 액세스 토큰의 기본 만료 시간은 15분이며 기존 환경 파일에 명시한 값이 우선합니다.
 
 ### 3. 데이터베이스 준비
 
-pgvector 확장을 활성화합니다.
+로컬과 테스트의 PostgreSQL은 빈 볼륨으로 처음 시작할 때 `init.sql`을 실행합니다. 기존 볼륨 또는 외부 PostgreSQL에서는 대상 DB에 `vector` 확장이 활성화되어 있는지 확인합니다.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-`spring.jpa.hibernate.ddl-auto=validate` 설정이므로 애플리케이션이 테이블을 생성하지 않습니다. 스키마가 미리 준비되어 있어야 합니다.
+현재 Hibernate 설정은 `ddl-auto=update`입니다. 운영 DB의 스키마와 제약 조건은 배포 전에 별도로 확인합니다.
 
 ### 4. 실행
 
-```bash
-# 로컬 실행
-./gradlew bootRun
+로컬에서는 DB만 Docker로 실행합니다. DB 이름은 `DB_USERNAME`과 같아야 합니다.
 
-# 또는 Docker로 실행
-docker compose -f docker-compose.prod.yml up -d --build
+```bash
+docker compose --env-file .env -f docker-compose.yml up -d
+./gradlew bootRun
 ```
 
-### 5. API 문서 확인
+서버용 Compose 두 파일은 같은 디렉터리의 `docker-compose.common.yml`을 참조합니다. 각 EC2에는 해당 환경의 설정과 도메인 인증서를 준비합니다. `config --quiet`으로 설정값을 출력하지 않고 구성을 검사할 수 있습니다.
+
+```bash
+# 테스트 EC2
+docker compose --env-file .env.test -f docker-compose.test.yml config --quiet
+docker compose --env-file .env.test -f docker-compose.test.yml pull app
+docker compose --env-file .env.test -f docker-compose.test.yml up -d
+
+# 운영 EC2
+docker compose --env-file .env.prod -f docker-compose.prod.yml config --quiet
+docker compose --env-file .env.prod -f docker-compose.prod.yml pull app
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+```
+
+운영 배포 스크립트에서도 두 Compose 명령에 모두 `--env-file .env.prod`를 명시해야 합니다. 서버는 GHCR 이미지를 가져옵니다. 로컬에서 이미지만 빌드하려면 BuildKit으로 `docker build -t irummate:local .`을 실행합니다.
+
+### 5. 서버 상태와 장애 확인
+
+EC2의 SSM 터미널에서 환경에 맞는 앱 컨테이너 이름을 지정합니다. 점검 요청은 EC2의 루프백으로만 보냅니다. 두 서버의 Nginx는 외부 `/actuator` 요청에 404를 반환합니다.
+
+```bash
+app=irummate-test-app  # 운영 EC2에서는 app=irummate-app
+
+# 현재 상태, 재시작 횟수, 직전 종료 코드와 메모리 부족에 의한 강제 종료 여부
+docker inspect --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$app"
+
+# 앱 생존 상태와 DB를 포함한 요청 준비 상태를 각각 확인
+curl -sS --max-time 8 -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/actuator/health/liveness
+curl -sS --max-time 8 -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/actuator/health/readiness
+
+# 최근 Docker 검사 결과와 앱 로그를 시간순으로 대조
+docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{println .End .ExitCode .Output}}{{end}}{{end}}' "$app"
+docker logs --timestamps --since 15m --tail 200 "$app" 2>&1
+docker stats --no-stream "$app"
+```
+
+| 결과 | 확인할 사항 |
+| --- | --- |
+| 두 요청 모두 200, `UP` | 앱이 요청을 받을 준비가 됐고 DB 연결 검사도 통과했습니다. 외부 도메인과 Firebase, OpenAI, S3는 별도로 확인합니다. |
+| 생존 200, 준비 503 | 초기화 중이거나 DB 연결에 문제가 있을 수 있습니다. 앱 시작 로그, DB 연결 오류, 커넥션 풀 대기 시간을 확인합니다. |
+| 두 요청 모두 연결 실패 또는 시간 초과 | 컨테이너 실행 상태, 시작 중 예외, 메모리 사용량과 포트 바인딩을 확인합니다. |
+| 내부 요청에서 401, 403, 404 | 배포한 이미지 버전, 보안 설정과 Actuator 경로를 확인합니다. |
+| 반복 재시작 또는 `oom=true` | 종료 코드와 앱·호스트 로그를 함께 확인합니다. 137만으로 메모리 부족을 단정할 수 없습니다. |
+
+Docker는 준비 상태를 15초 간격으로 검사합니다. 시작 유예 시간은 90초이며 이때도 검사에 성공하면 바로 정상 상태가 됩니다. 유예 이후 3회 연속 실패하면 `unhealthy`로 표시합니다. Docker의 상태 이력에는 최근 검사만 남고, 앱 로그는 파일당 10MB씩 최대 3개로 순환합니다. 컨테이너를 교체하기 전에 필요한 기록을 확인합니다.
+
+`unhealthy` 표시만으로 컨테이너를 재시작하거나 이전 이미지로 되돌리지는 않습니다. JVM 힙이 고갈되면 프로세스를 종료하며, 컨테이너 종료 시에는 기존 `unless-stopped` 정책을 따릅니다. 앱 메모리 상한은 `APP_MEMORY_LIMIT`으로 조절합니다. 테스트 기본값은 1GiB(최대 힙 50%), 운영은 1536MiB(최대 힙 65%)입니다. 호스트와 다른 컨테이너에 필요한 메모리를 남기고 실제 부하에 맞춰 조절합니다.
+
+### 6. API 문서 확인
 
 애플리케이션 실행 후 Swagger UI에서 전체 API를 확인할 수 있습니다.
 

@@ -40,6 +40,7 @@ ext {
 dependencies {
 	// HTTP API / Jackson 3 / 검증 / 채팅
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-websocket'
 
