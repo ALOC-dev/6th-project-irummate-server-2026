@@ -27,6 +27,7 @@ public class RecruitmentParticipantsResponseDto {
         // 외부 공개용 HashIds. 차단·신고·강제 제외 요청에 그대로 사용
         private final String userId;
         private final String nickname;
+        private final boolean withdrawn;
         private final String profileImageUrl;
 
         // HOST 또는 MEMBER

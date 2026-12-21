@@ -55,6 +55,7 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
     @Query("""
     select u.id as userId,
            u.nickname as nickname,
+           case when u.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as withdrawn,
            u.profileImageUrl as profileImageUrl,
            p.role as role,
            p.joinedAt as joinedAt
@@ -72,6 +73,7 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
     interface ParticipantRow {
         Long getUserId();
         String getNickname();
+        boolean isWithdrawn();
         String getProfileImageUrl();
         RecruitmentParticipantRole getRole();
         LocalDateTime getJoinedAt();

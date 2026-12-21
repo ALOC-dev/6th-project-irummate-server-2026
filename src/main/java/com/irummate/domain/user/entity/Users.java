@@ -122,6 +122,10 @@ public class Users {
         this.status = UserStatus.ACTIVE;
     }
 
+    public boolean isWithdrawn() {
+        return status == UserStatus.WITHDRAWN;
+    }
+
     public void withdraw() {
         this.status = UserStatus.WITHDRAWN;
         this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));

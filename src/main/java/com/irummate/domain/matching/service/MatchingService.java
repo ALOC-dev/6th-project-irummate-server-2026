@@ -328,6 +328,7 @@ public class MatchingService {
             MatchingResponseDto matchingResponseDto = MatchingResponseDto.builder()
                     .userId(hashIdsUtils.encode(other.getId()))
                     .name(other.getNickname())
+                    .withdrawn(other.isWithdrawn())
                     .gender(other.getUserDetails().getGender())
                     .age(other.getUserDetails().getAge())
                     .introduce(other.getUserPreferences().getIntroduce())

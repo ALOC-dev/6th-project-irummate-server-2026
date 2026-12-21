@@ -16,6 +16,7 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
     interface BlockedUserView {
         Long getUserId();
         String getNickname();
+        boolean isWithdrawn();
         LocalDateTime getCreatedAt();
     }
 
@@ -63,7 +64,9 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
     int deleteBlock(@Param("blockerId") Long blockerId, @Param("blockedId") Long blockedId);
 
     @Query(value = """
-            SELECT b.blocked.id AS userId, b.blocked.nickname AS nickname, b.createdAt AS createdAt
+            SELECT b.blocked.id AS userId, b.blocked.nickname AS nickname,
+            case when b.blocked.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as withdrawn,
+            b.createdAt AS createdAt
             FROM UserBlock b WHERE b.blocker.id = :blockerId
             ORDER BY b.createdAt DESC, b.id DESC
             """, countQuery = "SELECT COUNT(b) FROM UserBlock b WHERE b.blocker.id = :blockerId")

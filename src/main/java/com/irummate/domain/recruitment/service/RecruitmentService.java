@@ -108,7 +108,8 @@ public class RecruitmentService {
                                 userId.equals(row.getAuthorId()),
                                 row.getParticipantStatus()
                         ),
-                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), row.isBookmarked(),
+                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.isAuthorWithdrawn(),
+                        row.getAuthorProfileImageUrl(), row.isBookmarked(),
                         now, row.isBlockedByAuthor()
                 ))
                 .toList();
