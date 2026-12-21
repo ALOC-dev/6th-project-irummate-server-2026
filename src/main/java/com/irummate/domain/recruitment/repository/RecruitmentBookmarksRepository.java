@@ -30,6 +30,7 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
                    r as recruitment,
                    a.id as authorId,
                    a.nickname as authorNickname,
+                   case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
                    a.profileImageUrl as authorProfileImageUrl,
                    p.status as participantStatus,
                    case when incoming.id is not null then true else false end as blockedByAuthor
@@ -81,6 +82,7 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
         Recruitments getRecruitment();
         Long getAuthorId();
         String getAuthorNickname();
+        boolean isAuthorWithdrawn();
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
         boolean isBlockedByAuthor();

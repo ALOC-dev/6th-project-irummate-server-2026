@@ -65,7 +65,7 @@ public class UserBlockService {
         // 외부 응답에는 실제 회원 PK 대신 Hashids 식별자를 사용한다.
         var content = result.getContent().stream()
                 .map(row -> new BlockedUserResponseDto(hashIdsUtils.encode(row.getUserId()),
-                        row.getNickname(), row.getCreatedAt()))
+                        row.getNickname(), row.isWithdrawn(), row.getCreatedAt()))
                 .toList();
         return new UserBlocksResponseDto(content, result.getNumber(), result.getSize(),
                 result.getTotalElements(), result.getTotalPages());

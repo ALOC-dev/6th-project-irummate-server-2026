@@ -18,6 +18,7 @@ public class ChatMessageEventDto {
     private final LocalDateTime createdAt;
     private final Boolean isRead;
     private final String senderName;
+    private final boolean senderWithdrawn;
     private final String senderProfileImageUrl;
 
     public static ChatMessageEventDto from(Long roomId, ChatMessage message, String senderId, Boolean isRead) {
@@ -30,6 +31,7 @@ public class ChatMessageEventDto {
                 message.getCreatedAt(),
                 isRead,
                 message.getSender().getNickname(),
+                message.getSender().isWithdrawn(),
                 message.getSender().getProfileImageUrl()
         );
     }

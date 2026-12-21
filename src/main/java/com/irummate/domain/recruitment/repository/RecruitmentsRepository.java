@@ -86,6 +86,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         select r as recruitment,
                a.id as authorId,
                a.nickname as authorNickname,
+               case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
                case when b.id is not null then true else false end as bookmarked,
@@ -129,6 +130,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         select r as recruitment,
                a.id as authorId,
                a.nickname as authorNickname,
+               case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
                case when b.id is not null then true else false end as bookmarked,
@@ -228,6 +230,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         Recruitments getRecruitment();
         Long getAuthorId();
         String getAuthorNickname();
+        boolean isAuthorWithdrawn();
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
         boolean isBookmarked();
