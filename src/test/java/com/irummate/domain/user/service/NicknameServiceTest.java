@@ -19,7 +19,7 @@ class NicknameServiceTest {
         var response = handler.handleIntegrityViolation(
                 new org.springframework.dao.DataIntegrityViolationException("duplicate", violation));
         assertThat(response.getStatusCode().value()).isEqualTo(409);
-        assertThat(response.getBody().getCode()).isEqualTo("NICKNAME_ALREADY_EXISTS");
+        assertThat(response.getBody().getCode()).isEqualTo("DUPLICATE_NICKNAME");
         var unrelated = handler.handleIntegrityViolation(
                 new org.springframework.dao.DataIntegrityViolationException("other"));
         assertThat(unrelated.getStatusCode().value()).isEqualTo(500);
@@ -27,13 +27,13 @@ class NicknameServiceTest {
 
     @Test void rejectsDuplicateAndExcludesCurrentUser() {
         when(users.isNicknameTaken("Alice", 7L)).thenReturn(true);
-        assertThatThrownBy(() -> service.validateForUpdate("  Alice  ", 7L))
+        assertThatThrownBy(() -> service.validateForUpdate("Alice", 7L))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NICKNAME_ALREADY_EXISTS));
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_NICKNAME));
     }
 
     @Test void keepsOwnNicknameAndTrimsSpaces() {
-        assertThat(service.validateForUpdate("  Alice  ", 7L)).isEqualTo("Alice");
+        assertThat(service.validateForUpdate("Alice", 7L)).isEqualTo("Alice");
         verify(users).isNicknameTaken("Alice", 7L);
     }
 
@@ -43,14 +43,25 @@ class NicknameServiceTest {
         verifyNoInteractions(users);
     }
 
-    @Test void assignsSuffixOnSocialCollision() {
-        when(users.isNicknameTaken("Alice", -1L)).thenReturn(true);
-        assertThat(service.generateForRegistration(" Alice ")).startsWith("Alice_").hasSize(42);
+    @Test void rejectsInvalidCharactersAndLengths() {
+        for (String name : new String[]{"a", "abcdefghijk", "a b", "a!", " Alice "}) {
+            assertThatThrownBy(() -> service.validateForUpdate(name, 7L))
+                    .isInstanceOf(BusinessException.class);
+        }
+        verifyNoInteractions(users);
     }
 
-    @Test void usesFallbackAndLimitsGeneratedLength() {
-        assertThat(service.generateForRegistration(null)).isEqualTo("이룸이");
-        when(users.isNicknameTaken("a".repeat(218), -1L)).thenReturn(true);
-        assertThat(service.generateForRegistration("a".repeat(300))).hasSize(255);
+    @Test void nicknameIsSetOnceAndImageCanStillChange() {
+        var user = com.irummate.domain.user.entity.Users.builder().build();
+        assertThat(user.getNickname()).isNull();
+        user.updateProfile("Alice", null);
+        user.updateProfile(null, "profile-avatar-1.png");
+        assertThat(user.getProfileImageUrl()).isEqualTo("profile-avatar-1.png");
+        assertThatThrownBy(() -> user.updateProfile("Alice", null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NICKNAME_ALREADY_SET));
+        var withdrawn = com.irummate.domain.user.entity.Users.builder().oauthId("123").nickname("Alice").build();
+        withdrawn.withdraw();
+        assertThat(withdrawn.getNickname()).isNull();
     }
 }

@@ -52,7 +52,7 @@ public class Users {
     private String email;
 
     // 서비스에서 사용하는 사용자 닉네임
-    @Column(nullable = false)
+    @Column(nullable = true)
     private String nickname;
 
     // 사용자 프로필 이미지 주소
@@ -126,7 +126,7 @@ public class Users {
         this.status = UserStatus.WITHDRAWN;
         this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         this.oauthId = this.oauthId + "_withdrawn_" + System.currentTimeMillis();
-        this.nickname = "\uD0C8\uD1F4\uD55C \uC0AC\uC6A9\uC790";
+        this.nickname = null;
         this.email = null;
         this.profileImageUrl = null;
     }
@@ -137,6 +137,10 @@ public class Users {
 
     public void updateProfile(String nickname, String profileImageUrl) {
         if (nickname != null) {
+            if (this.nickname != null) {
+                throw new com.irummate.global.exception.BusinessException(
+                        com.irummate.global.exception.ErrorCode.NICKNAME_ALREADY_SET);
+            }
             this.nickname = nickname;
         }
         if (profileImageUrl != null) {

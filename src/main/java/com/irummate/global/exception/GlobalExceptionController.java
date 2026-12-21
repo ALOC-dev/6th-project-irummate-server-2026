@@ -29,8 +29,8 @@ public class GlobalExceptionController {
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
                     && "uk_users_nickname_live".equals(violation.getConstraintName())) {
-                return errorResponse(ErrorCode.NICKNAME_ALREADY_EXISTS,
-                        ErrorCode.NICKNAME_ALREADY_EXISTS.getMessage(), null);
+                return errorResponse(ErrorCode.DUPLICATE_NICKNAME,
+                        ErrorCode.DUPLICATE_NICKNAME.getMessage(), null);
             }
         }
         return handleException(e);

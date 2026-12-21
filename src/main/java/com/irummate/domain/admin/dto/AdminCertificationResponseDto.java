@@ -16,6 +16,7 @@ public class AdminCertificationResponseDto {
     private final Long version;
     private final String userId;
     private final String realName;
+    @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
     private final String nickname;
     private final String semester;
     @JsonInclude(JsonInclude.Include.NON_NULL)

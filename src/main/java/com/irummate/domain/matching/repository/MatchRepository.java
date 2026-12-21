@@ -77,6 +77,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
                     WHERE u.id = mr.user_high_id
                         AND u.status = 'ACTIVE'
                         AND u.role = 'USER'
+          AND u.nickname IS NOT NULL
                         AND up.is_completed = true
                         AND up.is_matched = false
                         AND EXISTS (
@@ -100,6 +101,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
                 WHERE u.id = mr.user_low_id
                     AND u.status = 'ACTIVE'
                     AND u.role = 'USER'
+          AND u.nickname IS NOT NULL
                     AND up.is_completed = true
                     AND up.is_matched = false
                     AND EXISTS (
