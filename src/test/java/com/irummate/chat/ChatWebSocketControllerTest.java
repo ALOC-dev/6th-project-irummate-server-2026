@@ -1,6 +1,9 @@
 package com.irummate.chat;
 
 import com.irummate.domain.chat.dto.ChatEventType;
+import com.irummate.domain.chat.entity.ChatMessage;
+import com.irummate.domain.user.entity.Users;
+import tools.jackson.databind.json.JsonMapper;
 import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatMessageSendRequestDto;
 import com.irummate.domain.chat.controller.ChatWebSocketController;
@@ -26,6 +29,21 @@ import static org.mockito.Mockito.when;
 class ChatWebSocketControllerTest {
 
     @Test
+    void nullSenderNameDoesNotImplyWithdrawal() {
+        Users sender = Users.builder().oauthId("sender").build();
+        ChatMessage message = ChatMessage.create(null, sender, "hello");
+        JsonMapper mapper = new JsonMapper();
+        var active = mapper.valueToTree(ChatMessageEventDto.from(7L, message, "sender", false));
+        assertThat(active.get("senderName").isNull()).isTrue();
+        assertThat(active.get("senderWithdrawn").booleanValue()).isFalse();
+
+        sender.withdraw();
+        var withdrawn = mapper.valueToTree(ChatMessageEventDto.from(7L, message, "sender", false));
+        assertThat(withdrawn.get("senderName").isNull()).isTrue();
+        assertThat(withdrawn.get("senderWithdrawn").booleanValue()).isTrue();
+    }
+
+    @Test
     void forwardsSavedMessageToChatDelivery() {
         ChatService chatService = mock(ChatService.class);
         ChatDelivery delivery = mock(ChatDelivery.class);
@@ -41,6 +59,7 @@ class ChatWebSocketControllerTest {
                 createdAt,
                 false,
                 "Sender",
+                false,
                 null
         );
         when(request.getRoomId()).thenReturn(7L);

@@ -62,7 +62,8 @@ public class RecruitmentBookmarkService {
                         RecruitmentParticipationView.from(
                                 row.getAuthorId().equals(userId),
                                 row.getParticipantStatus()),
-                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.getAuthorProfileImageUrl(), true,
+                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.isAuthorWithdrawn(),
+                        row.getAuthorProfileImageUrl(), true,
                         now, row.isBlockedByAuthor()
                 ))
                 .toList();

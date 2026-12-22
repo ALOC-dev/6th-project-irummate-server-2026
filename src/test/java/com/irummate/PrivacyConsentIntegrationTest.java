@@ -1,6 +1,8 @@
 package com.irummate;
 
+import com.irummate.domain.chatbot.service.FaqSearchService;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -10,8 +12,11 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
+    @MockitoBean FaqSearchService faqSearch;
     private static final String CONSENTS = "/api/privacy/consents";
     private static final String DETAILS = """
             {"realName":"Test Member","studentId":"20260001","age":20,
@@ -91,6 +96,42 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         assertEquals(6, historyCount());
         assertCode(403, "CONSENT_NOT_WITHDRAWABLE",
                 jsonRequest("PUT", CONSENTS + "/PROFILE_COLLECTION", alice, "{\"action\":\"WITHDRAW\"}"));
+    }
+
+    @Test
+    void faqTransferRequiresItsOwnCurrentConsentAndSupportsWithdrawal() throws Exception {
+        String alice = access(ALICE, aliceSession);
+        String bob = access(BOB, bobSession);
+        String faq = CONSENTS + "/FAQ_OPENAI_TRANSFER";
+        String ask = "/api/chatbot/ask";
+        String body = "{\"question\":\"기숙사 점호 시간이 언제예요?\"}";
+        String agree = "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}";
+        String error = "FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED";
+
+        assertCode(403, error, jsonRequest("POST", ask, alice, body));
+        assertCode(409, "CONSENT_VERSION_CONFLICT",
+                jsonRequest("PUT", faq, alice, agree.replace("1.0", "0.9")));
+        assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", bob,
+                ONBOARDING.replace("false", "true")).statusCode());
+        assertCode(403, error, jsonRequest("POST", ask, bob, body));
+        verifyNoInteractions(faqSearch);
+
+        assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
+        assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
+        assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
+        assertEquals("AGREED", consentStatus(alice, 3));
+        assertEquals(200, jsonRequest("POST", ask, alice, body).statusCode());
+        assertEquals(204, jsonRequest("PUT", faq, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
+        assertEquals(204, jsonRequest("PUT", faq, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
+        assertEquals("WITHDRAWN", consentStatus(alice, 3));
+        assertCode(403, error, jsonRequest("POST", ask, alice, body));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM privacy_consent_history "
+                + "WHERE user_id = ? AND consent_type = 'FAQ_OPENAI_TRANSFER'", Integer.class, ALICE));
+        assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
+        jdbc.update("UPDATE privacy_consent_history SET document_version='0.9' WHERE user_id=? AND consent_type=?",
+                ALICE, "FAQ_OPENAI_TRANSFER");
+        assertCode(403, error, jsonRequest("POST", ask, alice, body));
+        verify(faqSearch).search("기숙사 점호 시간이 언제예요?");
     }
 
     private int historyCount() {

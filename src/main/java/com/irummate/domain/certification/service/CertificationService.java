@@ -50,7 +50,7 @@ public class CertificationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         validateCertificationEligibility(userId, user);
-        String semester = SemesterUtils.currentSemester();
+        String semester = SemesterUtils.currentSemester(clock);
 
         Optional<Certification> existingCertification = certificationRepository.findByUser_IdAndSemester(userId, semester);
         validateCertificationSubmittable(existingCertification);
@@ -91,7 +91,7 @@ public class CertificationService {
 
         // 현재 학기 기록이 없으면 미인증 상태로 응답
         Optional<Certification> currentCertification = certificationRepository
-                .findByUser_IdAndSemester(userId, SemesterUtils.currentSemester());
+                .findByUser_IdAndSemester(userId, SemesterUtils.currentSemester(clock));
         if (currentCertification.isEmpty()) {
             return CertificationStatusResponseDto.none(hashIdsUtils.encode(user.getId()));
         }

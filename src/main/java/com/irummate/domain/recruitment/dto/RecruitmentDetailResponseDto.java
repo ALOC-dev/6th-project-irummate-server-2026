@@ -20,6 +20,7 @@ public class RecruitmentDetailResponseDto {
     // 작성자 정보
     private final String authorId;
     private final String authorNickname;
+    private final boolean authorWithdrawn;
     private final String authorProfileImageUrl;
 
     // 활동 정보
@@ -91,6 +92,7 @@ public class RecruitmentDetailResponseDto {
                 .status(recruitment.getStatus())
 
                 .authorId(authorId)
+                .authorWithdrawn(recruitment.getAuthor().isWithdrawn())
                 .authorNickname(
                         recruitment.getAuthor().getNickname()
                 )

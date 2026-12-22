@@ -42,3 +42,12 @@ CREATE INDEX IF NOT EXISTS idx_privacy_consent_history_latest
 ALTER TABLE privacy_consents ADD COLUMN IF NOT EXISTS terms_of_service_status VARCHAR(20) NOT NULL DEFAULT 'NOT_DECIDED';
 ALTER TABLE privacy_consents ADD COLUMN IF NOT EXISTS terms_of_service_document_version VARCHAR(20);
 ALTER TABLE privacy_consents ADD COLUMN IF NOT EXISTS terms_of_service_updated_at TIMESTAMPTZ;
+
+-- Older Hibernate-created tables can have PostgreSQL's generated enum check.
+-- Extend it without creating consent records for existing users.
+DO $$
+BEGIN
+    ALTER TABLE privacy_consent_history DROP CONSTRAINT IF EXISTS privacy_consent_history_consent_type_check;
+    ALTER TABLE privacy_consent_history ADD CONSTRAINT privacy_consent_history_consent_type_check
+        CHECK (consent_type IN ('PROFILE_COLLECTION', 'AI_CERT_TRAINING', 'TERMS_OF_SERVICE', 'FAQ_OPENAI_TRANSFER'));
+END $$;

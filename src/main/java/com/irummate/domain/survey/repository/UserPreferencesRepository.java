@@ -53,6 +53,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
         JOIN user_details ud ON up.user_id = ud.user_id
         WHERE u.status = 'ACTIVE'
           AND u.role = 'USER'
+          AND u.nickname IS NOT NULL
           AND up.is_completed = true
           AND up.is_matched = false
           AND up.user_id != :myUserId
@@ -102,6 +103,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
        JOIN user_details ud ON up.user_id = ud.user_id
        WHERE u.status = 'ACTIVE'
          AND u.role = 'USER'
+          AND u.nickname IS NOT NULL
          AND up.is_completed = true
          AND up.is_matched = false
          AND up.user_id != :myUserId

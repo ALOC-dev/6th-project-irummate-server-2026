@@ -30,6 +30,7 @@ import static com.irummate.domain.privacy.entity.ConsentType.*;
 public class PrivacyConsentService {
     private static final String PROFILE_DOCUMENT_VERSION = "1.0";
     private static final String AI_DOCUMENT_VERSION = "1.0";
+    private static final String FAQ_TRANSFER_DOCUMENT_VERSION = "1.0";
 
     private final UsersRepository users;
     private final PrivacyConsentsRepository consents;
@@ -39,10 +40,38 @@ public class PrivacyConsentService {
     public List<ConsentView> findMyConsents(Long userId) {
         var current = consents.findById(userId).orElseGet(() -> new PrivacyConsents(userId));
         return Arrays.stream(ConsentType.values()).map(type -> {
-            var choice = current.choice(type);
-            return new ConsentView(type, type != AI_CERT_TRAINING, choice.status().name(),
+            var choice = type == FAQ_OPENAI_TRANSFER ? faqTransferChoice(userId) : current.choice(type);
+            return new ConsentView(type, type == TERMS_OF_SERVICE || type == PROFILE_COLLECTION, choice.status().name(),
                     choice.documentVersion(), currentVersion(type), choice.updatedAt());
         }).toList();
+    }
+
+    private ConsentChoice faqTransferChoice(Long userId) {
+        return history.findFirstByUserIdAndConsentTypeOrderByIdDesc(userId, FAQ_OPENAI_TRANSFER)
+                .map(ConsentHistory::choice).orElse(ConsentChoice.UNDECIDED);
+    }
+
+    public void requireFaqTransferConsent(Long userId) {
+        var choice = faqTransferChoice(userId);
+        if (choice.status() != AGREED || !FAQ_TRANSFER_DOCUMENT_VERSION.equals(choice.documentVersion())) {
+            throw new BusinessException(ErrorCode.FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED);
+        }
+    }
+
+    @Transactional
+    public void changeFaqTransferConsent(Long userId, ConsentChoice.Action action, String version) {
+        lockMember(userId);
+        var previous = faqTransferChoice(userId);
+        if (action == WITHDRAW) {
+            if (previous.status() != AGREED) return;
+            version = previous.documentVersion();
+        } else if (action == AGREE) {
+            validateVersion(FAQ_OPENAI_TRANSFER, version);
+            if (previous.status() == AGREED && version.equals(previous.documentVersion())) return;
+        } else {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        history.save(new ConsentHistory(userId, FAQ_OPENAI_TRANSFER, action, version, clock.instant()));
     }
 
     @Transactional
@@ -179,6 +208,7 @@ public class PrivacyConsentService {
             case TERMS_OF_SERVICE -> "1.0";
             case PROFILE_COLLECTION -> PROFILE_DOCUMENT_VERSION;
             case AI_CERT_TRAINING -> AI_DOCUMENT_VERSION;
+            case FAQ_OPENAI_TRANSFER -> FAQ_TRANSFER_DOCUMENT_VERSION;
         };
     }
 }

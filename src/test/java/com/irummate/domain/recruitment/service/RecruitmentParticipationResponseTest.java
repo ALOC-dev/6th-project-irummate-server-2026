@@ -50,6 +50,21 @@ class RecruitmentParticipationResponseTest {
     private final Users viewer = user(2L);
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void authorFlagDistinguishesTwoNullNicknames(boolean withdrawn) {
+        Users author = Users.builder().oauthId("author").build();
+        ReflectionTestUtils.setField(author, "id", 1L);
+        if (withdrawn) author.withdraw();
+        Recruitments post = recruitment(author);
+        var list = RecruitmentResponseDto.from(post, RecruitmentParticipationView.NONE, false, now, "id");
+        var detail = RecruitmentDetailResponseDto.from(post, RecruitmentParticipationView.NONE, null, false, now, "id");
+        assertNull(list.getAuthorNickname());
+        assertNull(detail.getAuthorNickname());
+        assertEquals(withdrawn, list.isAuthorWithdrawn());
+        assertEquals(withdrawn, detail.isAuthorWithdrawn());
+    }
+
+    @ParameterizedTest
     @EnumSource(RecruitmentParticipationView.class)
     void listAndDetailReturnSameViewerStateAndJoinability(RecruitmentParticipationView expected) {
         Recruitments recruitment = recruitment(expected == RecruitmentParticipationView.MINE ? viewer : user(1L));

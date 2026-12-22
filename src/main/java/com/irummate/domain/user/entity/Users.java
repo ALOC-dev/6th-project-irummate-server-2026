@@ -18,6 +18,10 @@ import java.util.UUID;
         indexes = @Index(
                 name = "idx_users_role_status_created_at",
                 columnList = "role, status, created_at"
+        ),
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_users_provider_oauth_id",
+                columnNames = {"provider", "oauth_id"}
         )
 )
 @Getter
@@ -34,16 +38,21 @@ public class Users {
     @ColumnDefault("gen_random_uuid()")
     private UUID publicId;
 
+    // OAuth 제공자 (KAKAO, APPLE 등)
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private AuthProvider provider = AuthProvider.KAKAO;
+
     // OAuth 제공자에서 발급한 사용자 식별자
-    @Column(nullable = false, unique = true)
+    @Column(name = "oauth_id", nullable = false)
     private String oauthId;
 
     // 사용자 이메일
-    @Column(unique = true)
+    @Column
     private String email;
 
     // 서비스에서 사용하는 사용자 닉네임
-    @Column(nullable = false)
+    @Column(nullable = true)
     private String nickname;
 
     // 사용자 프로필 이미지 주소
@@ -95,7 +104,8 @@ public class Users {
     }
 
     @Builder
-    public Users(String oauthId, String email, String nickname, String profileImageUrl) {
+    public Users(AuthProvider provider, String oauthId, String email, String nickname, String profileImageUrl) {
+        this.provider = provider != null ? provider : AuthProvider.KAKAO;
         this.oauthId = oauthId;
         this.email = email;
         this.nickname = nickname;
@@ -112,11 +122,15 @@ public class Users {
         this.status = UserStatus.ACTIVE;
     }
 
+    public boolean isWithdrawn() {
+        return status == UserStatus.WITHDRAWN;
+    }
+
     public void withdraw() {
         this.status = UserStatus.WITHDRAWN;
         this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         this.oauthId = this.oauthId + "_withdrawn_" + System.currentTimeMillis();
-        this.nickname = "\uD0C8\uD1F4\uD55C \uC0AC\uC6A9\uC790";
+        this.nickname = null;
         this.email = null;
         this.profileImageUrl = null;
     }
@@ -127,6 +141,10 @@ public class Users {
 
     public void updateProfile(String nickname, String profileImageUrl) {
         if (nickname != null) {
+            if (this.nickname != null) {
+                throw new com.irummate.global.exception.BusinessException(
+                        com.irummate.global.exception.ErrorCode.NICKNAME_ALREADY_SET);
+            }
             this.nickname = nickname;
         }
         if (profileImageUrl != null) {

@@ -13,7 +13,7 @@ public record ConsentChoice(
         @Column(length = 20) String documentVersion,
         Instant updatedAt
 ) {
-    static final ConsentChoice UNDECIDED = new ConsentChoice(Status.NOT_DECIDED, null, null);
+    public static final ConsentChoice UNDECIDED = new ConsentChoice(Status.NOT_DECIDED, null, null);
 
     public enum Status { NOT_DECIDED, AGREED, DECLINED, WITHDRAWN }
 

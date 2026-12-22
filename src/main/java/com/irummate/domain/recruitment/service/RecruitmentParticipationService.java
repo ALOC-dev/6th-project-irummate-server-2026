@@ -339,6 +339,7 @@ public class RecruitmentParticipationService {
                 .map(row -> RecruitmentParticipantsResponseDto.Participant.builder()
                         .userId(hashIdsUtils.encode(row.getUserId()))
                         .nickname(row.getNickname())
+                        .withdrawn(row.isWithdrawn())
                         .profileImageUrl(row.getProfileImageUrl())
                         .role(row.getRole())
                         .joinedAt(row.getJoinedAt())

@@ -43,7 +43,9 @@ public class PrivacyConsentController {
         ConsentType consentType;
         try { consentType = ConsentType.valueOf(type); }
         catch (IllegalArgumentException e) { throw new BusinessException(ErrorCode.INVALID_CONSENT_TYPE); }
-        if (consentType == ConsentType.AI_CERT_TRAINING) {
+        if (consentType == ConsentType.FAQ_OPENAI_TRANSFER) {
+            service.changeFaqTransferConsent(userId, request.action(), request.documentVersion());
+        } else if (consentType == ConsentType.AI_CERT_TRAINING) {
             if (request.action() == ConsentChoice.Action.DECLINE)
                 throw new BusinessException(ErrorCode.INVALID_INPUT);
             service.changeAiConsent(userId, request.action(), request.documentVersion());

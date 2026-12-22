@@ -1,5 +1,6 @@
 package com.irummate.domain.user.repository;
 
+import com.irummate.domain.user.entity.AuthProvider;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
@@ -15,7 +16,16 @@ import java.util.Optional;
 
 @Repository
 public interface UsersRepository extends JpaRepository<Users, Long> {
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM users
+                WHERE status <> 'WITHDRAWN'
+                  AND lower(btrim(nickname)) = lower(btrim(:nickname))
+                  AND id <> :excludedId)
+            """, nativeQuery = true)
+    boolean isNicknameTaken(@Param("nickname") String nickname, @Param("excludedId") Long excludedId);
+
     public Optional<Users> findByOauthId(String oauthId);
+    Optional<Users> findByProviderAndOauthId(AuthProvider provider, String oauthId);
     public Optional<Users> findById(Long userId);
 
     // 인증 기록이 아직 없어도 같은 사용자의 동시 생성을 직렬화

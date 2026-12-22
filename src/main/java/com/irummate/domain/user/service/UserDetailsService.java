@@ -14,6 +14,8 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.KakaoProperties;
+import com.irummate.domain.user.entity.AuthProvider;
+import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.domain.auth.repository.LoginSessionRepository;
@@ -57,6 +59,8 @@ public class UserDetailsService {
 
 
     private final UsersRepository usersRepository;
+    private final NicknameService nicknameService;
+    private final AppleCredentialService appleCredentialService;
     private final PrivacyConsentService privacyConsentService;
     private final UserDetailsRepository userDetailsRepository;
     private final LoginSessionRepository loginSessionRepository;
@@ -172,12 +176,17 @@ public class UserDetailsService {
     public UserProfileUpdateResponseDto updateProfile(Long userId, UserProfileUpdateRequestDto request) {
         Long userPk = Long.valueOf(userId);
         // 1. 수정할 유저를 DB에서 찾습니다.
-        Users user = usersRepository.findById(userPk)
+        Users user = usersRepository.findByIdForUpdate(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         // 2. 더티 체킹: 엔티티 객체의 값을 바꿔줍니다.
         // 스프링은 트랜잭션 안에서 객체의 값이 바뀌면, 메서드가 끝날 때 자동으로 DB에 UPDATE 쿼리를 날려줍니다.
-        user.updateProfile(request.getNickname(), request.getProfileImageUrl());
+        if (request.getNickname() != null && user.getNickname() != null) {
+            throw new BusinessException(ErrorCode.NICKNAME_ALREADY_SET);
+        }
+        String nickname = request.getNickname() == null ? null
+                : nicknameService.validateForUpdate(request.getNickname(), userPk);
+        user.updateProfile(nickname, request.getProfileImageUrl());
 
         // 3. 수정 완료된 결과를 가방에 담아 돌려줍니다.
         return UserProfileUpdateResponseDto.builder()
@@ -190,7 +199,7 @@ public class UserDetailsService {
     public void withdraw(Long userId) {
         Long userPk = Long.valueOf(userId);
 
-        Users user = usersRepository.findById(userPk)
+        Users user = usersRepository.findByIdForUpdate(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         if (user.getStatus() == UserStatus.WITHDRAWN) {
@@ -198,6 +207,7 @@ public class UserDetailsService {
         }
 
         String oauthId = user.getOauthId();
+        AuthProvider provider = user.getProvider();
         List<String> imageKeys = certificationRepository.findAllByUser_IdOrderByCreatedAtDesc(userPk)
                 .stream()
                 .map(Certification::getImageKey)
@@ -206,6 +216,7 @@ public class UserDetailsService {
 
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
+        if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);
         loginSessionRepository.revokeAllByUserId(userPk, now);
 
         matchRepository.findAllByUserLow_IdOrUserHigh_Id(userPk, userPk)
@@ -221,7 +232,7 @@ public class UserDetailsService {
         }
         certificationRepository.deleteAllByUser_Id(userPk);
 
-        runExternalCleanupAfterCommit(oauthId, imageKeys);
+        runExternalCleanupAfterCommit(userPk, provider, oauthId, imageKeys);
     }
 
     private void validateAge(Integer age) {
@@ -233,7 +244,7 @@ public class UserDetailsService {
         return requested != null && !Objects.equals(current, requested);
     }
 
-    private void runExternalCleanupAfterCommit(String oauthId, List<String> imageKeys) {
+    private void runExternalCleanupAfterCommit(Long userPk, AuthProvider provider, String oauthId, List<String> imageKeys) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -244,10 +255,18 @@ public class UserDetailsService {
                         log.warn("Failed to delete certification image after withdrawal. key={}", key, e);
                     }
                 });
-                try {
-                    unlinkKakaoUser(oauthId);
-                } catch (Exception e) {
-                    log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                if (provider == AuthProvider.KAKAO) {
+                    try {
+                        unlinkKakaoUser(oauthId);
+                    } catch (Exception e) {
+                        log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                    }
+                } else if (provider == AuthProvider.APPLE) {
+                    try {
+                        appleCredentialService.revokePending(userPk);
+                    } catch (Exception e) {
+                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk);
+                    }
                 }
             }
         });

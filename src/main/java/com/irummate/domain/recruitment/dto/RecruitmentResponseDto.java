@@ -31,6 +31,7 @@ public class RecruitmentResponseDto {
     // 작성자 정보
     private final String authorId;
     private final String authorNickname;
+    private final boolean authorWithdrawn;
     private final String authorProfileImageUrl;
 
     // 활동 정보
@@ -63,7 +64,8 @@ public class RecruitmentResponseDto {
             String authorId
     ) {
         return from(recruitment, participating, authorId,
-                recruitment.getAuthor().getNickname(), recruitment.getAuthor().getProfileImageUrl(), bookmarked, now, false);
+                recruitment.getAuthor().getNickname(), recruitment.getAuthor().isWithdrawn(),
+                recruitment.getAuthor().getProfileImageUrl(), bookmarked, now, false);
     }
 
     // 작성자 필드를 함께 조회한 경우 Users 추가 조회 없이 응답 생성
@@ -73,6 +75,7 @@ public class RecruitmentResponseDto {
             RecruitmentParticipationView participating,
             String authorId,
             String authorNickname,
+            boolean authorWithdrawn,
             String authorProfileImageUrl,
             boolean bookmarked,
             LocalDateTime now,
@@ -96,6 +99,7 @@ public class RecruitmentResponseDto {
 
                 .authorId(authorId)
                 .authorNickname(authorNickname)
+                .authorWithdrawn(authorWithdrawn)
                 .authorProfileImageUrl(authorProfileImageUrl)
 
                 .place(recruitment.getPlace())
