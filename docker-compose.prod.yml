@@ -6,7 +6,7 @@ services:
     extends:
       file: docker-compose.common.yml
       service: app
-    image: ghcr.io/aloc-dev/irummate-server:latest
+    image: ${APP_IMAGE:-ghcr.io/aloc-dev/irummate-server:latest}
     container_name: irummate-app
     mem_limit: ${APP_MEMORY_LIMIT:-1536m}
     environment:

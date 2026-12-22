@@ -5,19 +5,6 @@ services:
     stop_grace_period: 35s
     ports:
       - "127.0.0.1:8080:8080"
-    healthcheck:
-      # HTTP 200만 성공으로 처리하고 응답 본문은 기록하지 않는다.
-      test:
-        - CMD-SHELL
-        - >-
-          code=$$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}'
-          http://127.0.0.1:8080/actuator/health/readiness) || exit 1;
-          echo "readiness HTTP $$code";
-          [ "$$code" = "200" ]
-      interval: 15s
-      timeout: 10s
-      start_period: 90s
-      retries: 3
     environment:
       TZ: Asia/Seoul
       DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}

@@ -244,7 +244,7 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml pull app
 docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 ```
 
-운영 배포 스크립트에서도 두 Compose 명령에 모두 `--env-file .env.prod`를 명시해야 합니다. 서버는 GHCR 이미지를 가져옵니다. 로컬에서 이미지만 빌드하려면 BuildKit으로 `docker build -t irummate:local .`을 실행합니다.
+위 pull 명령은 최초 수동 준비용입니다. 배포 후에는 아래 자동 배포 절차를 사용합니다. 운영 배포 스크립트는 `--env-file .env.prod`를 사용합니다. 서버는 GHCR 이미지를 가져옵니다. 로컬에서 이미지만 빌드하려면 BuildKit으로 `docker build -t irummate:local .`을 실행합니다.
 
 ### 5. 서버 상태와 장애 확인
 
@@ -274,7 +274,7 @@ docker stats --no-stream "$app"
 | 내부 요청에서 401, 403, 404 | 배포한 이미지 버전, 보안 설정과 Actuator 경로를 확인합니다. |
 | 반복 재시작 또는 `oom=true` | 종료 코드와 앱·호스트 로그를 함께 확인합니다. 137만으로 메모리 부족을 단정할 수 없습니다. |
 
-Docker는 준비 상태를 15초 간격으로 검사합니다. 시작 유예 시간은 90초이며 이때도 검사에 성공하면 바로 정상 상태가 됩니다. 유예 이후 3회 연속 실패하면 `unhealthy`로 표시합니다. Docker의 상태 이력에는 최근 검사만 남고, 앱 로그는 파일당 10MB씩 최대 3개로 순환합니다. 컨테이너를 교체하기 전에 필요한 기록을 확인합니다.
+Docker 이미지는 준비 상태를 15초 간격으로 검사하는 자체 헬스체크를 포함합니다. 시작 유예 시간은 90초이며 이때도 검사에 성공하면 바로 정상 상태가 됩니다. 유예 이후 3회 연속 실패하면 `unhealthy`로 표시합니다. Docker의 상태 이력에는 최근 검사만 남고, 앱 로그는 파일당 10MB씩 최대 3개로 순환합니다. 컨테이너를 교체하기 전에 필요한 기록을 확인합니다.
 
 `unhealthy` 표시만으로 컨테이너를 재시작하거나 이전 이미지로 되돌리지는 않습니다. JVM 힙이 고갈되면 프로세스를 종료하며, 컨테이너 종료 시에는 기존 `unless-stopped` 정책을 따릅니다. 앱 메모리 상한은 `APP_MEMORY_LIMIT`으로 조절합니다. 테스트 기본값은 1GiB(최대 힙 50%), 운영은 1536MiB(최대 힙 65%)입니다. 호스트와 다른 컨테이너에 필요한 메모리를 남기고 실제 부하에 맞춰 조절합니다.
 
@@ -395,25 +395,55 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 ## 배포
 
-`main` 브랜치에 푸시되면 GitHub Actions가 자동으로 배포를 수행합니다.
+`test` 브랜치 병합은 테스트 서버, `main` 브랜치 병합은 운영 서버에 자동 배포합니다. 각 환경에 대한 수동 실행도 해당 브랜치에서만 허용합니다.
 
-```
-push (main)
-   └─▶ Gradle 빌드
-        └─▶ Docker 이미지 빌드 및 GHCR 푸시 (latest, commit SHA)
-             └─▶ AWS SSM Run Command로 EC2에 배포
-                  └─▶ 이미지 pull 및 컨테이너 재시작
-```
+| 환경 | 이미지 태그 (GHCR) | EC2의 정상 이미지 | EC2의 이전 정상 이미지 |
+| --- | --- | --- | --- |
+| test | `test-<commit SHA>` | `test-current` | `test-backup` |
+| main | `prod-<commit SHA>` | `prod-current` | `prod-backup` |
 
-**필요한 GitHub Secrets**
+`test`와 `latest`는 기존 이미지 조회용 태그로 유지합니다. 자동 배포는 커밋 SHA가 붙은 태그만 가져옵니다. 실패한 배포를 되돌리면 EC2의 로컬 태그도 이전 이미지로 복구됩니다. GHCR의 가변 태그는 최신 빌드를 가리키므로 수동 복구 시 사용하지 않습니다.
+
+### 배포 순서
+
+1. 배포 스크립트 테스트 후 Docker 이미지를 빌드하여 GHCR에 업로드합니다.
+2. OIDC로 AWS 배포 역할을 얻고 SSM으로 대상 EC2에 배포 명령을 전달합니다.
+3. 서버에서 해당 브랜치의 커밋이 워크플로의 SHA와 일치하는지 확인합니다. 환경별 배포 잠금을 유지한 채 Compose 설정과 이미지를 검사합니다.
+4. 기존 정상 이미지 ID를 보관한 뒤 앱 컨테이너를 교체합니다. 테스트 DB 볼륨은 유지합니다.
+5. 최대 180초 동안 실행 이미지 일치 여부와 Docker 헬스체크, 내부 Readiness를 확인합니다. 이후 Nginx 설정을 확인하고 reload하여 HTTPS 공지 조회도 검사합니다.
+6. 정상이라면 새 이미지를 current, 직전 정상 이미지를 backup으로 보관합니다. 환경이 일치하는 오래된 이미지 태그와 사용하지 않는 이미지 중 환경 라벨이 일치하는 dangling 이미지만 정리합니다. 다른 환경의 이미지와 볼륨은 삭제하지 않습니다.
+
+### 실패와 복구
+
+앱 교체 이후 실패하면 마지막 정상 이미지를 `current`로 다시 실행하고 내부 준비 상태 및 HTTPS 연결을 재확인합니다. 이전 이미지에 Actuator가 없다면 기존 공지 API로 복구 여부를 확인합니다. 새 이미지에는 이 예외를 적용하지 않습니다.
+
+| Actions 로그 | 의미 |
+| --- | --- |
+| `DEPLOY SUCCESS` | 새 이미지 및 HTTPS 확인 성공 |
+| `DEPLOY FAILED` / `ROLLBACK SUCCESS` | 새 배포 실패, 이전 정상 버전 복구 |
+| `ROLLBACK FAILED` | 복구도 실패, EC2 점검 필요 |
+| `ROLLBACK UNAVAILABLE` | 첫 배포 등 이전 정상 이미지 없음 |
+
+롤백에 성공해도 새 버전의 배포 결과는 실패로 기록합니다. 실패한 이미지와 로그는 확인을 위해 남기며, 이후 정상 배포 시 오래된 이미지가 정리됩니다. 컨테이너 교체 전에 실패한 앱의 최근 로그 200줄을 EC2의 `~/.local/state/irummate/test/` 또는 `~/.local/state/irummate/prod/`에 저장합니다(환경별 최근 5개, 접근 권한 제한). GitHub Actions에는 컨테이너 상태와 로그 경로를 출력합니다.
+
+롤백 범위는 앱 이미지입니다. DB 스키마와 데이터, 환경 파일, Nginx 및 Compose 설정은 이전 버전으로 되돌리지 않습니다. 운영 배포 전 DB 변경의 이전 이미지 호환성을 확인해야 합니다. 테스트 DB 수동 마이그레이션은 자동 배포와 동일한 EC2 잠금을 사용합니다. 테스트 DB 수동 마이그레이션은 배포와 동일한 EC2 잠금을 사용합니다. 운영 서버 첫 배포 전에는 TLS 인증서, DB 및 pgvector 초기화, GHCR 접근 권한을 준비합니다.
+
+### 필요한 GitHub Actions Variables
 
 | 이름 | 설명 |
 | --- | --- |
-| `AWS_ACCESS_KEY_ID` | 배포용 IAM 사용자 액세스 키 |
-| `AWS_SECRET_ACCESS_KEY` | 배포용 IAM 사용자 시크릿 키 |
-| `EC2_INSTANCE_ID` | 대상 EC2 인스턴스 ID |
+| `AWS_TEST_DEPLOY_ROLE_ARN` | test 브랜치 OIDC 배포 역할 |
+| `TEST_EC2_INSTANCE_ID` | 테스트 EC2 |
+| `AWS_PROD_DEPLOY_ROLE_ARN` | main 브랜치 OIDC 배포 역할 |
+| `PROD_EC2_INSTANCE_ID` | 운영 EC2 |
 
-SSH 접속 없이 SSM을 통해 배포하므로 보안 그룹에 22번 포트를 열어둘 필요가 없습니다.
+리전은 `ap-northeast-2`입니다. 각 배포 역할은 해당 브랜치와 EC2에 필요한 SSM 권한으로 제한합니다. 각 EC2에 Python 3, Docker 및 Compose, curl, Git, SSM Agent가 설치되어 있어야 하며, `/home/ubuntu/irummate-server`에 저장소와 환경 파일을 준비합니다. SSH 접속 없이 SSM으로 배포합니다.
+
+로컬에서 배포 로직의 모의 테스트를 실행할 수 있습니다.
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -v
+```
 
 ---
 

@@ -23,7 +23,7 @@ services:
     extends:
       file: docker-compose.common.yml
       service: app
-    image: ghcr.io/aloc-dev/irummate-server:test
+    image: ${APP_IMAGE:-ghcr.io/aloc-dev/irummate-server:test}
     container_name: irummate-test-app
     depends_on:
       postgres:

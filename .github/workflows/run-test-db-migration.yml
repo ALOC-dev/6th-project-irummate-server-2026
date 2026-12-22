@@ -28,7 +28,7 @@ jobs:
             --document-name "AWS-RunShellScript" \
             --comment "Run test DB auth policy migration" \
             --parameters '{"commands":[
-              "sudo -u ubuntu bash -lc '\''cd /home/ubuntu/irummate-server && git fetch origin && git switch test && git pull --ff-only origin test && DB_USERNAME=$(grep ^DB_USERNAME= .env.test | cut -d= -f2-) && docker exec -i irummate-test-postgres psql -U \"$DB_USERNAME\" -d \"$DB_USERNAME\" < migration-auth-policy.sql'\''"
+              "sudo -u ubuntu flock -w 60 /home/ubuntu/.irummate-test-deploy.lock bash -lc '\''cd /home/ubuntu/irummate-server && git fetch origin && git switch test && git pull --ff-only origin test && DB_USERNAME=$(grep ^DB_USERNAME= .env.test | cut -d= -f2-) && docker exec -i irummate-test-postgres psql -U \"$DB_USERNAME\" -d \"$DB_USERNAME\" < migration-auth-policy.sql'\''"
             ]}' \
             --query "Command.CommandId" \
             --output text)

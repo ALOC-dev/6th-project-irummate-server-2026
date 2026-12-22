@@ -26,4 +26,10 @@ COPY --from=builder /workspace/layers/application/ ./
 
 USER app
 EXPOSE 8080
+
+# 각 버전의 이미지가 자신의 헬스체크를 보관한다. 이전 이미지 복구 시에도 호환된다.
+HEALTHCHECK --interval=15s --timeout=10s --start-period=90s --retries=3 CMD \
+    code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/actuator/health/readiness) || exit 1; \
+    echo "readiness HTTP $code"; [ "$code" = "200" ]
+
 ENTRYPOINT ["java", "-jar", "app.jar"]
