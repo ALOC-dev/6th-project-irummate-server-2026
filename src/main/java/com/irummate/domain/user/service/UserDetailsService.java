@@ -1,6 +1,7 @@
 package com.irummate.domain.user.service;
 
 import com.irummate.domain.privacy.service.PrivacyConsentService;
+import com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService;
 
 import com.irummate.domain.user.dto.UserDetailsRequestDto;
 import com.irummate.domain.user.dto.UserDetailsResponseDto;
@@ -68,6 +69,7 @@ public class UserDetailsService {
     private final UserPreferencesRepository userPreferencesRepository;
     private final MatchRepository matchRepository;
     private final ChatRoomRepository chatRoomRepository;
+    private final RecruitmentAccountCleanupService recruitmentAccountCleanup;
     private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
     private final RestTemplate restTemplate = new RestTemplate();
@@ -214,6 +216,7 @@ public class UserDetailsService {
                 .filter(Objects::nonNull)
                 .toList();
 
+        recruitmentAccountCleanup.withdraw(userPk);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
         if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);

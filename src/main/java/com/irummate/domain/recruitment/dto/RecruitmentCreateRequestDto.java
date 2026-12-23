@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.entity.RecruitmentPriceType;
+import com.irummate.domain.recruitment.entity.Recruitments;
 import jakarta.validation.constraints.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -41,6 +42,7 @@ public class RecruitmentCreateRequestDto {
     // 작성자를 제외하고 모집할 인원
     @NotNull(message = "최대 모집 인원은 필수입니다.")
     @Min(value = 1, message = "작성자를 제외한 모집 인원은 1명 이상이어야 합니다.")
+    @Max(value = Recruitments.MAX_ADDITIONAL_PARTICIPANTS, message = "작성자를 제외한 모집 인원은 49명 이하여야 합니다.")
     private Integer maxParticipants;
 
     // 공동구매 시 필수: FIXED는 1인 금액, SPLIT은 총액

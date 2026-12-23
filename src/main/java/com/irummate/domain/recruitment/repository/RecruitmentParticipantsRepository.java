@@ -29,6 +29,12 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
             Long userId
     );
 
+    List<RecruitmentParticipants> findAllByUser_IdAndStatusAndRecruitment_IdIn(
+            Long userId,
+            RecruitmentParticipantStatus status,
+            List<Long> recruitmentIds
+    );
+
     // 알림 발행에 필요한 참여자 ID만 한 번에 조회
     @Query("""
             select p.user.id from RecruitmentParticipants p
@@ -63,6 +69,7 @@ public interface RecruitmentParticipantsRepository extends JpaRepository<Recruit
     join p.user u
     where p.recruitment.id = :recruitmentId
       and p.status = :status
+      and u.status <> com.irummate.domain.user.entity.UserStatus.BANNED
     order by p.joinedAt asc, p.id asc
     """)
     List<ParticipantRow> findParticipantRows(

@@ -39,10 +39,33 @@ public class RecruitmentChatRoomService {
 
     public void leave(Long recruitmentId, Long userId, LocalDateTime now) {
         ChatRoom room = lockRoom(recruitmentId);
-        if (members.leaveRoom(room.getId(), userId, now) != 1) {
+        if (!leaveMember(room, userId, now)) {
             throw new BusinessException(ErrorCode.NOT_CHAT_PARTICIPANT);
         }
+    }
+
+    // 탈퇴는 단체방이나 멤버십이 생성되기 전의 모집글도 정리할 수 있어야 한다.
+    public void leaveIfPresent(Long recruitmentId, Long userId, LocalDateTime now) {
+        rooms.findByRecruitmentIdForUpdate(recruitmentId).ifPresent(room -> leaveMember(room, userId, now));
+    }
+
+    // 활동 시작 이후에는 방 상태 대신 탈퇴자의 멤버십만 변경한다.
+    public void leaveStartedRooms(Long userId, LocalDateTime now) {
+        rooms.findStartedRecruitmentRoomsForUpdate(userId, now)
+                .forEach(room -> leaveMember(room, userId, now));
+    }
+
+    public void leaveAllRecruitmentRooms(Long userId, LocalDateTime now) {
+        rooms.findRecruitmentRoomsForMemberForUpdate(userId)
+                .forEach(room -> leaveMember(room, userId, now));
+    }
+
+    private boolean leaveMember(ChatRoom room, Long userId, LocalDateTime now) {
+        if (members.leaveRoom(room.getId(), userId, now) != 1) {
+            return false;
+        }
         sockets.revokeMembership(room.getId(), userId);
+        return true;
     }
 
     public void reschedule(Long recruitmentId, LocalDateTime activityAt) {
@@ -51,6 +74,10 @@ public class RecruitmentChatRoomService {
 
     public void close(Long recruitmentId) {
         lockRoom(recruitmentId).close();
+    }
+
+    public void closeIfPresent(Long recruitmentId) {
+        rooms.findByRecruitmentIdForUpdate(recruitmentId).ifPresent(ChatRoom::close);
     }
 
     private ChatRoom lockRoom(Long recruitmentId) {

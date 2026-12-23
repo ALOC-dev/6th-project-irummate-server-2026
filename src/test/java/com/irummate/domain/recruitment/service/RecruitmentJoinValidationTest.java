@@ -47,7 +47,7 @@ class RecruitmentJoinValidationTest {
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
         when(entityManager.createNativeQuery("SET LOCAL lock_timeout = '1500ms'"))
                 .thenReturn(mock(Query.class));
-        when(users.findById(2L)).thenReturn(Optional.of(viewer));
+        when(users.findByIdForUpdate(2L)).thenReturn(Optional.of(viewer));
     }
 
     @ParameterizedTest
@@ -93,7 +93,7 @@ class RecruitmentJoinValidationTest {
 
         ArgumentCaptor<RecruitmentParticipants> saved = ArgumentCaptor.forClass(RecruitmentParticipants.class);
         var order = inOrder(users, recruitments, participants);
-        order.verify(users).findById(2L);
+        order.verify(users).findByIdForUpdate(2L);
         order.verify(recruitments).findByPublicIdForUpdate(postUuid(11));
         order.verify(participants).existsByRecruitment_IdAndUser_Id(11L, 2L);
         order.verify(participants).save(saved.capture());
@@ -118,6 +118,26 @@ class RecruitmentJoinValidationTest {
         assertEquals("현재 이 모집에 참여할 수 없어요.", error.getMessage());
         assertEquals(1, recruitment.getNowParticipants());
         verify(participants, never()).save(any());
+    }
+
+    @Test
+    void bannedApplicantCannotJoinAfterAccountLock() {
+        viewer.ban();
+        assertEquals(ErrorCode.ACCOUNT_BANNED, assertThrows(BusinessException.class,
+                () -> service.joinRecruitment(2L, postUuid(11))).getErrorCode());
+        verifyNoInteractions(recruitments, participants);
+    }
+
+    @Test
+    void oldVisiblePostOfBannedAuthorCannotBeJoined() {
+        Users author = user(1L);
+        author.ban();
+        Recruitments post = recruitment(author, 1);
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(post));
+        assertEquals(ErrorCode.RECRUITMENT_NOT_FOUND, assertThrows(BusinessException.class,
+                () -> service.joinRecruitment(2L, postUuid(11))).getErrorCode());
+        assertEquals(1, post.getNowParticipants());
+        verifyNoInteractions(participants);
     }
 
     @Test

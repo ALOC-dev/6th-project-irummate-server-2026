@@ -42,6 +42,39 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
     @Query("SELECT room FROM ChatRoom room WHERE room.recruitment.id = :recruitmentId")
     Optional<ChatRoom> findByRecruitmentIdForUpdate(@Param("recruitmentId") Long recruitmentId);
 
+    // 방이 닫혔어도 남아 있는 멤버십은 탈퇴 처리 대상으로 잠근다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT room FROM ChatRoom room
+            WHERE room.type = com.irummate.domain.chat.entity.ChatRoomType.RECRUITMENT
+              AND EXISTS (
+                  SELECT recruitment.id FROM Recruitments recruitment
+                  WHERE recruitment = room.recruitment AND recruitment.activityAt <= :now
+              )
+              AND EXISTS (
+                  SELECT membership.id FROM ChatRoomMember membership
+                  WHERE membership.room = room AND membership.user.id = :userId
+                    AND membership.leftAt IS NULL
+              )
+            ORDER BY room.id
+            """)
+    List<ChatRoom> findStartedRecruitmentRoomsForUpdate(
+            @Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+    // 제재된 사용자의 기존 단체방 접근 권한을 모두 제거한다. 매칭 방은 제외한다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT room FROM ChatRoom room
+            WHERE room.type = com.irummate.domain.chat.entity.ChatRoomType.RECRUITMENT
+              AND EXISTS (
+                  SELECT membership.id FROM ChatRoomMember membership
+                  WHERE membership.room = room AND membership.user.id = :userId
+                    AND membership.leftAt IS NULL
+              )
+            ORDER BY room.id
+            """)
+    List<ChatRoom> findRecruitmentRoomsForMemberForUpdate(@Param("userId") Long userId);
+
     long countByStatus(com.irummate.domain.chat.entity.ChatRoomStatus status);
 
     @Query("""

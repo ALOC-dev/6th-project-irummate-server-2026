@@ -7,6 +7,7 @@ import com.irummate.domain.recruitment.entity.*;
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
+import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
@@ -59,9 +60,15 @@ public class RecruitmentParticipationService {
     ){
         applyLockTimeout();
 
-        // user 존재 여부를 확인
-        Users user = usersRepository.findById(userId)
+        // 탈퇴·제재와 잠금 순서를 맞춰 계정 이용이 종료된 뒤 새 참여가 생기지 않게 한다.
+        Users user = usersRepository.findByIdForUpdate(userId)
                 .orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == UserStatus.WITHDRAWN) {
+            throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        }
+        if (user.getStatus() == UserStatus.BANNED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
 
 
         // Recruitment 존재 여부를 확인
@@ -72,7 +79,7 @@ public class RecruitmentParticipationService {
         LocalDateTime now = LocalDateTime.now(clock);
 
         // 숨김 여부를 다른 참여 조건보다 먼저 확인
-        if(!recruitment.isVisible()){
+        if(!recruitment.isVisible() || recruitment.getAuthor().getStatus() == UserStatus.BANNED){
             throw new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND);
         }
 
@@ -229,17 +236,38 @@ public class RecruitmentParticipationService {
                     boolean hidden = !mine && !recruitment.isVisible();
                     boolean bookmarked = bookmarkedIds.contains(recruitment.getId());
 
-                    // 차단한 작성자의 공개 글은 제목을 남겨 참여 이력을 알아보고 나갈 수 있게 한다.
+                    // 차단 또는 작성자 탈퇴로 가려진 글은 필요한 참여 이력만 남긴다.
                     if (hidden || blockedAuthorIds.contains(authorId)) {
-                        return RecruitmentResponseDto.builder()
+                        var masked = RecruitmentResponseDto.builder()
                                 .recruitmentId(recruitment.getPublicId())
                                 .title(hidden ? "숨겨진 게시글입니다." : recruitment.getTitle())
                                 .authorNickname(hidden ? null : "차단한 사용자")
                                 .visibility(recruitment.getVisibility())
                                 .participating(participating)
                                 .joinable(false)
-                                .bookmarked(bookmarked)
-                                .build();
+                                .bookmarked(bookmarked);
+                        if (recruitment.getHiddenReason() == RecruitmentHiddenReason.AUTHOR_WITHDRAWN) {
+                            masked.title(recruitment.getTitle())
+                                    .authorNickname("탈퇴한 사용자")
+                                    .status(recruitment.getStatus())
+                                    .hiddenReason(recruitment.getHiddenReason());
+                        } else if (recruitment.getHiddenReason() == RecruitmentHiddenReason.AUTHOR_BANNED) {
+                            Users author = recruitment.getAuthor();
+                            masked.title(recruitment.getTitle())
+                                    .status(recruitment.getStatus())
+                                    .hiddenReason(recruitment.getHiddenReason());
+                            // 해제 후에는 취소 이력을 복구하지 않고 현재 작성자 표시만 복원한다.
+                            if (author.isWithdrawn()) {
+                                masked.authorNickname("탈퇴한 사용자").authorWithdrawn(true);
+                            } else if (author.getStatus() == UserStatus.BANNED) {
+                                masked.authorNickname(RecruitmentResponseDto.BANNED_AUTHOR_NICKNAME);
+                            } else {
+                                masked.authorNickname(author.getNickname()).authorProfileImageUrl(author.getProfileImageUrl());
+                            }
+                        } else if (recruitment.getAuthor().getStatus() == UserStatus.BANNED) {
+                            masked.authorNickname(RecruitmentResponseDto.BANNED_AUTHOR_NICKNAME);
+                        }
+                        return masked.build();
                     }
 
                     return RecruitmentResponseDto.from(

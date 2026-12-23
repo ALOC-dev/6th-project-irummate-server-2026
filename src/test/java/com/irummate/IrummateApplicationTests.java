@@ -26,11 +26,15 @@ import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
 import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.matching.service.MatchingService;
+import com.irummate.domain.recruitment.dto.RecruitmentCreateRequestDto;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
+import com.irummate.domain.recruitment.entity.RecruitmentHiddenReason;
 import com.irummate.domain.recruitment.entity.RecruitmentStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.entity.Recruitments;
 import com.irummate.domain.recruitment.scheduler.RecruitmentScheduler;
+import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
+import com.irummate.domain.recruitment.service.RecruitmentService;
 import com.irummate.domain.survey.dto.SurveyAnswers;
 import com.irummate.domain.survey.entity.SurveyAnswerField;
 import com.irummate.domain.survey.entity.UserPreferences;
@@ -38,6 +42,7 @@ import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
+import com.irummate.domain.user.service.UserDetailsService;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
@@ -230,6 +235,15 @@ class IrummateApplicationTests {
     @Autowired
     private ChatService chatService;
 
+    @Autowired
+    private UserDetailsService userDetailsService;
+
+    @Autowired
+    private RecruitmentService recruitmentService;
+
+    @Autowired
+    private RecruitmentParticipationService recruitmentParticipationService;
+
     @Test
     @Transactional
     void mutualHeartsCreateOneRoomWithBothMembersAndPreserveChatFlow() {
@@ -382,6 +396,92 @@ class IrummateApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("data.success").value(true));
         assertThat(chatService.getTotalUnreadCountValue(readerId)).isZero();
+    }
+
+    @Test
+    @Transactional
+    void withdrawingReleasesOnlyUpcomingSeatsAndLeavesChatsOfStartedActivities() {
+        Users user = Users.builder().oauthId("withdraw-recruitment-user").nickname("탈퇴할 회원").build();
+        Users other = Users.builder().oauthId("withdraw-recruitment-other").nickname("다른 회원").build();
+        entityManager.persist(user);
+        entityManager.persist(other);
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        RecruitmentCreateRequestDto draft = RecruitmentCreateRequestDto.builder()
+                .title("탈퇴 연동 테스트").category(RecruitmentCategory.MEAL)
+                .activityAt(now.plusDays(1)).maxParticipants(1).build();
+        var hostedPublicId = recruitmentService.createRecruitment(user.getId(), draft).getRecruitmentId();
+        long hosted = jdbcTemplate.queryForObject("SELECT id FROM recruitments WHERE public_id = ?", Long.class, hostedPublicId);
+        var joinedPublicId = recruitmentService.createRecruitment(other.getId(), draft).getRecruitmentId();
+        long joined = jdbcTemplate.queryForObject("SELECT id FROM recruitments WHERE public_id = ?", Long.class, joinedPublicId);
+        var startedPublicId = recruitmentService.createRecruitment(other.getId(), draft).getRecruitmentId();
+        long started = jdbcTemplate.queryForObject("SELECT id FROM recruitments WHERE public_id = ?", Long.class, startedPublicId);
+        var endedPublicId = recruitmentService.createRecruitment(user.getId(), draft).getRecruitmentId();
+        long ended = jdbcTemplate.queryForObject("SELECT id FROM recruitments WHERE public_id = ?", Long.class, endedPublicId);
+        recruitmentParticipationService.joinRecruitment(other.getId(), hostedPublicId);
+        recruitmentParticipationService.joinRecruitment(user.getId(), joinedPublicId);
+        recruitmentParticipationService.joinRecruitment(user.getId(), startedPublicId);
+        recruitmentParticipationService.joinRecruitment(other.getId(), endedPublicId);
+        entityManager.flush();
+        entityManager.clear();
+        jdbcTemplate.update("UPDATE recruitments SET activity_at = ?, deadline_at = ? WHERE id = ?",
+                now.minusMinutes(1), now.minusMinutes(31), started);
+        jdbcTemplate.update("""
+                UPDATE recruitments SET activity_at = ?, deadline_at = ?, completed_at = ?, status = 'ENDED'
+                WHERE id = ?
+                """, now.minusDays(4), now.minusDays(4).minusMinutes(30), now.minusDays(4), ended);
+        jdbcTemplate.update("UPDATE chat_rooms SET status = 'CLOSED', close_at = ? WHERE recruitment_id = ?",
+                now.minusDays(1), ended);
+
+        userDetailsService.withdraw(user.getId());
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(entityManager.find(Users.class, user.getId()).getStatus()).isEqualTo(UserStatus.WITHDRAWN);
+        Recruitments hostedPost = entityManager.find(Recruitments.class, hosted);
+        assertThat(hostedPost.getStatus()).isEqualTo(RecruitmentStatus.CANCELLED);
+        assertThat(hostedPost.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM chat_rooms WHERE recruitment_id = ?",
+                String.class, hosted)).isEqualTo("CLOSED");
+
+        Recruitments joinedPost = entityManager.find(Recruitments.class, joined);
+        assertThat(joinedPost.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
+        assertThat(joinedPost.getNowParticipants()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM recruitment_participants WHERE user_id = ? AND recruitment_id = ?
+                """, String.class, user.getId(), joined)).isEqualTo("LEFT");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM chat_room_members m JOIN chat_rooms r ON r.id = m.room_id
+                WHERE r.recruitment_id = ? AND m.user_id = ? AND m.left_at IS NOT NULL
+                """, Long.class, joined, user.getId())).isEqualTo(1L);
+        assertThat(entityManager.find(Recruitments.class, started).getNowParticipants()).isEqualTo(2);
+        Recruitments endedPost = entityManager.find(Recruitments.class, ended);
+        assertThat(endedPost.getStatus()).isEqualTo(RecruitmentStatus.ENDED);
+        assertThat(endedPost.getNowParticipants()).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM recruitment_participants
+                WHERE recruitment_id IN (?, ?) AND user_id = ? AND status = 'JOINED'
+                """, Long.class, started, ended, user.getId())).isEqualTo(2L);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM chat_room_members m JOIN chat_rooms r ON r.id = m.room_id
+                WHERE r.recruitment_id IN (?, ?) AND m.user_id = ? AND m.left_at IS NOT NULL
+                """, Long.class, started, ended, user.getId())).isEqualTo(2L);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM chat_room_members m JOIN chat_rooms r ON r.id = m.room_id
+                WHERE r.recruitment_id IN (?, ?) AND m.user_id = ? AND m.left_at IS NULL
+                """, Long.class, started, ended, other.getId())).isEqualTo(2L);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM chat_rooms WHERE recruitment_id = ?",
+                String.class, started)).isEqualTo("OPEN");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM chat_rooms WHERE recruitment_id = ?",
+                String.class, ended)).isEqualTo("CLOSED");
+
+        assertThat(recruitmentParticipationService.getMyParticipation(other.getId(), 0, 10))
+                .filteredOn(item -> item.getRecruitmentId().equals(hostedPublicId))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.getTitle()).isEqualTo(draft.getTitle());
+                    assertThat(item.getAuthorNickname()).isEqualTo("탈퇴한 사용자");
+                    assertThat(item.getStatus()).isEqualTo(RecruitmentStatus.CANCELLED);
+                    assertThat(item.getAuthorId()).isNull();
+                });
     }
 
     private ChatRoom persistRecruitmentChat(Users author, List<Users> members) {

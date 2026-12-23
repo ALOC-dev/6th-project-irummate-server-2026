@@ -87,6 +87,21 @@ class RecruitmentBookmarkServiceTest {
         verify(bookmarks).findMyBookmarks(2L, RecruitmentVisibility.VISIBLE, now, 100L, PageRequest.of(0, 51));
     }
 
+    @Test
+    void bookmarkMasksBannedAuthorAndPreventsJoining() {
+        var bannedRow = row(103L, 901L, 1L, null);
+        when(bannedRow.isAuthorBanned()).thenReturn(true);
+        when(bannedRow.getAuthorNickname()).thenReturn("기존 닉네임");
+        when(bannedRow.getAuthorProfileImageUrl()).thenReturn("https://example.com/profile.png");
+        when(bookmarks.findMyBookmarks(2L, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 11)))
+                .thenReturn(List.of(bannedRow));
+        var response = service.getMyBookmarks(2L, null, null, 10).getItems().getFirst();
+        assertEquals("제재된 사용자", response.getAuthorNickname());
+        assertNull(response.getAuthorId());
+        assertNull(response.getAuthorProfileImageUrl());
+        assertFalse(response.isJoinable());
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 51, 100000})
     void invalidListSizeIsRejectedBeforeQuerying(int size) {
