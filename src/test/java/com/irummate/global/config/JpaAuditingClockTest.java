@@ -17,7 +17,6 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 
@@ -63,11 +62,15 @@ class JpaAuditingClockTest {
 
     @Test
     void auditingTimestampsComeFromInjectedClock() {
-        LocalDate today = LocalDate.of(2026, 3, 2);
+        LocalDateTime today = FIXED_NOW;
         MatchingConfig saved = matchingConfigRepository.saveAndFlush(
                 new MatchingConfig(today, today.plusDays(1), today.plusDays(7)));
 
         assertThat(saved.getUpdatedAt()).isEqualTo(FIXED_NOW);
+        var reloaded = matchingConfigRepository.findById(MatchingConfig.SINGLETON_ID).orElseThrow();
+        assertThat(reloaded.getSurveyStartDate()).isEqualTo(FIXED_NOW);
+        assertThat(reloaded.getMatchStartDate()).isEqualTo(FIXED_NOW.plusDays(1));
+        assertThat(reloaded.getMatchEndDate()).isEqualTo(FIXED_NOW.plusDays(7));
         assertThat(matchingConfigRepository.findById(MatchingConfig.SINGLETON_ID).orElseThrow().getUpdatedAt())
                 .isEqualTo(FIXED_NOW);
     }

@@ -221,6 +221,8 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 현재 Hibernate 설정은 `ddl-auto=update`입니다. 운영 DB의 스키마와 제약 조건은 배포 전에 별도로 확인합니다.
 
+설문·매칭 기간 API(`GET /api/matching/config`, `PATCH /api/admin/match/config`)는 기존 필드(`surveyStartDate`, `matchStartDate`, `matchEndDate`)에 한국 시간 기준 `YYYY-MM-DDTHH:mm` 값을 사용합니다. 시작 시각은 포함하며 종료 시각은 제외합니다. 기존 DATE 스키마가 있는 DB에서는 새 버전을 시작하기 전에 `migration-matching-config-datetime.sql`을 적용하여 이전 종료일을 다음 날 자정으로 보존합니다. 신규 DB에서는 실행할 필요가 없습니다. 변경 전 이미지로 롤백할 경우 분 단위 기간을 그대로 처리할 수 없으므로 DB와 API 호환성을 별도로 확인합니다.
+
 ### 4. 실행
 
 로컬에서는 DB만 Docker로 실행합니다. DB 이름은 `DB_USERNAME`과 같아야 합니다.

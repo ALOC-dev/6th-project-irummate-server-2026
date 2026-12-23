@@ -89,9 +89,8 @@ class CertificationAccessTest {
     @Test
     void validApprovalStillRequiresOpenPeriod() {
         when(records.existsApprovedCertification(1L, "2030-2", now)).thenReturn(true);
-        LocalDate today = now.toLocalDate();
-        when(periods.getRequired()).thenReturn(new MatchingPeriod(today, today.plusDays(1), today.plusDays(2)),
-                new MatchingPeriod(today, today, today));
+        when(periods.getRequired()).thenReturn(new MatchingPeriod(now.minusHours(1), now.plusMinutes(1), now.plusHours(2)),
+                new MatchingPeriod(now.minusHours(1), now, now.plusMinutes(1)));
         MatchingController api = context.getBean(MatchingController.class);
         assertThatThrownBy(() -> api.match(1L)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
