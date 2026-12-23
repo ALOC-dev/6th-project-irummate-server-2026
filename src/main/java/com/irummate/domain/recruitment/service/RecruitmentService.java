@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -52,7 +53,7 @@ public class RecruitmentService {
 
 
     @Transactional(readOnly = true)
-    public RecruitmentDetailResponseDto getRecruitment(Long userId, Long recruitmentId) {
+    public RecruitmentDetailResponseDto getRecruitment(Long userId, UUID recruitmentId) {
         // 공개 범위를 적용하고 내 참여 상태, 즐겨찾기, 차단 여부를 한 번에 조회한다.
         var row = recruitmentsRepository.findVisibleDetail(userId, recruitmentId, RecruitmentVisibility.VISIBLE)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
@@ -78,7 +79,7 @@ public class RecruitmentService {
             RecruitmentSort sort,
             LocalDateTime cursorCreatedAt,
             LocalDateTime cursorDeadlineAt,
-            Long cursorId,
+            UUID cursorId,
             int size
     ){
         validateCursorRequest(sort, cursorCreatedAt, cursorDeadlineAt, cursorId, size);
@@ -180,13 +181,12 @@ public class RecruitmentService {
 
     // 정렬별 시각과 ID를 함께 전달. 정렬이 다른 커서를 섞으면 거부
     private void validateCursorRequest(RecruitmentSort sort, LocalDateTime cursorCreatedAt,
-                                       LocalDateTime cursorDeadlineAt, Long cursorId, int size) {
+                                       LocalDateTime cursorDeadlineAt, UUID cursorId, int size) {
         LocalDateTime cursorTime = sort == RecruitmentSort.CLOSING_SOON ? cursorDeadlineAt : cursorCreatedAt;
         if (sort == null || size < 1 || size > MAX_PAGE_SIZE
                 || (sort == RecruitmentSort.LATEST && cursorDeadlineAt != null)
                 || (sort == RecruitmentSort.CLOSING_SOON && cursorCreatedAt != null)
-                || (cursorTime == null) != (cursorId == null)
-                || (cursorId != null && cursorId <= 0)) {
+                || (cursorTime == null) != (cursorId == null)) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
     }
@@ -202,13 +202,13 @@ public class RecruitmentService {
     @Transactional
     public RecruitmentDetailResponseDto updateRecruitment(
             Long userId,
-            Long recruitmentId,
+            UUID recruitmentId,
             RecruitmentUpdateRequestDto request
     ){
         applyLockTimeout();
 
         // 게시글 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()-> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
 
@@ -248,7 +248,7 @@ public class RecruitmentService {
         );
         boolean activityAtChanged = !previousActivityAt.equals(recruitment.getActivityAt());
         if (activityAtChanged) {
-            recruitmentChatRooms.reschedule(recruitmentId, recruitment.getActivityAt());
+            recruitmentChatRooms.reschedule(recruitment.getId(), recruitment.getActivityAt());
         }
 
         recruitmentsRepository.flush();
@@ -264,7 +264,7 @@ public class RecruitmentService {
                 recruitment,
                 RecruitmentParticipationView.MINE,
                 null,
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitment.getId()),
                 now,
                 hashIdsUtils.encode(recruitment.getAuthor().getId())
                 );
@@ -274,12 +274,12 @@ public class RecruitmentService {
     @Transactional
     public RecruitmentDetailResponseDto closeRecruitment(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
         applyLockTimeout();
 
         // 게시글 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()-> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
 
@@ -312,7 +312,7 @@ public class RecruitmentService {
                 recruitment,
                 RecruitmentParticipationView.MINE,
                 null,
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitment.getId()),
                 now,
                 hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
@@ -323,12 +323,12 @@ public class RecruitmentService {
     @Transactional
     public RecruitmentDetailResponseDto reopenRecruitment(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
         applyLockTimeout();
 
         // recruitment 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
         // 게시글이 숨김 처리되어 있으면 거부
@@ -355,7 +355,7 @@ public class RecruitmentService {
                 recruitment,
                 RecruitmentParticipationView.MINE,
                 null,
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitment.getId()),
                 now,
                 hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
@@ -366,13 +366,13 @@ public class RecruitmentService {
     @Transactional
     public RecruitmentDetailResponseDto cancelRecruitment(
             Long userId,
-            Long recruitmentId,
+            UUID recruitmentId,
             RecruitmentCancelRequestDto request
     ){
         applyLockTimeout();
 
         // 게시글 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
 
@@ -392,7 +392,7 @@ public class RecruitmentService {
 
         // 취소
         recruitment.cancel(request.getCancelReason(), now);
-        recruitmentChatRooms.close(recruitmentId);
+        recruitmentChatRooms.close(recruitment.getId());
 
         recruitmentsRepository.flush();
         recruitmentNotifications.cancelled(recruitment);
@@ -401,7 +401,7 @@ public class RecruitmentService {
                 recruitment,
                 RecruitmentParticipationView.MINE,
                 null,
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitment.getId()),
                 now,
                 hashIdsUtils.encode(recruitment.getAuthor().getId())
         );
@@ -410,12 +410,12 @@ public class RecruitmentService {
     @Transactional
     public RecruitmentDetailResponseDto endRecruitment(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
         applyLockTimeout();
 
         // 게시글 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
 
@@ -444,7 +444,7 @@ public class RecruitmentService {
                 recruitment,
                 RecruitmentParticipationView.MINE,
                 null,
-                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitmentId),
+                recruitmentBookmarksRepository.existsByUser_IdAndRecruitment_Id(userId, recruitment.getId()),
                 now,
                 hashIdsUtils.encode(recruitment.getAuthor().getId())
         );

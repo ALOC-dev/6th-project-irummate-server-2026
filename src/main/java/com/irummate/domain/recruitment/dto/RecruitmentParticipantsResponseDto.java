@@ -6,12 +6,13 @@ import lombok.Getter;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 
 @Getter
 @Builder
 public class RecruitmentParticipantsResponseDto {
 
-    private final Long recruitmentId;
+    private final UUID recruitmentId;
 
     // 작성자를 포함한 현재 인원과 정원
     private final Integer nowParticipants;

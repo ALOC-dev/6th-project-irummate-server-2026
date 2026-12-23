@@ -92,6 +92,9 @@ public class SecurityConfig {
 
                 // API별 통행 지정
                 .authorizeHttpRequests(auth -> auth
+                        // 내부에서 두 상태만 확인할 수 있고 나머지 관리 경로는 차단한다.
+                        .requestMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").denyAll()
                         .requestMatchers(HttpMethod.GET, "/api/notices").permitAll()
                         // 아래에 적힌 주소들은 로그인 없이 누구나 '무사 통과(permitAll)'할 수 있도록 열어둠
                         .requestMatchers(

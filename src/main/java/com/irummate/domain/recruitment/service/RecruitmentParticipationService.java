@@ -24,6 +24,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -54,7 +55,7 @@ public class RecruitmentParticipationService {
     @Transactional
     public void joinRecruitment(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
         applyLockTimeout();
 
@@ -64,7 +65,7 @@ public class RecruitmentParticipationService {
 
 
         // Recruitment 존재 여부를 확인
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
         // 잠금 대기 중 마감될 수 있으므로 잠금 획득 후 현재 시간 확인
@@ -85,7 +86,7 @@ public class RecruitmentParticipationService {
 
         // 2. 이전 recruitment 참여 여부를 확인
         boolean participatedBefore = recruitmentParticipantsRepository
-                .existsByRecruitment_IdAndUser_Id(recruitmentId, userId);
+                .existsByRecruitment_IdAndUser_Id(recruitment.getId(), userId);
 
         // 참여한 적이 있으면 예외처리
         // 나갔거나 참여 중이면 재참여/입장 거절
@@ -121,7 +122,7 @@ public class RecruitmentParticipationService {
 
         // 참여 기록 저장
         recruitmentParticipantsRepository.save(participant);
-        recruitmentChatRooms.join(recruitmentId, user, now);
+        recruitmentChatRooms.join(recruitment.getId(), user, now);
         recruitmentNotifications.participantJoined(recruitment, userId, recruitment.getStatus() == RecruitmentStatus.CLOSED);
     }
 
@@ -129,12 +130,12 @@ public class RecruitmentParticipationService {
     @Transactional
     public RecruitmentLeaveResponseDto leaveRecruitment(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
         applyLockTimeout();
 
         // recruitment 잠금
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
 
@@ -145,7 +146,7 @@ public class RecruitmentParticipationService {
 
         // 참여 이력 확인
         RecruitmentParticipants participant = recruitmentParticipantsRepository
-                .findByRecruitment_IdAndUser_Id(recruitmentId, userId)
+                .findByRecruitment_IdAndUser_Id(recruitment.getId(), userId)
                 .orElseThrow(()-> new BusinessException(ErrorCode.RECRUITMENT_PARTICIPANT_NOT_FOUND));
 
 
@@ -167,7 +168,7 @@ public class RecruitmentParticipationService {
             throw new BusinessException(ErrorCode.INVALID_RECRUITMENT_STATUS_TRANSITION);
         }
         participant.leave(now);
-        recruitmentChatRooms.leave(recruitmentId, userId, now);
+        recruitmentChatRooms.leave(recruitment.getId(), userId, now);
 
 
         // 게시글 참여자 수 감소
@@ -231,7 +232,7 @@ public class RecruitmentParticipationService {
                     // 차단한 작성자의 공개 글은 제목을 남겨 참여 이력을 알아보고 나갈 수 있게 한다.
                     if (hidden || blockedAuthorIds.contains(authorId)) {
                         return RecruitmentResponseDto.builder()
-                                .recruitmentId(recruitment.getId())
+                                .recruitmentId(recruitment.getPublicId())
                                 .title(hidden ? "숨겨진 게시글입니다." : recruitment.getTitle())
                                 .authorNickname(hidden ? null : "차단한 사용자")
                                 .visibility(recruitment.getVisibility())
@@ -258,13 +259,13 @@ public class RecruitmentParticipationService {
     @Transactional
     public RecruitmentParticipantRemoveResponseDto removeParticipant(
             Long userId,
-            Long recruitmentId,
+            UUID recruitmentId,
             RecruitmentParticipantRemoveRequestDto request
     ){
         applyLockTimeout();
         
         // 게시글 조회
-        Recruitments recruitment = recruitmentsRepository.findByIdForUpdate(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
         // 게시글이 숨김 처리되어 있으면 거부
@@ -290,7 +291,7 @@ public class RecruitmentParticipationService {
 
         // 제외할 User의 참여 정보를 검색
         RecruitmentParticipants participant = recruitmentParticipantsRepository
-                .findByRecruitment_IdAndUser_Id(recruitmentId, targetUserId)
+                .findByRecruitment_IdAndUser_Id(recruitment.getId(), targetUserId)
                 .orElseThrow(()->new BusinessException(ErrorCode.RECRUITMENT_PARTICIPANT_NOT_FOUND));
 
 
@@ -302,7 +303,7 @@ public class RecruitmentParticipationService {
 
         // 사용자 참여 취소
         participant.remove(request.getRemovalReason(), now);
-        recruitmentChatRooms.leave(recruitmentId, targetUserId, now);
+        recruitmentChatRooms.leave(recruitment.getId(), targetUserId, now);
 
 
         // 게시글 참여 인원 감소
@@ -319,10 +320,10 @@ public class RecruitmentParticipationService {
     @Transactional(readOnly = true)
     public RecruitmentParticipantsResponseDto getRecruitmentParticipants(
             Long userId,
-            Long recruitmentId
+            UUID recruitmentId
     ){
 
-        Recruitments recruitment = recruitmentsRepository.findById(recruitmentId)
+        Recruitments recruitment = recruitmentsRepository.findByPublicId(recruitmentId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
 
         // 상세 조회와 같은 기준으로 내가 차단한 작성자의 참여자 목록도 가린다.
@@ -333,7 +334,7 @@ public class RecruitmentParticipationService {
         }
 
         List<RecruitmentParticipantsResponseDto.Participant> participants = recruitmentParticipantsRepository
-                .findParticipantRows(recruitmentId, RecruitmentParticipantStatus.JOINED)
+                .findParticipantRows(recruitment.getId(), RecruitmentParticipantStatus.JOINED)
                 .stream()
                 .map(row -> RecruitmentParticipantsResponseDto.Participant.builder()
                         .userId(hashIdsUtils.encode(row.getUserId()))
@@ -347,7 +348,7 @@ public class RecruitmentParticipationService {
                 .toList();
 
         return RecruitmentParticipantsResponseDto.builder()
-                .recruitmentId(recruitment.getId())
+                .recruitmentId(recruitment.getPublicId())
                 .nowParticipants(recruitment.getNowParticipants())
                 .maxParticipants(recruitment.getMaxParticipants())
                 .participants(participants)

@@ -28,6 +28,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Optional;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -106,13 +107,13 @@ class RecruitmentScheduleServiceTest {
         EntityManager em = mock(EntityManager.class);
         when(em.createNativeQuery("SET LOCAL lock_timeout = '1500ms'")).thenReturn(mock(Query.class));
         ReflectionTestUtils.setField(service, "entityManager", em);
-        Recruitments recruitment = Recruitments.builder().id(11L).author(author()).title("모집글")
+        Recruitments recruitment = Recruitments.builder().id(11L).publicId(postUuid(11)).author(author()).title("모집글")
                 .category(RecruitmentCategory.MEAL).status(RecruitmentStatus.OPEN).visibility(RecruitmentVisibility.VISIBLE)
                 .activityAt(now.plusDays(1)).deadlineAt(now.plusDays(1).minusMinutes(30))
                 .activityReminded(true).nowParticipants(1).maxParticipants(3).build();
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
 
-        var response = service.updateRecruitment(1L, 11L,
+        var response = service.updateRecruitment(1L, postUuid(11),
                 RecruitmentUpdateRequestDto.builder().activityAt(now.plusHours(2)).build());
 
         assertEquals(now.plusHours(2), response.getActivityAt());
@@ -121,7 +122,7 @@ class RecruitmentScheduleServiceTest {
         verify(recruitments).flush();
         verify(recruitmentNotifications).activityDetailsChanged(recruitment);
 
-        service.updateRecruitment(1L, 11L,
+        service.updateRecruitment(1L, postUuid(11),
                 RecruitmentUpdateRequestDto.builder().title("새 제목").build());
         verifyNoMoreInteractions(recruitmentNotifications);
     }

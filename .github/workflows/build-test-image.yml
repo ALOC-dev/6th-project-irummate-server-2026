@@ -2,8 +2,7 @@ name: Test CI/CD
 
 on:
   push:
-    branches:
-      - test
+    branches: [test]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +12,7 @@ permissions:
 
 concurrency:
   group: test-cicd
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/aloc-dev/irummate-server
@@ -21,11 +20,16 @@ env:
 
 jobs:
   build-and-deploy:
+    if: github.ref == 'refs/heads/test'
     runs-on: ubuntu-latest
+    timeout-minutes: 50
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Verify deployment script
+        run: python3 -B -m unittest discover -s .github/scripts/tests -v
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -52,19 +56,6 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Deploy to test EC2
-        run: |
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "${{ vars.TEST_EC2_INSTANCE_ID }}" \
-            --document-name "AWS-RunShellScript" \
-            --comment "Deploy test ${{ github.sha }}" \
-            --parameters '{"commands":[
-              "sudo -u ubuntu flock -w 30 /home/ubuntu/.irummate-test-deploy.lock bash -c \"cd /home/ubuntu/irummate-server && git switch test && git pull --ff-only origin test && bash .github/scripts/deploy-test.sh\""
-            ]}' \
-            --query "Command.CommandId" \
-            --output text)
-
-          echo "Command ID: $COMMAND_ID"
-
-          aws ssm wait command-executed \
-            --command-id "$COMMAND_ID" \
-            --instance-id "${{ vars.TEST_EC2_INSTANCE_ID }}"
+        env:
+          DEPLOY_INSTANCE_ID: ${{ vars.TEST_EC2_INSTANCE_ID }}
+        run: python3 .github/scripts/deploy-ssm.py test

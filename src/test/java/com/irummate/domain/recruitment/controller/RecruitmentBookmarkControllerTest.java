@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 import java.time.LocalDateTime;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -45,23 +46,30 @@ class RecruitmentBookmarkControllerTest {
 
     @Test
     void addAndRemoveUseAuthenticatedUserAndReturnSuccess() throws Exception {
-        mvc.perform(put("/api/recruitments/11/bookmark"))
+        mvc.perform(put("/api/recruitments/" + postUuid(11) + "/bookmark"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("즐겨찾기를 등록했습니다."));
-        mvc.perform(delete("/api/recruitments/11/bookmark"))
+        mvc.perform(delete("/api/recruitments/" + postUuid(11) + "/bookmark"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("즐겨찾기를 해제했습니다."));
 
-        verify(service).addBookmark(2L, 11L);
-        verify(service).removeBookmark(2L, 11L);
+        verify(service).addBookmark(2L, postUuid(11));
+        verify(service).removeBookmark(2L, postUuid(11));
+    }
+
+    @Test
+    void numericRecruitmentIdIsRejectedBeforeLookup() throws Exception {
+        mvc.perform(put("/api/recruitments/11/bookmark"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
     }
 
     @Test
     void hiddenPostRegistrationReturnsNotFound() throws Exception {
         doThrow(new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND))
-                .when(service).addBookmark(2L, 11L);
+                .when(service).addBookmark(2L, postUuid(11));
 
-        mvc.perform(put("/api/recruitments/11/bookmark"))
+        mvc.perform(put("/api/recruitments/" + postUuid(11) + "/bookmark"))
                 .andExpect(status().isNotFound());
     }
 
@@ -69,13 +77,13 @@ class RecruitmentBookmarkControllerTest {
     void listReturnsItemsAndBookmarkCursorWithDefaultSize() throws Exception {
         LocalDateTime time = LocalDateTime.of(2026, 11, 16, 10, 0, 0, 123456000);
         when(service.getMyBookmarks(2L, null, null, 10)).thenReturn(RecruitmentBookmarkListResponseDto.builder()
-                .items(List.of(RecruitmentResponseDto.builder().recruitmentId(11L).title("모집글").bookmarked(true).build()))
+                .items(List.of(RecruitmentResponseDto.builder().recruitmentId(postUuid(11)).title("모집글").bookmarked(true).build()))
                 .hasNext(true).nextCursor(new RecruitmentBookmarkCursorDto(time, 80L)).build());
 
         mvc.perform(get("/api/recruitments/bookmarks/me"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.size").value(1))
-                .andExpect(jsonPath("$.data.items[0].recruitmentId").value(11))
+                .andExpect(jsonPath("$.data.items[0].recruitmentId").value(postUuid(11).toString()))
                 .andExpect(jsonPath("$.data.items[0].bookmarked").value(true))
                 .andExpect(jsonPath("$.data.hasNext").value(true))
                 .andExpect(jsonPath("$.data.nextCursor.bookmarkedAt").value(time.toString()))

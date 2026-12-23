@@ -342,7 +342,7 @@ class IrummateApplicationTests {
         var rooms = chatService.getChatRooms(second.getId()).getRooms();
         assertThat(rooms).hasSize(2);
         var groupItem = rooms.stream().filter(room -> room.getType() == ChatRoomType.RECRUITMENT).findFirst().orElseThrow();
-        assertThat(groupItem.getRecruitment().recruitmentId()).isEqualTo(groupRoom.getRecruitment().getId());
+        assertThat(groupItem.getRecruitment().recruitmentId()).isNotNull().isEqualTo(groupRoom.getRecruitment().getPublicId());
         assertThat(groupItem.getRecruitment().participantCount()).isEqualTo(3);
         assertThat(groupItem.getUnreadCount()).isZero();
         assertThat(chatService.getTotalUnreadCountValue(second.getId())).isEqualTo(1);

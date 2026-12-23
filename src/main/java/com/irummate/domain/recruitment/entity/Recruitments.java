@@ -11,6 +11,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @EntityListeners(AuditingEntityListener.class)
@@ -18,8 +19,8 @@ import java.time.LocalDateTime;
 @Table(
         name = "recruitments",
         indexes = {@Index(
-                name = "idx_recruitments_visibility_created_at_id",
-                columnList = "visibility, created_at DESC, id DESC"
+                name = "idx_recruitments_visibility_created_at_public_id",
+                columnList = "visibility, created_at DESC, public_id DESC"
         ), @Index(
                 name = "idx_recruitments_activity_reminder",
                 columnList = "visibility, activity_reminded, activity_at, id"
@@ -33,6 +34,12 @@ public class Recruitments {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    // 외부에 공개하는 모집글 식별자
+    @Builder.Default
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "public_id", nullable = false, unique = true, updatable = false)
+    private UUID publicId = UUID.randomUUID();
 
     // 게시글 저자
     @ManyToOne(fetch = FetchType.LAZY)

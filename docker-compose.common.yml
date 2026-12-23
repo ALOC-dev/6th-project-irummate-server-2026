@@ -1,0 +1,70 @@
+# 서버 공통 설정. docker-compose.test.yml 또는 docker-compose.prod.yml에서 상속한다.
+services:
+  app:
+    restart: unless-stopped
+    stop_grace_period: 35s
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      TZ: Asia/Seoul
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+
+      CLOUD_AWS_S3_BUCKET: ${CLOUD_AWS_S3_BUCKET:?CLOUD_AWS_S3_BUCKET is required}
+      CLOUD_AWS_REGION: ${CLOUD_AWS_REGION:-ap-northeast-2}
+
+      KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID:?KAKAO_CLIENT_ID is required}
+      KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET:?KAKAO_CLIENT_SECRET is required}
+      KAKAO_REDIRECT_URI: ${KAKAO_REDIRECT_URI:?KAKAO_REDIRECT_URI is required}
+      KAKAO_ADMIN_KEY: ${KAKAO_ADMIN_KEY:?KAKAO_ADMIN_KEY is required}
+
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ACCESS_TOKEN_EXPIRATION: ${JWT_ACCESS_TOKEN_EXPIRATION:-900000}
+      JWT_REFRESH_TOKEN_EXPIRATION: ${JWT_REFRESH_TOKEN_EXPIRATION:-1209600000}
+      HASHIDS_SALT: ${HASHIDS_SALT:?HASHIDS_SALT is required}
+      HASHIDS_MIN_LENGTH: ${HASHIDS_MIN_LENGTH:-8}
+
+      NOTICE_INGEST_KEY: ${NOTICE_INGEST_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required}
+
+      # 지정하지 않은 항목은 application.properties의 기본값을 사용한다.
+      OPENAI_FAQ_SELECTOR_MODEL:
+      OPENAI_FAQ_ANSWER_MODEL:
+      OPENAI_CALENDAR_EXTRACTION_MODEL:
+      CALENDAR_EXTRACTION_ENABLED:
+      CALENDAR_EXTRACTION_RECOVERY_INTERVAL_MS:
+
+      NOTIFICATION_PUSH_ENABLED: ${NOTIFICATION_PUSH_ENABLED:-false}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/run/secrets/firebase.json}
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./certbot-www:/var/www/certbot:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      - app
+    command: >-
+      /bin/sh -c "while :; do sleep 6h & wait $${!}; nginx -s reload; done
+      & nginx -g 'daemon off;'"
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot
+    logging: *logging
+    restart: unless-stopped
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt
+      - ./certbot-www:/var/www/certbot
+    entrypoint: >-
+      /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot
+      -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"

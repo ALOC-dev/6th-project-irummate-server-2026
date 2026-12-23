@@ -109,7 +109,7 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
                     WHEN lowUser.id = :userId THEN mr.userHighStatus
                     ELSE mr.userLowStatus
                 END,
-                recruitment.id,
+                recruitment.publicId,
                 recruitment.title,
                 recruitment.category,
                 recruitment.nowParticipants,

@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -52,28 +53,28 @@ class RecruitmentParticipantsControllerTest {
 
     @Test
     void participantsEndpointReturnsPublicIdentityAndViewerFlag() throws Exception {
-        when(service.getRecruitmentParticipants(2L, 11L)).thenReturn(RecruitmentParticipantsResponseDto.builder()
-                .recruitmentId(11L).nowParticipants(2).maxParticipants(3)
+        when(service.getRecruitmentParticipants(2L, postUuid(11))).thenReturn(RecruitmentParticipantsResponseDto.builder()
+                .recruitmentId(postUuid(11)).nowParticipants(2).maxParticipants(3)
                 .participants(List.of(RecruitmentParticipantsResponseDto.Participant.builder()
                         .userId(publicId).nickname("참여자").role(RecruitmentParticipantRole.MEMBER).me(false).build()))
                 .build());
 
-        mvc.perform(get("/api/recruitments/11/participants"))
+        mvc.perform(get("/api/recruitments/" + postUuid(11) + "/participants"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.recruitmentId").value(11))
+                .andExpect(jsonPath("$.data.recruitmentId").value(postUuid(11).toString()))
                 .andExpect(jsonPath("$.data.participants[0].userId").value(publicId))
                 .andExpect(jsonPath("$.data.participants[0].role").value("MEMBER"))
                 .andExpect(jsonPath("$.data.participants[0].me").value(false));
-        verify(service).getRecruitmentParticipants(2L, 11L);
+        verify(service).getRecruitmentParticipants(2L, postUuid(11));
     }
 
     @Test
     void removalRequestAndResponseUsePublicTargetId() throws Exception {
-        when(service.removeParticipant(eq(2L), eq(11L), any())).thenReturn(RecruitmentParticipantRemoveResponseDto.builder()
-                .recruitmentId(11L).targetUserId(publicId).participantStatus(RecruitmentParticipantStatus.REMOVED)
+        when(service.removeParticipant(eq(2L), eq(postUuid(11)), any())).thenReturn(RecruitmentParticipantRemoveResponseDto.builder()
+                .recruitmentId(postUuid(11)).targetUserId(publicId).participantStatus(RecruitmentParticipantStatus.REMOVED)
                 .removalReason("제외 사유").nowParticipants(2).maxParticipants(3).status(RecruitmentStatus.OPEN).build());
 
-        mvc.perform(post("/api/recruitments/11/participants/remove")
+        mvc.perform(post("/api/recruitments/" + postUuid(11) + "/participants/remove")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetUserId\":\"" + publicId + "\",\"removalReason\":\"제외 사유\"}"))
                 .andExpect(status().isOk())
@@ -82,7 +83,7 @@ class RecruitmentParticipantsControllerTest {
                 .andExpect(jsonPath("$.data.status").value("OPEN"));
         ArgumentCaptor<RecruitmentParticipantRemoveRequestDto> request =
                 ArgumentCaptor.forClass(RecruitmentParticipantRemoveRequestDto.class);
-        verify(service).removeParticipant(eq(2L), eq(11L), request.capture());
+        verify(service).removeParticipant(eq(2L), eq(postUuid(11)), request.capture());
         assertEquals(publicId, request.getValue().getTargetUserId());
         assertEquals("제외 사유", request.getValue().getRemovalReason());
     }
@@ -92,7 +93,7 @@ class RecruitmentParticipantsControllerTest {
     @ValueSource(strings = {"   "})
     void emptyPublicIdIsRejectedBeforeService(String id) throws Exception {
         String jsonId = id == null ? "null" : "\"" + id + "\"";
-        mvc.perform(post("/api/recruitments/11/participants/remove")
+        mvc.perform(post("/api/recruitments/" + postUuid(11) + "/participants/remove")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetUserId\":" + jsonId + ",\"removalReason\":\"제외 사유\"}"))
                 .andExpect(status().isBadRequest());
@@ -101,7 +102,7 @@ class RecruitmentParticipantsControllerTest {
 
     @Test
     void emptyRemovalReasonIsRejectedBeforeService() throws Exception {
-        mvc.perform(post("/api/recruitments/11/participants/remove")
+        mvc.perform(post("/api/recruitments/" + postUuid(11) + "/participants/remove")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetUserId\":\"" + publicId + "\",\"removalReason\":\"   \"}"))
                 .andExpect(status().isBadRequest());

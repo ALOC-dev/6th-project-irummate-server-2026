@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.stream.IntStream;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -48,10 +49,10 @@ class RecruitmentCursorPaginationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true,false,1", "false,true,1", "true,true,0", "true,true,-1"})
-    void incompleteOrNonPositiveCursorFailsBeforeQuery(boolean hasTime, boolean hasId, long id) {
+    @CsvSource({"true,false", "false,true"})
+    void incompleteCursorFailsBeforeQuery(boolean hasTime, boolean hasId) {
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.getRecruitments(2L, null, RecruitmentSort.LATEST, hasTime ? now : null, null, hasId ? id : null, 10));
+                () -> service.getRecruitments(2L, null, RecruitmentSort.LATEST, hasTime ? now : null, null, hasId ? postUuid(1) : null, 10));
         assertEquals(ErrorCode.INVALID_INPUT, error.getErrorCode());
         verifyNoInteractions(repository, participants, users);
     }
@@ -69,9 +70,9 @@ class RecruitmentCursorPaginationTest {
         assertEquals(Math.min(2, resultCount), response.getItems().size());
         assertEquals(resultCount > 2, response.isHasNext());
         if (resultCount > 2) {
-            assertEquals(299L, response.getNextCursor().getId());
+            assertEquals(postUuid(299), response.getNextCursor().getId());
             assertEquals(now.minusSeconds(1), response.getNextCursor().getCreatedAt());
-            assertEquals(299L, response.getItems().getLast().getRecruitmentId());
+            assertEquals(postUuid(299), response.getItems().getLast().getRecruitmentId());
         } else {
             assertNull(response.getNextCursor());
         }
@@ -82,21 +83,21 @@ class RecruitmentCursorPaginationTest {
     @Test
     void forwardsCursorAndCategoryWithoutAnOffsetAndAcceptsMaximumSize() {
         when(repository.findRecruitmentList(2L, RecruitmentCategory.MEAL, RecruitmentVisibility.VISIBLE,
-                now, 42L, PageRequest.of(0, 51))).thenReturn(List.of());
+                now, postUuid(42), PageRequest.of(0, 51))).thenReturn(List.of());
 
-        var response = service.getRecruitments(2L, RecruitmentCategory.MEAL, RecruitmentSort.LATEST, now, null, 42L, 50);
+        var response = service.getRecruitments(2L, RecruitmentCategory.MEAL, RecruitmentSort.LATEST, now, null, postUuid(42), 50);
 
         assertTrue(response.getItems().isEmpty());
         assertFalse(response.isHasNext());
         assertNull(response.getNextCursor());
         verify(repository).findRecruitmentList(2L, RecruitmentCategory.MEAL, RecruitmentVisibility.VISIBLE,
-                now, 42L, PageRequest.of(0, 51));
+                now, postUuid(42), PageRequest.of(0, 51));
     }
 
     private RecruitmentsRepository.RecruitmentListRow row(Long id, LocalDateTime createdAt) {
         Users author = Users.builder().nickname("작성자").build();
         ReflectionTestUtils.setField(author, "id", 1L);
-        Recruitments recruitment = Recruitments.builder().author(author).title("모집글")
+        Recruitments recruitment = Recruitments.builder().publicId(postUuid(id)).author(author).title("모집글")
                 .category(RecruitmentCategory.MEAL).status(RecruitmentStatus.OPEN)
                 .visibility(RecruitmentVisibility.VISIBLE).nowParticipants(1).maxParticipants(3)
                 .createdAt(createdAt).deadlineAt(now.plusDays(1)).activityAt(now.plusDays(2)).build();

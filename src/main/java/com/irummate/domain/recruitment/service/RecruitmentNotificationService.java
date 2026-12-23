@@ -69,8 +69,12 @@ public class RecruitmentNotificationService {
     // 호출한 모집 트랜잭션에서 알림함과 개별 기기 발송 작업을 함께 저장
     private void publish(Recruitments recruitment, String type, String eventId, String title,
                          List<Long> recipients, OffsetDateTime pushExpiresAt) {
-        String targetId = recruitment.getId().toString();
-        String sourceId = eventId == null ? targetId : targetId + ":" + eventId;
+        String targetId = recruitment.getPublicId().toString();
+        // 기존 알림과 같은 중복 방지 키를 유지한다.
+        String sourceId = recruitment.getId().toString();
+        if (eventId != null) {
+            sourceId += ":" + eventId;
+        }
         var event = new NotificationEvent(NotificationCategory.RECRUITMENT, type, sourceId, title,
                 recruitment.getTitle(), "RECRUITMENT", targetId, pushExpiresAt);
         notifications.publish(event, recipients);

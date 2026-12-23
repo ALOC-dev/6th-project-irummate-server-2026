@@ -1,10 +1,17 @@
-.git
-.gradle
-.idea
-.vscode
-build
-out
-bin
-*.iml
-.env
-secrets/
+# 빌드에 필요한 Wrapper, Gradle 설정, 애플리케이션 소스만 전달한다.
+**
+!gradlew
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!build.gradle
+!settings.gradle
+!src/main/**
+
+# 소스 디렉터리에 실수로 복사한 로컬 설정과 인증 파일도 제외한다.
+**/.env*
+**/secrets*/
+**/*.pem
+**/*.p8
+**/*.key
+**/firebase*.json
+**/*-firebase-adminsdk-*.json

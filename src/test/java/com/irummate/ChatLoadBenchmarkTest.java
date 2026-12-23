@@ -159,12 +159,12 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
     }
 
     private long recruitmentRoom(long first, int size, LocalDateTime now) {
-        long recruitment = recruitmentService.createRecruitment(first, RecruitmentCreateRequestDto.builder()
+        var recruitment = recruitmentService.createRecruitment(first, RecruitmentCreateRequestDto.builder()
                 .category(RecruitmentCategory.MEAL).title("load room").place("campus")
                 .activityAt(now.plusDays(1)).maxParticipants(size - 1).build()).getRecruitmentId();
         for (long id = first + 1; id < first + size; id++) {
             participation.joinRecruitment(id, recruitment);
         }
-        return jdbc.queryForObject("SELECT id FROM chat_rooms WHERE recruitment_id = ?", Long.class, recruitment);
+        return jdbc.queryForObject("SELECT id FROM chat_rooms WHERE recruitment_id = (SELECT id FROM recruitments WHERE public_id = ?)", Long.class, recruitment);
     }
 }

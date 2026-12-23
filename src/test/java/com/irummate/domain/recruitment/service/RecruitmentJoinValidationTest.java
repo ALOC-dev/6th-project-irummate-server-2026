@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Optional;
 
+import static com.irummate.domain.recruitment.RecruitmentTestIds.postUuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -68,10 +69,10 @@ class RecruitmentJoinValidationTest {
         ReflectionTestUtils.setField(recruitment, "visibility", visibility);
         ReflectionTestUtils.setField(recruitment, "status", status);
         ReflectionTestUtils.setField(recruitment, "deadlineAt", expired ? now.minusDays(1) : now.plusDays(1));
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
         when(participants.existsByRecruitment_IdAndUser_Id(11L, 2L)).thenReturn(history);
 
-        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, 11L));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, postUuid(11)));
 
         assertEquals(expected, error.getErrorCode());
         assertEquals(full ? 3 : 1, recruitment.getNowParticipants());
@@ -86,14 +87,14 @@ class RecruitmentJoinValidationTest {
     @ValueSource(ints = {1, 2})
     void successfulJoinKeepsQueryOrderAndFullClosure(int initialCount) {
         Recruitments recruitment = recruitment(user(1L), initialCount);
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
 
-        service.joinRecruitment(2L, 11L);
+        service.joinRecruitment(2L, postUuid(11));
 
         ArgumentCaptor<RecruitmentParticipants> saved = ArgumentCaptor.forClass(RecruitmentParticipants.class);
         var order = inOrder(users, recruitments, participants);
         order.verify(users).findById(2L);
-        order.verify(recruitments).findByIdForUpdate(11L);
+        order.verify(recruitments).findByPublicIdForUpdate(postUuid(11));
         order.verify(participants).existsByRecruitment_IdAndUser_Id(11L, 2L);
         order.verify(participants).save(saved.capture());
         assertSame(recruitment, saved.getValue().getRecruitment());
@@ -108,10 +109,10 @@ class RecruitmentJoinValidationTest {
     @Test
     void blockBetweenApplicantAndAuthorRejectsNewParticipationWithoutExposingReason() {
         Recruitments recruitment = recruitment(user(1L), 1);
-        when(recruitments.findByIdForUpdate(11L)).thenReturn(Optional.of(recruitment));
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenReturn(Optional.of(recruitment));
         when(userBlockService.isBlockedBetween(2L, 1L)).thenReturn(true);
 
-        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, 11L));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, postUuid(11)));
 
         assertEquals(ErrorCode.FORBIDDEN, error.getErrorCode());
         assertEquals("현재 이 모집에 참여할 수 없어요.", error.getMessage());
@@ -122,13 +123,13 @@ class RecruitmentJoinValidationTest {
     @Test
     void deadlineIsCheckedUsingTimeAfterLockAcquisition() {
         Recruitments recruitment = recruitment(user(1L), 1);
-        when(recruitments.findByIdForUpdate(11L)).thenAnswer(invocation -> {
+        when(recruitments.findByPublicIdForUpdate(postUuid(11))).thenAnswer(invocation -> {
             // 락 획득 시점에 마감. 잠금 전에 계산한 과거 시각을 사용하면 참여가 허용될 수 있음
             ReflectionTestUtils.setField(recruitment, "deadlineAt", LocalDateTime.now(ZoneId.of("Asia/Seoul")));
             return Optional.of(recruitment);
         });
 
-        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, 11L));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.joinRecruitment(2L, postUuid(11)));
 
         assertEquals(ErrorCode.RECRUITMENT_DEADLINE_PASSED, error.getErrorCode());
         verify(participants, never()).save(any());
@@ -136,7 +137,7 @@ class RecruitmentJoinValidationTest {
     }
 
     private Recruitments recruitment(Users author, int count) {
-        return Recruitments.builder().author(author).category(RecruitmentCategory.MEAL)
+        return Recruitments.builder().id(11L).publicId(postUuid(11)).author(author).category(RecruitmentCategory.MEAL)
                 .visibility(RecruitmentVisibility.VISIBLE).status(RecruitmentStatus.OPEN)
                 .nowParticipants(count).maxParticipants(3)
                 .deadlineAt(now.plusDays(1)).activityAt(now.plusDays(2)).build();

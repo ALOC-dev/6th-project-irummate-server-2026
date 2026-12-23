@@ -17,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/recruitments")
@@ -42,7 +43,7 @@ public class RecruitmentParticipationController {
     @PostMapping("/{recruitmentId}/participants")
     public ResponseEntity<GlobalApiResponse<?>> joinRecruitment(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId
+            @PathVariable UUID recruitmentId
     ){
 
         recruitmentParticipationService.joinRecruitment(userId, recruitmentId);
@@ -66,7 +67,7 @@ public class RecruitmentParticipationController {
     @DeleteMapping("/{recruitmentId}/participants/me")
     public ResponseEntity<GlobalApiResponse<RecruitmentLeaveResponseDto>> leaveRecruitment(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId
+            @PathVariable UUID recruitmentId
     ) {
         RecruitmentLeaveResponseDto response = recruitmentParticipationService.leaveRecruitment(userId,recruitmentId);
 
@@ -113,7 +114,7 @@ public class RecruitmentParticipationController {
     @GetMapping("/{recruitmentId}/participants")
     public ResponseEntity<GlobalApiResponse<RecruitmentParticipantsResponseDto>> getRecruitmentParticipants(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId
+            @PathVariable UUID recruitmentId
     ) {
 
 
@@ -143,7 +144,7 @@ public class RecruitmentParticipationController {
     @PostMapping("/{recruitmentId}/participants/remove")
     public ResponseEntity<GlobalApiResponse<RecruitmentParticipantRemoveResponseDto>> removeParticipant(
             @AuthenticationPrincipal Long userId,
-            @PathVariable Long recruitmentId,
+            @PathVariable UUID recruitmentId,
             @Valid @RequestBody RecruitmentParticipantRemoveRequestDto request
     ) {
 

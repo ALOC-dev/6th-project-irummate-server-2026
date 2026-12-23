@@ -5,13 +5,14 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Getter
 @Builder
 public class RecruitmentDetailResponseDto {
 
     // 게시글 정보
-    private final Long recruitmentId;
+    private final UUID recruitmentId;
     private final String title;
     private final RecruitmentCategory category;
     private final RecruitmentStatus status;
@@ -85,7 +86,7 @@ public class RecruitmentDetailResponseDto {
                         >= recruitment.getMaxParticipants();
 
         return RecruitmentDetailResponseDto.builder()
-                .recruitmentId(recruitment.getId())
+                .recruitmentId(recruitment.getPublicId())
                 .title(recruitment.getTitle())
                 .category(recruitment.getCategory())
                 .status(recruitment.getStatus())

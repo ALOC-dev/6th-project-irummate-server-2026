@@ -6,6 +6,7 @@ import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 public record ChatRoomListItemDto(
         Long roomId,
@@ -17,7 +18,7 @@ public record ChatRoomListItemDto(
         LocalDateTime closeAt,
         MatchStatus myMatchStatus,
         MatchStatus partnerMatchStatus,
-        Long recruitmentId,
+        UUID recruitmentId,
         String recruitmentTitle,
         RecruitmentCategory recruitmentCategory,
         Integer participantCount,
