@@ -60,13 +60,13 @@ public class CalendarExtractionJobRepository {
 
     public Optional<PreviousResult> findPreviousResult(ClaimedJob job) {
         return jdbc.sql("""
-                SELECT status, result::text AS result FROM calendar_extraction_jobs
+                SELECT status, result::text AS result, last_error FROM calendar_extraction_jobs
                 WHERE notice_id = :noticeId AND body_version < :version
                   AND status IN ('COMPLETED', 'REVIEW_REQUIRED', 'REVIEWED')
                 ORDER BY body_version DESC LIMIT 1
                 """).param("noticeId", job.noticeId()).param("version", job.bodyVersion())
                 .query((row, index) -> new PreviousResult(
-                        Status.valueOf(row.getString("status")), row.getString("result"))).optional();
+                        Status.valueOf(row.getString("status")), row.getString("result"), row.getString("last_error"))).optional();
     }
 
     public List<ReviewRow> findReviews(long afterId) {
@@ -95,5 +95,5 @@ public class CalendarExtractionJobRepository {
     public record ReviewRow(long id, long noticeId, int bodyVersion, String title, String url,
                             String result, String reason) {}
 
-    public record PreviousResult(Status status, String result) {}
+    public record PreviousResult(Status status, String result, String reason) {}
 }
