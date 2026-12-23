@@ -206,6 +206,10 @@ public class UserDetailsService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "이미 탈퇴한 계정입니다.");
         }
 
+        if (user.getStatus() == UserStatus.BANNED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
+
         String oauthId = user.getOauthId();
         AuthProvider provider = user.getProvider();
         List<String> imageKeys = certificationRepository.findAllByUser_IdOrderByCreatedAtDesc(userPk)
@@ -265,7 +269,7 @@ public class UserDetailsService {
                     try {
                         appleCredentialService.revokePending(userPk);
                     } catch (Exception e) {
-                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk);
+                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk, e);
                     }
                 }
             }

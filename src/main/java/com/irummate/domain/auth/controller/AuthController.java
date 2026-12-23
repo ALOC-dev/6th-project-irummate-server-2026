@@ -29,9 +29,12 @@ import java.util.Set;
 public class AuthController {
 
     private static final Set<String> TRUSTED_ORIGINS = Set.of(
-            "https://irummate.com",
+            "http://localhost:5173",
             "https://www.irummate.com",
-            "http://localhost.com:5173"
+            "https://irummate.com",
+            "https://test.irummate.com",
+            "capacitor://localhost",
+            "https://localhost"
     );
 
     private final AuthService authService;

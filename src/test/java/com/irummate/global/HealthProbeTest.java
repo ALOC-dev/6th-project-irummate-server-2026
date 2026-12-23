@@ -6,6 +6,7 @@ import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.security.SecurityErrorResponseWriter;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -45,6 +46,7 @@ class HealthProbeTest {
     @MockitoBean UsersRepository users;
     @MockitoBean JwtTokenProvider tokens;
     @MockitoBean HashIdsUtils hashIds;
+    @MockitoBean AccessTokenAuthenticationService accessTokens;
 
     @Test
     void readinessChecksDatabaseWithoutExposingDetails() throws Exception {

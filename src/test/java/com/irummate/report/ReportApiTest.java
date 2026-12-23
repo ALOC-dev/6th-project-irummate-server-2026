@@ -20,6 +20,13 @@ import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.security.AccessTokenAuthenticationService;
+import com.irummate.domain.matching.service.MatchingPeriodProvider;
+import java.time.Instant;
+import java.util.UUID;
+import java.time.Clock;
+import java.time.ZoneId;
+import org.springframework.context.annotation.Bean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -57,13 +64,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ReportApiTest {
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAspectJAutoProxy
-    static class AopConfig { }
+    static class AopConfig {
+        @Bean Clock clock() { return Clock.system(ZoneId.of("Asia/Seoul")); }
+    }
 
     @Autowired MockMvc mvc;
     @Autowired JwtTokenProvider jwt;
     @Autowired HashIdsUtils hashIds;
     @Autowired JsonMapper json;
     @MockitoBean UsersRepository users;
+    @MockitoBean MatchingPeriodProvider matchingPeriodProvider;
+    @MockitoBean AccessTokenAuthenticationService accessTokens;
     @MockitoBean ReportRepository reports;
     @MockitoBean UserDetailsRepository details;
     @MockitoBean UserPreferencesRepository preferences;
@@ -95,8 +106,9 @@ class ReportApiTest {
     }
 
     private String token(Long id, UserRole role) {
-        return "Bearer " + jwt.createAccessToken(hashIds.encode(id), role.name(),
-                "a0000000-0000-0000-0000-000000000001");
+        String raw = jwt.createAccessToken(hashIds.encode(id), role.name(), "a0000000-0000-0000-0000-000000000001");
+        when(accessTokens.authenticate(raw)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(id, role, UUID.fromString("a0000000-0000-0000-0000-000000000001"), Instant.now().plusSeconds(60)));
+        return "Bearer " + raw;
     }
 
     private String validBody() {

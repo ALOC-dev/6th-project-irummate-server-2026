@@ -6,6 +6,7 @@ import com.irummate.global.config.AppleProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 @Service
 @RequiredArgsConstructor
@@ -32,7 +33,7 @@ public class AppleCredentialService {
         credentials.findById(userId).ifPresent(AppleCredential::requestRevocation);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void revokePending(Long userId) {
         credentials.findLocked(userId).filter(AppleCredential::isRevocationPending).ifPresent(credential -> {
             client.revoke(credential.getClientId(), cipher.decrypt(credential.getEncryptedRefreshToken()));

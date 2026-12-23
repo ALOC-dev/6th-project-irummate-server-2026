@@ -9,6 +9,7 @@ import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.security.SecurityErrorResponseWriter;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -51,6 +52,7 @@ class MatchingConfigControllerTest {
 
     @Autowired private MockMvc mvc;
     @MockitoBean private UsersRepository usersRepository;
+    @MockitoBean private AccessTokenAuthenticationService accessTokens;
     @MockitoBean private MatchingConfigService matchingConfigService;
 
     @ParameterizedTest
