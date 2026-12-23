@@ -350,7 +350,9 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | POST | `/match` | 매칭 후보 추천 (하루 1회) |
 | PATCH | `/requests` | 하트 전송 또는 거절 |
 | PATCH | `/requests/confirm` | 매칭 확정 |
-| GET | `/requests/{receiverId}/contact` | 확정된 상대 연락처 조회 |
+| GET | `/requests/{receiverId}/contact` | 매칭 기간 중 상호 확정된 정상 계정 간 연락처 조회 |
+
+최종 확정 후 상대방이 탈퇴해도 확정 이력은 유지됩니다. 매칭 현황은 `withdrawn: true`, `name: "탈퇴한 사용자"`, `matchStatus: "FINAL_CONFIRMED"`를 반환하며, 개인정보 필드는 `null`, `preferredAnswers`는 빈 배열입니다. 연락처 조회는 매칭 기간 종료, 어느 한쪽의 차단, 제재 또는 탈퇴 시 제한됩니다.
 
 ### 채팅 `/api/chat`
 

@@ -21,6 +21,7 @@ import com.irummate.domain.chat.entity.ChatRoomMember;
 import com.irummate.domain.chat.entity.ChatRoomType;
 import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.chatbot.init.DormitoryFaqSeeder;
+import com.irummate.domain.matching.dto.MatchCardStatus;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
@@ -797,6 +798,56 @@ class IrummateApplicationTests {
         MatchRequests confirmed = matchRepository.findById(pair.getId()).orElseThrow();
         assertThat(confirmed.isConfirmed()).isTrue();
         assertThat(confirmed.getCloseReason()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @Transactional
+    void withdrawingKeepsConfirmedMatchButRemovesPersonalDetailsAndClosesChat(boolean lowWithdraws) {
+        Long low = savePreferences("withdraw-confirmed-low", 1, 1, "FEMALE");
+        Long high = savePreferences("withdraw-confirmed-high", 1, 1, "FEMALE");
+        Long third = savePreferences("withdraw-unconfirmed", 1, 1, "FEMALE");
+        Long withdrawn = lowWithdraws ? low : high;
+        Long remaining = lowWithdraws ? high : low;
+        MatchRequests pair = persistHeartMatch(low, high);
+        pair.updateStatusOf(low, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(high, MatchStatus.FINAL_CONFIRMED);
+        pair.getUserLowPreferences().updateIsMatched();
+        pair.getUserHighPreferences().updateIsMatched();
+        MatchRequests unconfirmed = persistHeartMatch(withdrawn, third);
+        Long pairId = pair.getId();
+        Long unconfirmedId = unconfirmed.getId();
+        Long roomId = chatService.createChatRoomIfNotExists(pairId).getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        userDetailsService.withdraw(withdrawn);
+        entityManager.flush();
+        entityManager.clear();
+
+        MatchRequests confirmed = matchRepository.findById(pairId).orElseThrow();
+        assertThat(confirmed.isConfirmed()).isTrue();
+        assertThat(confirmed.getClosedAt()).isNull();
+        assertThat(lowWithdraws ? confirmed.getUserLowPreferences() : confirmed.getUserHighPreferences()).isNull();
+        assertThat(preferencesRepository.existsById(withdrawn)).isFalse();
+        assertThat(preferencesRepository.findById(remaining).orElseThrow().getIsMatched()).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM user_details WHERE user_id = ?",
+                Long.class, withdrawn)).isZero();
+        assertThat(matchRepository.findById(unconfirmedId).orElseThrow().getStatusOf(withdrawn)).isEqualTo(MatchStatus.CLOSED);
+        assertThat(entityManager.find(ChatRoom.class, roomId).isClosed()).isTrue();
+
+        assertThat(matchingService.getMatchingStatus(remaining)).singleElement().satisfies(card -> {
+            assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
+            assertThat(card.isWithdrawn()).isTrue();
+            assertThat(card.getName()).isEqualTo("탈퇴한 사용자");
+            assertThat(card.getUserId()).isEqualTo(hashIdsUtils.encode(withdrawn));
+            assertThat(card.getGender()).isNull();
+            assertThat(card.getPreferredAnswers()).isEmpty();
+        });
+        assertThat(matchingService.getMatchingStatus(third)).isEmpty();
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> matchingService.getConfirmedContact(remaining, withdrawn));
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
     }
 
     @Test

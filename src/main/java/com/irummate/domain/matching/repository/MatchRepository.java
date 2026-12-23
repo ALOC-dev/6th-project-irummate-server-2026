@@ -18,7 +18,14 @@ import com.irummate.domain.matching.entity.MatchRequests;
 @Repository
 public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
 
-    List<MatchRequests> findAllByUserLow_IdOrUserHigh_Id(Long userLowId, Long userHighId);
+    // 탈퇴 시 확정·거절 등과 순서를 맞춰 매칭 요청을 잠근 뒤 정리한다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT mr FROM MatchRequests mr
+            WHERE mr.userLow.id = :userId OR mr.userHigh.id = :userId
+            ORDER BY mr.id
+            """)
+    List<MatchRequests> findAllForWithdrawal(@Param("userId") Long userId);
 
     // 후보자를 추천하는 쿼리
     // MatchRequest의 상태를 recommended로 변경
@@ -406,19 +413,22 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     // (상대방이 거절한 것은 포함)
     // 현재 노출 가능한 MatchRequest와
     // 오늘 사용자에게 추천됐던 모든 MatchRequest를 조회
+    // 최종 확정된 탈퇴자는 상세 정보·설문이 삭제되어도 확정 이력만 조회한다.
     @Query("""
     SELECT DISTINCT mr
     FROM MatchRequests mr
     JOIN FETCH mr.userLow ul
-    JOIN FETCH ul.userDetails
-    JOIN FETCH ul.userPreferences
+    LEFT JOIN FETCH ul.userDetails lowDetails
+    LEFT JOIN FETCH ul.userPreferences lowPreferences
     JOIN FETCH mr.userHigh uh
-    JOIN FETCH uh.userDetails
-    JOIN FETCH uh.userPreferences
+    LEFT JOIN FETCH uh.userDetails highDetails
+    LEFT JOIN FETCH uh.userPreferences highPreferences
     WHERE (
         mr.userLow.id = :userId
         AND mr.userHigh.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
         AND mr.userHigh.role = com.irummate.domain.user.entity.UserRole.USER
+        AND lowDetails.userId IS NOT NULL AND lowPreferences.userId IS NOT NULL
+        AND highDetails.userId IS NOT NULL AND highPreferences.userId IS NOT NULL
         AND (
             (
                 mr.userLowStatus <> com.irummate.domain.matching.entity.MatchStatus.CLOSED
@@ -444,6 +454,8 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         mr.userHigh.id = :userId
         AND mr.userLow.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
         AND mr.userLow.role = com.irummate.domain.user.entity.UserRole.USER
+        AND lowDetails.userId IS NOT NULL AND lowPreferences.userId IS NOT NULL
+        AND highDetails.userId IS NOT NULL AND highPreferences.userId IS NOT NULL
         AND (
             (
                 mr.userLowStatus <> com.irummate.domain.matching.entity.MatchStatus.CLOSED
@@ -463,6 +475,19 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
                 mr.userHighRecommendedAt >= :startOfToday
                 AND mr.userHighRecommendedAt < :startOfTomorrow
             )
+        )
+    )
+    OR (
+        mr.userLowStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
+        AND mr.userHighStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
+        AND (
+            (ul.id = :userId AND uh.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+                AND uh.role = com.irummate.domain.user.entity.UserRole.USER
+                AND lowDetails.userId IS NOT NULL AND lowPreferences.userId IS NOT NULL)
+            OR
+            (uh.id = :userId AND ul.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+                AND ul.role = com.irummate.domain.user.entity.UserRole.USER
+                AND highDetails.userId IS NOT NULL AND highPreferences.userId IS NOT NULL)
         )
     )
     ORDER BY mr.matchPercentage DESC

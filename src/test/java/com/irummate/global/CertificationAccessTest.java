@@ -99,12 +99,11 @@ class CertificationAccessTest {
     }
 
     @Test
-    void confirmRequiresOpenPeriodButContactRemainsAccessible() {
+    void confirmAndContactRequireOpenPeriod() {
         when(records.existsApprovedCertification(1L, "2030-2", now)).thenReturn(true);
-        MatchingPeriod closedPeriod = mock(MatchingPeriod.class);
-        MatchingPeriod openPeriod = mock(MatchingPeriod.class);
-        when(openPeriod.isMatchOpen(any())).thenReturn(true);
-        when(periods.getRequired()).thenReturn(closedPeriod, openPeriod);
+        MatchingPeriod closedPeriod = new MatchingPeriod(now.minusDays(1), now.minusHours(1), now);
+        MatchingPeriod openPeriod = new MatchingPeriod(now.minusDays(1), now, now.plusMinutes(1));
+        when(periods.getRequired()).thenReturn(closedPeriod, closedPeriod, openPeriod, openPeriod);
         when(ids.decode("receiver")).thenReturn(2L);
         MatchingController api = context.getBean(MatchingController.class);
         MatchConfirmRequestDto request = new MatchConfirmRequestDto("receiver");
@@ -112,15 +111,17 @@ class CertificationAccessTest {
         assertThatThrownBy(() -> api.sendConfirm(1L, request))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
+        assertThatThrownBy(() -> api.getConfirmedContact(1L, "receiver"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
         verifyNoInteractions(matching);
 
-        // 매칭 기간 외에도 기존 확정 상대의 연락처 조회에는 기간 제한을 적용하지 않는다.
         assertThat(api.getConfirmedContact(1L, "receiver").getStatusCode().value()).isEqualTo(200);
         verify(matching).getConfirmedContact(1L, 2L);
-        verify(periods).getRequired();
 
         assertThat(api.sendConfirm(1L, request).getStatusCode().value()).isEqualTo(200);
         verify(matching).confirm(1L, 2L);
+        verify(periods, times(4)).getRequired();
     }
 
     @ParameterizedTest

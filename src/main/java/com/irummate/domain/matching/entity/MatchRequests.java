@@ -179,13 +179,20 @@ public class MatchRequests {
     }
 
     public void closeForWithdrawal(Long userId, LocalDateTime now) {
-        if (userLowStatus != MatchStatus.CLOSED && userHighStatus != MatchStatus.CLOSED && !isRejected()) {
-            closedAt = now;
+        boolean lowUser = userLow.getId().equals(userId);
+        if (!lowUser && !userHigh.getId().equals(userId)) {
+            throw new IllegalArgumentException("User is not part of this match request.");
         }
-        updateStatusOf(userId, MatchStatus.CLOSED);
-        if (userLow.getId().equals(userId)) {
+        // 최종 확정 이력은 보존하되, 탈퇴자의 설문 참조는 항상 해제한다.
+        if (!isConfirmed()) {
+            if (userLowStatus != MatchStatus.CLOSED && userHighStatus != MatchStatus.CLOSED && !isRejected()) {
+                closedAt = now;
+            }
+            updateStatusOf(userId, MatchStatus.CLOSED);
+        }
+        if (lowUser) {
             this.userLowPreferences = null;
-        } else if (userHigh.getId().equals(userId)) {
+        } else {
             this.userHighPreferences = null;
         }
     }
