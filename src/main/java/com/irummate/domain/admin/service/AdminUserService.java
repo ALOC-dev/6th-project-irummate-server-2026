@@ -11,6 +11,7 @@ import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.matching.service.MatchingService;
+import com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.repository.UsersRepository;
@@ -41,6 +42,7 @@ public class AdminUserService {
     private final MatchingService matchingService;
     private final LoginSessionRepository loginSessionRepository;
     private final UserBanRepository userBanRepository;
+    private final RecruitmentAccountCleanupService recruitmentAccountCleanup;
 
     @Transactional(readOnly = true)
     public AdminUsersResponseDto getUsers(int page, int size) {
@@ -82,7 +84,8 @@ public class AdminUserService {
 
     @Transactional
     public AdminUserResponseDto banUser(Long adminUserId, String userId, AdminUserBanRequestDto request) {
-        Users user = getUser(decodeUserId(userId));
+        Users user = usersRepository.findByIdForUpdate(decodeUserId(userId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         Users admin = getUser(adminUserId);
         if (user.getId().equals(adminUserId)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "관리자는 자기 자신을 정지할 수 없습니다.");
@@ -91,9 +94,14 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "탈퇴한 계정은 정지할 수 없습니다.");
         }
 
-        user.ban();
-        userBanRepository.save(new UserBan(user, admin, request.getReason(), request.getExpiresAt()));
+        // 재요청은 기존 제재 기록을 중복 생성하지 않지만 누락된 모집 정리는 재실행할 수 있다.
+        if (user.getStatus() != UserStatus.BANNED) {
+            user.ban();
+            userBanRepository.save(new UserBan(user, admin, request.getReason(), request.getExpiresAt()));
+        }
         loginSessionRepository.revokeAllByUserId(user.getId(), LocalDateTime.now(ZoneId.of("Asia/Seoul")));
+
+        recruitmentAccountCleanup.ban(user.getId());
 
         // 정지된 계정과 연관된 모든 match request를 CLOSED 처리합니다. (탈퇴 처리와 대칭)
         matchingService.closeAllMatchRequestsByUserId(user.getId());
@@ -103,7 +111,8 @@ public class AdminUserService {
 
     @Transactional
     public AdminUserResponseDto unbanUser(Long adminUserId, String userId) {
-        Users user = getUser(decodeUserId(userId));
+        Users user = usersRepository.findByIdForUpdate(decodeUserId(userId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         Users admin = getUser(adminUserId);
         if (user.getStatus() != UserStatus.BANNED) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "정지된 계정이 아닙니다.");

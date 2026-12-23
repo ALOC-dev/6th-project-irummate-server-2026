@@ -11,7 +11,7 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -23,20 +23,24 @@ public class MatchingConfigService {
 
     @Transactional
     @CacheEvict(cacheNames = MatchingPeriodProvider.CACHE_NAME, key = MatchingPeriodProvider.CACHE_KEY)
-    public void setMatchDate(LocalDate surveyStartDate,
-                             LocalDate matchStartDate,
-                             LocalDate matchEndDate){
+    public void setMatchDate(LocalDateTime surveyStartDate,
+                             LocalDateTime matchStartDate,
+                             LocalDateTime matchEndDate){
 
         if (surveyStartDate == null || matchStartDate == null || matchEndDate == null) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "설문 시작일과 매칭 시작일, 종료일은 필수입니다.");
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "설문 시작 시각과 매칭 시작 및 종료 시각은 필수입니다.");
         }
 
-        if (matchStartDate.isAfter(matchEndDate)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "매칭 시작일은 종료일보다 늦을 수 없습니다.");
+        // 분 단위로만 저장하며 종료 시각부터는 매칭을 허용하지 않는다.
+        if (!isMinutePrecision(surveyStartDate) || !isMinutePrecision(matchStartDate) || !isMinutePrecision(matchEndDate)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "설문 및 매칭 일정은 분 단위로 설정해주세요.");
+        }
+        if (!matchStartDate.isBefore(matchEndDate)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "매칭 종료 시각은 시작 시각보다 늦어야 합니다.");
         }
 
         if (surveyStartDate.isAfter(matchStartDate)){
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "설문 시작일은 매칭 시작일보다 늦을 수 없습니다.");
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "설문 시작 시각은 매칭 시작 시각보다 늦을 수 없습니다.");
         }
 
         MatchingConfig config = matchingConfigRepository.findById(MatchingConfig.SINGLETON_ID)
@@ -50,6 +54,10 @@ public class MatchingConfigService {
     }
 
 
+
+    private boolean isMinutePrecision(LocalDateTime dateTime) {
+        return dateTime.getSecond() == 0 && dateTime.getNano() == 0;
+    }
 
     public MatchingConfigDto getMatchDate(){
         MatchingPeriod matchingPeriod = matchingPeriodProvider.getRequired();

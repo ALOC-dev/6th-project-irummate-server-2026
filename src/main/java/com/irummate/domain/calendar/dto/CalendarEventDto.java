@@ -25,6 +25,21 @@ public final class CalendarEventDto {
             @Positive Long noticeId
     ) {}
 
+    // Swagger 전용 부분 수정 스키마. 실제 요청은 필드 누락과 null을 구분하는 ObjectNode로 처리한다.
+    @Schema(name = "CalendarEventPatch", description = "수정할 필드만 전달합니다. 생략한 필드는 유지되며, 선택 항목에 null을 전달하면 값이 초기화됩니다(일정 규칙에 따른 기본값이 적용될 수 있습니다).",
+            minProperties = 1, additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
+    public record Patch(
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, minLength = 1, maxLength = 200) String title,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED) Category category,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, types = {"string", "null"}, maxLength = 200) String audience,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, types = {"string", "null"}, maxLength = 5000) String description,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED) Boolean allDay,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED) OffsetDateTime startAt,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, types = {"string", "null"}, format = "date-time") OffsetDateTime endAt,
+            @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, types = {"integer", "null"}, format = "int64", minimum = "1",
+                    description = "연결할 공지 ID. 자동 등록 일정의 원문 공지는 변경할 수 없습니다.") Long noticeId
+    ) {}
+
     @Schema(name = "CalendarEvent")
     public record Item(long id, String title, Category category, String audience, String description, boolean allDay,
                        OffsetDateTime startAt, OffsetDateTime endAt, SourceType sourceType, Long noticeId,

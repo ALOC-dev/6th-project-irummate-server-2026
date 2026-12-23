@@ -128,11 +128,12 @@ public class MatchingController {
             @ApiResponse(responseCode = "200", description = "최종 매칭 확정 의사 전달 성공. 양쪽 모두 확정하면 최종 매칭이 완료됩니다."),
             @ApiResponse(responseCode = "400", description = "필수 입력값이나 상대방 식별자가 유효하지 않거나 자기 자신에게 확정을 요청했습니다."),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
-            @ApiResponse(responseCode = "403", description = "접근 권한이 없거나 설문 작성 또는 이번 학기 기숙사 인증이 완료되지 않았습니다."),
+            @ApiResponse(responseCode = "403", description = "접근 권한이 없거나 설문 작성 또는 이번 학기 기숙사 인증이 완료되지 않았거나 매칭 기간이 아닙니다."),
             @ApiResponse(responseCode = "404", description = "사용자, 설문 정보 또는 매칭 요청을 찾을 수 없습니다."),
             @ApiResponse(responseCode = "409", description = "이미 최종 매칭된 사용자가 있거나 현재 상태에서 확정할 수 없습니다.")
     })
     @RequiresCertification
+    @RequiresMatchDate
     @PatchMapping("/requests/confirm")
     public ResponseEntity<GlobalApiResponse<?>> sendConfirm(
             @AuthenticationPrincipal Long userId,
@@ -145,12 +146,13 @@ public class MatchingController {
 
 
     @RequiresCertification
+    @RequiresMatchDate
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "최종 확정 상대의 연락처 조회 성공"),
             @ApiResponse(responseCode = "400", description = "상대방 식별자가 유효하지 않거나 자기 자신의 연락처를 요청했습니다."),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
-            @ApiResponse(responseCode = "403", description = "접근 권한이 없거나, 설문 작성 또는 이번 학기 기숙사 인증이 완료되지 않았거나, 서로 최종 확정된 관계가 아니거나, 상대방의 필수 정보가 없습니다."),
-            @ApiResponse(responseCode = "404", description = "사용자 또는 매칭 요청을 찾을 수 없습니다.")
+            @ApiResponse(responseCode = "403", description = "매칭 기간이 아니거나 이번 학기 기숙사 인증이 완료되지 않았거나, 서로 최종 확정된 관계가 아니거나, 차단·제재·탈퇴 또는 필수 정보 누락으로 연락처 조회가 제한됩니다."),
+            @ApiResponse(responseCode = "404", description = "사용자, 매칭 요청 또는 매칭 일정을 찾을 수 없습니다.")
     })
     @GetMapping("/requests/{receiverId}/contact")
     public ResponseEntity<GlobalApiResponse<?>> getConfirmedContact(

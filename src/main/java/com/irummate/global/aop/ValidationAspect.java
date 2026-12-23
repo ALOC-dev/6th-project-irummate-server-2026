@@ -13,7 +13,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Aspect
 @Component
@@ -35,21 +35,21 @@ public class ValidationAspect {
         }
     }
 
-    // 매칭 날짜 검증
+    // 매칭 기간 검증
     // @RequiresMatchDate
     @Before("@annotation(com.irummate.global.aop.RequiresMatchDate)")
     public void checkMatchDate(){
-        if(!matchingPeriodProvider.getRequired().isMatchOpen(LocalDate.now(clock))){
+        if(!matchingPeriodProvider.getRequired().isMatchOpen(LocalDateTime.now(clock))){
             throw new BusinessException(ErrorCode.MATCH_NOT_OPEN);
         }
 
     }
 
-    // 설문 날짜 검증
-    // @RequriesSurveyDate
+    // 설문 기간 검증
+    // @RequiresSurveyDate
     @Before("@annotation(com.irummate.global.aop.RequiresSurveyDate)")
     public void checkSurveyDate(){
-        if(!matchingPeriodProvider.getRequired().isSurveyOpen(LocalDate.now(clock))){
+        if(!matchingPeriodProvider.getRequired().isSurveyOpen(LocalDateTime.now(clock))){
             throw new BusinessException(ErrorCode.SURVEY_NOT_OPEN);
         }
     }

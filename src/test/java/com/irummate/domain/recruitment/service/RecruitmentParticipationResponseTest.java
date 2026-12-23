@@ -64,6 +64,69 @@ class RecruitmentParticipationResponseTest {
         assertEquals(withdrawn, detail.isAuthorWithdrawn());
     }
 
+    @Test
+    void bannedAuthorIsMaskedInListAndDetailAndRestoredOnUnban() {
+        Users author = user(1L);
+        ReflectionTestUtils.setField(author, "profileImageUrl", "https://example.com/profile.png");
+        Recruitments post = recruitment(author);
+        var row = mock(RecruitmentsRepository.RecruitmentListRow.class);
+        when(row.getRecruitment()).thenReturn(post);
+        when(row.getAuthorId()).thenReturn(1L);
+        when(row.getAuthorNickname()).thenReturn(author.getNickname());
+        when(row.getAuthorProfileImageUrl()).thenReturn(author.getProfileImageUrl());
+        when(row.isAuthorBanned()).thenAnswer(invocation -> author.getStatus() == com.irummate.domain.user.entity.UserStatus.BANNED);
+        when(recruitments.findRecruitmentList(2L, null, RecruitmentVisibility.VISIBLE, null, null, PageRequest.of(0, 11)))
+                .thenReturn(List.of(row));
+        stubDetail(post, null, false, false);
+        author.ban();
+
+        var list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
+        var detail = service.getRecruitment(2L, postUuid(11));
+        assertEquals("제재된 사용자", list.getAuthorNickname());
+        assertEquals(list.getAuthorNickname(), detail.getAuthorNickname());
+        assertNull(list.getAuthorId());
+        assertNull(detail.getAuthorId());
+        assertNull(list.getAuthorProfileImageUrl());
+        assertNull(detail.getAuthorProfileImageUrl());
+        assertFalse(list.isJoinable());
+        assertFalse(detail.isJoinable());
+
+        author.unban();
+        list = service.getRecruitments(2L, null, RecruitmentSort.LATEST, null, null, null, 10).getItems().getFirst();
+        detail = service.getRecruitment(2L, postUuid(11));
+        assertEquals(author.getNickname(), list.getAuthorNickname());
+        assertEquals(author.getNickname(), detail.getAuthorNickname());
+        assertEquals(author.getProfileImageUrl(), list.getAuthorProfileImageUrl());
+        assertEquals(author.getProfileImageUrl(), detail.getAuthorProfileImageUrl());
+    }
+
+    @Test
+    void bannedAuthorsCancelledHistoryStaysCancelledAfterUnban() {
+        Users author = user(1L);
+        ReflectionTestUtils.setField(author, "profileImageUrl", "https://example.com/profile.png");
+        Recruitments post = recruitment(author);
+        author.ban();
+        post.cancelForAuthorBan(now);
+        when(participants.findAllByUser_IdOrderByJoinedAtDescIdDesc(2L, PageRequest.of(0, 10)))
+                .thenReturn(List.of(participant(post, RecruitmentParticipationView.JOINED)));
+        var history = participationService.getMyParticipation(2L, 0, 10).getFirst();
+        assertEquals("제재된 사용자", history.getAuthorNickname());
+        assertNull(history.getAuthorProfileImageUrl());
+        assertNull(history.getAuthorId());
+        assertEquals(RecruitmentStatus.CANCELLED, history.getStatus());
+        assertEquals(RecruitmentHiddenReason.AUTHOR_BANNED, history.getHiddenReason());
+        assertEquals(RecruitmentVisibility.HIDDEN, history.getVisibility());
+        assertFalse(history.isJoinable());
+
+        author.unban();
+        history = participationService.getMyParticipation(2L, 0, 10).getFirst();
+        assertEquals(author.getNickname(), history.getAuthorNickname());
+        assertEquals(author.getProfileImageUrl(), history.getAuthorProfileImageUrl());
+        assertEquals(RecruitmentStatus.CANCELLED, history.getStatus());
+        assertEquals(RecruitmentVisibility.HIDDEN, history.getVisibility());
+        assertFalse(history.isJoinable());
+    }
+
     @ParameterizedTest
     @EnumSource(RecruitmentParticipationView.class)
     void listAndDetailReturnSameViewerStateAndJoinability(RecruitmentParticipationView expected) {

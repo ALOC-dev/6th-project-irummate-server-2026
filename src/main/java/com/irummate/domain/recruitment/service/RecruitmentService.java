@@ -6,6 +6,7 @@ import com.irummate.domain.recruitment.entity.*;
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
+import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.util.HashIdsUtils;
@@ -109,7 +110,7 @@ public class RecruitmentService {
                                 userId.equals(row.getAuthorId()),
                                 row.getParticipantStatus()
                         ),
-                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.isAuthorWithdrawn(),
+                        hashIdsUtils.encode(row.getAuthorId()), row.getAuthorNickname(), row.isAuthorWithdrawn(), row.isAuthorBanned(),
                         row.getAuthorProfileImageUrl(), row.isBookmarked(),
                         now, row.isBlockedByAuthor()
                 ))
@@ -132,9 +133,15 @@ public class RecruitmentService {
             Long userId,
             RecruitmentCreateRequestDto request){
 
-        // 사용자가 문제가 없는 사용자인지 확인
-        Users user = usersRepository.findById(userId)
+        // 탈퇴 또는 제재가 진행되는 동안 새 모집글을 생성할 수 없게 한다.
+        Users user = usersRepository.findByIdForUpdate(userId)
                 .orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == UserStatus.WITHDRAWN) {
+            throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        }
+        if (user.getStatus() == UserStatus.BANNED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
 
 
         LocalDateTime now = LocalDateTime.now(clock);
@@ -192,7 +199,7 @@ public class RecruitmentService {
     }
 
     private int includeHostInCapacity(int requestedParticipants) {
-        if (requestedParticipants < 1 || requestedParticipants == Integer.MAX_VALUE) {
+        if (requestedParticipants < 1 || requestedParticipants > Recruitments.MAX_ADDITIONAL_PARTICIPANTS) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
         return requestedParticipants + 1;

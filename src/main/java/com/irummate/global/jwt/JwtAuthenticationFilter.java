@@ -10,16 +10,23 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
 
 @Component
+@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
@@ -49,10 +56,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = resolveToken(request);
 
         if (token != null && jwtTokenProvider.validateAccessToken(token)) {
+            Long userId;
+            String sessionId;
+            // 토큰 해석 실패와 DB 조회 실패를 분리한다.
             try {
                 Claims claims = jwtTokenProvider.parseClaims(token);
-                Long userId = hashIdsUtils.decode(claims.getSubject());
-                String sessionId = claims.get("sid", String.class);
+                userId = hashIdsUtils.decode(claims.getSubject());
+                sessionId = claims.get("sid", String.class);
+            } catch (RuntimeException e) {
+                SecurityContextHolder.clearContext();
+                errorWriter.write(response, ErrorCode.UNAUTHORIZED);
+                return;
+            }
+
+            try {
                 boolean withdrawalRequest = "DELETE".equalsIgnoreCase(request.getMethod())
                         && "/api/users/me".equals(request.getRequestURI());
 
@@ -70,9 +87,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                 });
+            } catch (CannotCreateTransactionException | DataAccessResourceFailureException
+                     | TransientDataAccessResourceException | QueryTimeoutException e) {
+                SecurityContextHolder.clearContext();
+                // 인증이 실패한 것이 아니므로 토큰을 갱신하지 않고 잠시 후 재시도하도록 안내한다.
+                log.warn("Database unavailable during authentication: {}", e.getClass().getSimpleName());
+                response.setHeader(HttpHeaders.RETRY_AFTER, "2");
+                errorWriter.write(response, ErrorCode.DATABASE_BUSY);
+                return;
             } catch (RuntimeException e) {
                 SecurityContextHolder.clearContext();
-                errorWriter.write(response, ErrorCode.UNAUTHORIZED);
+                log.error("Unexpected error during authentication", e);
+                errorWriter.write(response, ErrorCode.INTERNAL_ERROR);
                 return;
             }
         }

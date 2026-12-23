@@ -74,7 +74,7 @@ class RecruitmentTextTest {
         UsersRepository users = mock(UsersRepository.class);
         RecruitmentService service = new RecruitmentService(recruitments,
                 mock(RecruitmentParticipantsRepository.class), users, mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), new HashIdsUtils("test-salt", "8"));
-        when(users.findById(1L)).thenReturn(Optional.of(Users.builder().nickname("작성자").build()));
+        when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(Users.builder().nickname("작성자").build()));
         when(recruitments.save(any(Recruitments.class))).thenAnswer(invocation -> {
             Recruitments saved = invocation.getArgument(0);
             assertEquals("밥 친구", saved.getTitle());

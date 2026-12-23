@@ -31,6 +31,10 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Recruitments {
 
+    // 작성자를 포함한 총 정원과 API에서 받는 추가 모집 인원의 상한
+    public static final int MAX_TOTAL_PARTICIPANTS = 50;
+    public static final int MAX_ADDITIONAL_PARTICIPANTS = MAX_TOTAL_PARTICIPANTS - 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -167,7 +171,8 @@ public class Recruitments {
         boolean activityChanged = activityAt != null && !activityAt.equals(this.activityAt);
         LocalDateTime updatedDeadlineAt = activityChanged ? calculateDeadlineAt(activityAt, now) : this.deadlineAt;
         if (maxParticipants != null
-                && (maxParticipants < 2 || maxParticipants < this.nowParticipants)) {
+                && (maxParticipants < 2 || maxParticipants > MAX_TOTAL_PARTICIPANTS
+                || maxParticipants < this.nowParticipants)) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
 
@@ -401,6 +406,28 @@ public class Recruitments {
         this.status = RecruitmentStatus.CANCELLED;
         this.cancelReason = normalizedReason;
         this.canceledAt = now;
+    }
+
+    // 이미 취소된 글은 숨김만 적용하고, 기존 숨김 사유가 있으면 그 사유를 보존한다.
+    public boolean cancelForAuthorWithdrawal(LocalDateTime now) {
+        return cancelForAuthor(RecruitmentCancelReason.AUTHOR_WITHDRAWN, RecruitmentHiddenReason.AUTHOR_WITHDRAWN, now);
+    }
+
+    // 제재도 활동 시작 전 취소·숨김만 적용하고 기존 취소/숨김 사유는 보존한다.
+    public boolean cancelForAuthorBan(LocalDateTime now) {
+        return cancelForAuthor(RecruitmentCancelReason.AUTHOR_BANNED, RecruitmentHiddenReason.AUTHOR_BANNED, now);
+    }
+
+    private boolean cancelForAuthor(RecruitmentCancelReason reason, RecruitmentHiddenReason hiddenReason, LocalDateTime now) {
+        boolean newlyCancelled = this.status != RecruitmentStatus.CANCELLED;
+        if (newlyCancelled) {
+            cancel(reason.name(), now);
+        }
+        if (isVisible()) {
+            this.visibility = RecruitmentVisibility.HIDDEN;
+            this.hiddenReason = hiddenReason;
+        }
+        return newlyCancelled;
     }
 
     public void end(LocalDateTime now) {

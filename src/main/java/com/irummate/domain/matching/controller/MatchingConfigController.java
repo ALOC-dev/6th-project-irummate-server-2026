@@ -39,7 +39,7 @@ public class MatchingConfigController {
 
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "설문 및 매칭 일정 설정 성공"),
-            @ApiResponse(responseCode = "400", description = "설문 시작일, 매칭 시작일, 매칭 종료일은 필수이며 해당 순서대로 같거나 이후 날짜여야 합니다."),
+            @ApiResponse(responseCode = "400", description = "설문 시작 시각, 매칭 시작 시각, 매칭 종료 시각은 한국 시간 기준 분 단위로 입력합니다. 설문 시작 ≤ 매칭 시작 < 매칭 종료여야 합니다."),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
             @ApiResponse(responseCode = "403", description = "관리자 권한이 없거나 정지 또는 탈퇴한 계정입니다."),
             @ApiResponse(responseCode = "404", description = "사용자를 찾을 수 없습니다.")

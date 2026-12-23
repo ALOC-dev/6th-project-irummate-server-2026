@@ -166,6 +166,10 @@ public class MatchingService {
                 ? matchRequest.getUserHigh()
                 : matchRequest.getUserLow();
 
+        // 확정 이력과 개인정보 조회 권한은 별도로 검증한다.
+        validateReceiverAvailable(matchRequest, receiverId, ErrorCode.FORBIDDEN);
+        userBlockService.validateNotBlocked(userId, receiverId);
+
         UserDetails partnerDetails = partner.getUserDetails();
         if (partnerDetails == null) {
             throw new BusinessException(ErrorCode.USER_DETAILS_REQUIRED);
@@ -323,6 +327,19 @@ public class MatchingService {
             LocalDateTime recommendedAt = matchRequest.getUserLow().getId().equals(userId)
                     ? matchRequest.getUserLowRecommendedAt()
                     : matchRequest.getUserHighRecommendedAt();
+
+            // 확정된 탈퇴자는 설문·프로필 없이 확정 이력만 반환한다.
+            if (other.isWithdrawn()) {
+                matchingResponseDtos.add(MatchingResponseDto.builder()
+                        .userId(hashIdsUtils.encode(other.getId()))
+                        .name("탈퇴한 사용자")
+                        .withdrawn(true)
+                        .matchStatus(toCardStatus(myStatus, otherStatus))
+                        .matchDate(recommendedAt)
+                        .preferredAnswers(List.of())
+                        .build());
+                continue;
+            }
 
             // dto 형식에 맞게 전환
             MatchingResponseDto matchingResponseDto = MatchingResponseDto.builder()
