@@ -107,6 +107,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -1486,6 +1488,40 @@ class IrummateApplicationTests {
             var approved = adminCertificationService.approveCertification(fixture.userId(), fixture.publicId(), request);
             assertThat(approved.getStatus()).isEqualTo("APPROVED");
             assertThat(approved.getVersion()).isEqualTo(2L);
+        } finally {
+            deleteCertificationFixture(fixture.userId());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void resubmissionDeletesPreviousImageOnlyAfterDatabaseCommit(boolean committed) {
+        String semester = SemesterUtils.currentSemester();
+        CertificationFixture fixture = saveCertificationFixture(CertificationStatus.REJECTED, semester);
+        String prefix = "certifications/" + semester + "/" + fixture.userId() + "/";
+        String oldKey = prefix + "old.png";
+        String newKey = prefix + "new.png";
+        try {
+            CertificationRequestDto request = new CertificationRequestDto();
+            ReflectionTestUtils.setField(request, "imageKey", newKey);
+            new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+                certificationService.createCertification(fixture.userId(), request);
+                verify(s3Utils, never()).delete(anyString());
+                if (!committed) {
+                    transaction.setRollbackOnly();
+                }
+            });
+
+            Certification saved = certificationRepository.findById(fixture.certificationId()).orElseThrow();
+            assertThat(saved.getImageKey()).isEqualTo(committed ? newKey : oldKey);
+            assertThat(saved.getCertificationStatus())
+                    .isEqualTo(committed ? CertificationStatus.PENDING : CertificationStatus.REJECTED);
+            if (committed) {
+                verify(s3Utils).delete(oldKey);
+            } else {
+                verify(s3Utils, never()).delete(oldKey);
+            }
+            verify(s3Utils, never()).delete(newKey);
         } finally {
             deleteCertificationFixture(fixture.userId());
         }
