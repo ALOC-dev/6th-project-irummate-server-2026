@@ -15,7 +15,7 @@ import java.time.Clock;
 @RequiredArgsConstructor
 public class RecruitmentLifecycleService {
 
-    private static final int BATCH_SIZE = 50;
+    public static final int BATCH_SIZE = 50;
 
     private final RecruitmentsRepository recruitmentsRepository;
     private final Clock clock;
