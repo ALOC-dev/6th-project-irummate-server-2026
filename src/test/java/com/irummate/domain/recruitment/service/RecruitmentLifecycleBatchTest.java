@@ -4,6 +4,7 @@ import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.chat.scheduler.RecruitmentChatRoomExpiryScheduler;
 import com.irummate.domain.chat.service.RecruitmentChatRoomExpiryService;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
+import com.irummate.domain.recruitment.scheduler.RecruitmentScheduler;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipationView;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus;
@@ -45,6 +46,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 
@@ -359,6 +362,29 @@ class RecruitmentLifecycleBatchTest {
         for (Long skipped : List.of(cancelled, started, future, hidden)) {
             assertEquals(false, row(skipped).get("activity_reminded"));
         }
+    }
+
+    @Test
+    void schedulerCommitsEarlierReminderBatchAndRetriesFailedBatchOnNextRun() {
+        LocalDateTime startsAt = NOW.plusMinutes(20);
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 51; i++) {
+            ids.add(insert("OPEN", startsAt, startsAt.minusMinutes(30), null, null));
+        }
+        Long lastId = ids.getLast();
+        doThrow(new IllegalStateException("reminder failed")).doNothing().when(recruitmentNotifications)
+                .remindActivity(argThat(post -> post.getId().equals(lastId)), any());
+        RecruitmentScheduler scheduler = new RecruitmentScheduler(lifecycleService);
+
+        scheduler.closeRecruitmentsByDeadline();
+
+        assertEquals(50L, jdbc.queryForObject("SELECT count(*) FROM recruitments WHERE activity_reminded", Long.class));
+        assertEquals(false, row(lastId).get("activity_reminded"));
+
+        scheduler.closeRecruitmentsByDeadline();
+
+        assertEquals(51L, jdbc.queryForObject("SELECT count(*) FROM recruitments WHERE activity_reminded", Long.class));
+        assertEquals(true, row(lastId).get("activity_reminded"));
     }
 
     @Test

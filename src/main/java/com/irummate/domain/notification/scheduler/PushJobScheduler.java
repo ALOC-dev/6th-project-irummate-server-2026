@@ -15,7 +15,6 @@ import com.irummate.domain.notification.repository.PushJobRepository;
 import com.irummate.domain.notification.repository.PushJobRepository.ClaimedJob;
 import com.irummate.domain.notification.repository.TopicSubscriptionRepository;
 import com.irummate.domain.notification.repository.TopicSubscriptionRepository.Change;
-import com.irummate.domain.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -56,13 +55,24 @@ public class PushJobScheduler {
     }
 
     private void syncSubscriptions(UUID lease) {
-        var byDesiredState = subscriptions.claim(lease, SUBSCRIPTION_BATCH_SIZE).stream()
-                .collect(Collectors.partitioningBy(Change::subscribe));
-        syncTopic(byDesiredState.get(false), false, lease);
-        syncTopic(byDesiredState.get(true), true, lease);
+        var byTopic = subscriptions.claim(lease, SUBSCRIPTION_BATCH_SIZE).stream()
+                .collect(Collectors.groupingBy(Change::topic));
+        byTopic.forEach((topic, changes) -> {
+            var byDesiredState = changes.stream().collect(Collectors.partitioningBy(Change::subscribe));
+            syncTopicSafely(topic, byDesiredState.get(false), false, lease);
+            syncTopicSafely(topic, byDesiredState.get(true), true, lease);
+        });
     }
 
-    private void syncTopic(List<Change> changes, boolean subscribe, UUID lease) {
+    private void syncTopicSafely(String topic, List<Change> changes, boolean subscribe, UUID lease) {
+        try {
+            syncTopic(topic, changes, subscribe, lease);
+        } catch (RuntimeException e) {
+            log.error("토픽 구독 작업 실패: topic={}, subscribe={}, type={}", topic, subscribe, e.getClass().getSimpleName());
+        }
+    }
+
+    private void syncTopic(String topic, List<Change> changes, boolean subscribe, UUID lease) {
         if (changes.isEmpty()) {
             return;
         }
@@ -70,11 +80,11 @@ public class PushJobScheduler {
         TopicManagementResponse result;
         try {
             result = subscribe
-                    ? firebase.subscribeToTopic(tokens, NotificationService.ANNOUNCEMENT_TOPIC)
-                    : firebase.unsubscribeFromTopic(tokens, NotificationService.ANNOUNCEMENT_TOPIC);
+                    ? firebase.subscribeToTopic(tokens, topic)
+                    : firebase.unsubscribeFromTopic(tokens, topic);
         } catch (FirebaseMessagingException e) {
             log.warn("FCM 토픽 구독 변경 실패: code={}", errorCode(e));
-            tokens.forEach(token -> subscriptions.finish(token, lease, null));
+            tokens.forEach(token -> subscriptions.finish(token, topic, lease, null));
             return;
         }
         var errors = result.getErrors().stream().collect(Collectors.toMap(
@@ -83,12 +93,12 @@ public class PushJobScheduler {
             String token = tokens.get(i);
             String reason = errors.get(i);
             if (reason == null) {
-                subscriptions.finish(token, lease, subscribe);
+                subscriptions.finish(token, topic, lease, subscribe);
             } else if (INVALID_TOPIC_TOKENS.contains(reason.toLowerCase(Locale.ROOT).replace('_', '-'))) {
                 devices.invalidate(token);
-                subscriptions.finish(token, lease, false);
+                subscriptions.finish(token, topic, lease, false);
             } else {
-                subscriptions.finish(token, lease, null);
+                subscriptions.finish(token, topic, lease, null);
             }
         }
     }
@@ -108,14 +118,29 @@ public class PushJobScheduler {
                 topicJobs.add(job);
             }
         }
-        sendDevices(deviceJobs, lease);
-        topicJobs.forEach(job -> sendTopic(job, lease));
+        try {
+            sendDevices(deviceJobs, lease);
+        } catch (RuntimeException e) {
+            log.error("개별 푸시 작업 실패: type={}", e.getClass().getSimpleName());
+        }
+        topicJobs.forEach(job -> {
+            try {
+                sendTopic(job, lease);
+            } catch (RuntimeException e) {
+                log.error("토픽 발송 작업 실패: jobId={}, topic={}, type={}", job.id(), job.topic(), e.getClass().getSimpleName());
+            }
+        });
     }
 
     private void sendTopic(ClaimedJob job, UUID lease) {
-        // 구독 변경을 Firebase에 반영한 뒤 전체 공지를 보낸다.
-        if (subscriptions.hasOutstandingChanges()) {
-            jobs.deferTopic(job.id(), lease);
+        // 만료/회수된 작업은 발송하지 않고, 해당 샤드의 구독 상태만 확인한다.
+        if (!jobs.renewTopicLease(job.id(), lease)) {
+            return;
+        }
+        if (subscriptions.hasOutstandingChanges(job.topic())) {
+            if (job.attempts() != 1 || !jobs.fallbackTopic(job.id(), lease)) {
+                jobs.deferTopic(job.id(), lease);
+            }
             return;
         }
         try {
