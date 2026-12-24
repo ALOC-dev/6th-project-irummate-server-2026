@@ -8,6 +8,7 @@ import java.util.TreeMap;
 import com.irummate.domain.notice.dto.NoticesResponseDto;
 import com.irummate.domain.notice.event.NoticesIngested;
 import com.irummate.domain.notice.repository.NoticeRepository;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import org.springframework.context.ApplicationEventPublisher;
@@ -16,18 +17,23 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
+
 
 @Service
 public class NoticeService {
     private final NoticeRepository noticeRepository;
     private final CalendarExtractionJobRepository extractionJobs;
     private final ApplicationEventPublisher events;
+    private final NotificationService notifications;
 
     public NoticeService(NoticeRepository noticeRepository, CalendarExtractionJobRepository extractionJobs,
-                         ApplicationEventPublisher events) {
+                         ApplicationEventPublisher events, NotificationService notifications) {
         this.noticeRepository = noticeRepository;
         this.extractionJobs = extractionJobs;
         this.events = events;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -36,6 +42,8 @@ public class NoticeService {
         var unique = new TreeMap<String, NoticeIngestRequestDto.Item>();
         requestDto.getNotices().forEach(item -> unique.put(item.getExternalId(), item));
         int inserted = 0, updated = 0, unchanged = 0;
+        // 초기 수집/재수집 시 오래된 공지까지 푸시하지 않는다 (한국 날짜 기준 오늘·어제).
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         for (var item : unique.values()) {
             var result = noticeRepository.upsert(item.getExternalId(), item.getTitle(),
                     item.getPublishedAt(), item.getUrl());
@@ -44,6 +52,9 @@ public class NoticeService {
                 unchanged++;
             } else if (result.get().getInserted()) {
                 inserted++;
+                if (!item.getPublishedAt().isBefore(today.minusDays(1)) && !item.getPublishedAt().isAfter(today)) {
+                    notifications.publishDormNotice(item.getExternalId(), item.getTitle());
+                }
             } else {
                 updated++;
             }

@@ -62,12 +62,67 @@ public class PushJobRepository {
         query.update();
     }
 
-    public void enqueueTopic(NotificationEvent event, String topic) {
+    public void enqueueTopics(NotificationEvent event) {
+        String prefix = switch (event.category()) {
+            case ADMIN_NOTICE -> "service-announcements-";
+            case DORM_NOTICE -> "dorm-notices-";
+            default -> throw new IllegalArgumentException("전체 공지 카테고리가 아닙니다.");
+        };
         payloadQuery(jdbc.sql("""
                 INSERT INTO push_jobs (topic, category, event_key, payload, expires_at)
-                VALUES (:topic, :category, :eventKey, %s, CURRENT_TIMESTAMP + INTERVAL '1 day')
+                SELECT DISTINCT :prefix || d.shard_id, :category, :eventKey, %s, CURRENT_TIMESTAMP + INTERVAL '1 day'
+                FROM push_devices d
+                JOIN login_sessions s ON s.id = d.login_session_id
+                JOIN users u ON u.id = s.user_id
+                JOIN notifications n ON n.recipient_id = u.id AND n.event_key = :eventKey AND n.category = :category
+                LEFT JOIN notification_preferences p ON p.user_id = u.id
+                WHERE d.shard_id IS NOT NULL AND d.disabled_at IS NULL AND u.status = 'ACTIVE'
+                  AND s.revoked_at IS NULL AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
+                  AND %s
                 ON CONFLICT (topic, event_key) DO NOTHING
-                """.formatted(PAYLOAD)), event).param("topic", topic).update();
+                """.formatted(PAYLOAD, ALLOWS_PUSH.formatted(":category"))), event).param("prefix", prefix).update();
+    }
+
+    public boolean renewTopicLease(long id, UUID lease) {
+        return jdbc.sql("""
+                UPDATE push_jobs SET lease_expires_at = CURRENT_TIMESTAMP + INTERVAL '2 minutes'
+                WHERE id = :id AND topic IS NOT NULL AND lease_token = :lease
+                  AND lease_expires_at > CURRENT_TIMESTAMP AND expires_at > CURRENT_TIMESTAMP
+                """).param("id", id).param("lease", lease).update() > 0;
+    }
+
+    public boolean fallbackTopic(long id, UUID lease) {
+        // FCM에 아직 한 번도 토픽 발송을 시도하지 않은 작업만 개별 작업으로 전환한다.
+        // 전환과 원래 작업 종료를 단일 SQL로 커밋해 중복 발송 및 작업 유실을 방지한다.
+        return jdbc.sql("""
+                WITH converted AS (
+                    UPDATE push_jobs SET status = 'SKIPPED', last_error_code = 'SHARD_DEVICE_FALLBACK',
+                        finished_at = CURRENT_TIMESTAMP, lease_token = NULL, lease_expires_at = NULL
+                    WHERE id = :id AND lease_token = :lease AND lease_expires_at > CURRENT_TIMESTAMP
+                      AND expires_at > CURRENT_TIMESTAMP AND attempt_count = 1
+                      AND created_at <= CURRENT_TIMESTAMP - INTERVAL '30 seconds'
+                      AND topic IS NOT NULL
+                    RETURNING topic, category, event_key, payload, expires_at
+                ), queued AS (
+                    INSERT INTO push_jobs (installation_id, recipient_id, login_session_id, notification_id,
+                        category, event_key, payload, expires_at)
+                    SELECT d.installation_id, u.id, s.id, n.id, c.category, c.event_key, c.payload, c.expires_at
+                    FROM converted c
+                    JOIN push_devices d ON c.topic = CASE c.category
+                        WHEN 'ADMIN_NOTICE' THEN 'service-announcements-' || d.shard_id
+                        WHEN 'DORM_NOTICE' THEN 'dorm-notices-' || d.shard_id END
+                    JOIN login_sessions s ON s.id = d.login_session_id
+                    JOIN users u ON u.id = s.user_id
+                    JOIN notifications n ON n.recipient_id = u.id AND n.event_key = c.event_key AND n.category = c.category
+                    LEFT JOIN notification_preferences p ON p.user_id = u.id
+                    WHERE d.disabled_at IS NULL AND u.status = 'ACTIVE' AND s.revoked_at IS NULL
+                      AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul') AND %s
+                    ON CONFLICT (installation_id, recipient_id, event_key) DO NOTHING
+                    RETURNING id
+                )
+                SELECT EXISTS (SELECT 1 FROM converted)
+                """.formatted(ALLOWS_PUSH.formatted("c.category"))).param("id", id).param("lease", lease)
+                .query(Boolean.class).single();
     }
 
     public List<ClaimedJob> claim(UUID lease, int limit) {

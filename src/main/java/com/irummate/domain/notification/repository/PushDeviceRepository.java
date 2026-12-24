@@ -13,17 +13,17 @@ import java.util.UUID;
 public class PushDeviceRepository {
     private final JdbcClient jdbc;
 
-    public boolean register(AuthenticatedAccessToken session, UUID installationId, PushDeviceRequest request) {
+    public boolean register(AuthenticatedAccessToken session, UUID installationId, PushDeviceRequest request, long shardId) {
         // 다른 계정의 유효한 기기 등록은 기존 토큰과 일치할 때만 교체한다.
         return jdbc.sql("""
-                INSERT INTO push_devices (installation_id, login_session_id, platform, fcm_token)
-                SELECT :installationId, s.id, :platform, :token
+                INSERT INTO push_devices (installation_id, login_session_id, platform, fcm_token, shard_id)
+                SELECT :installationId, s.id, :platform, :token, :shardId
                   FROM login_sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.id = :sessionId AND u.id = :userId AND u.status = 'ACTIVE'
                    AND s.revoked_at IS NULL AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
                 ON CONFLICT (installation_id) DO UPDATE SET
                     login_session_id = EXCLUDED.login_session_id, platform = EXCLUDED.platform,
-                    fcm_token = EXCLUDED.fcm_token, updated_at = CURRENT_TIMESTAMP, disabled_at = NULL
+                    fcm_token = EXCLUDED.fcm_token, shard_id = EXCLUDED.shard_id, updated_at = CURRENT_TIMESTAMP, disabled_at = NULL
                 WHERE push_devices.disabled_at IS NOT NULL OR push_devices.fcm_token = EXCLUDED.fcm_token
                    OR EXISTS (
                        SELECT 1 FROM login_sessions previous
@@ -33,7 +33,7 @@ public class PushDeviceRepository {
                    )
                 """).param("sessionId", session.sessionId()).param("userId", session.userId())
                 .param("installationId", installationId).param("platform", request.platform().name())
-                .param("token", request.token()).update() > 0;
+                .param("token", request.token()).param("shardId", shardId).update() > 0;
     }
 
     public void disable(AuthenticatedAccessToken session, UUID installationId) {

@@ -22,8 +22,6 @@ import java.util.stream.Collectors;
 @Service
 @Transactional(readOnly = true)
 public class NotificationService {
-    public static final String ANNOUNCEMENT_TOPIC = "service-announcements";
-
     private final NotificationRepository inbox;
     private final PushJobRepository pushJobs;
     private final HashIdsUtils hashIds;
@@ -92,14 +90,24 @@ public class NotificationService {
             return;
         }
         if (all) {
-            inbox.insertInbox(event, null);
-            if (pushEnabled) {
-                pushJobs.enqueueTopic(event, ANNOUNCEMENT_TOPIC);
-            }
+            publishBroadcast(event);
             return;
         }
         var recipients = request.recipientIds().stream().map(hashIds::decode).collect(Collectors.toSet());
         publishToRecipients(event, recipients);
+    }
+
+    @Transactional
+    public void publishDormNotice(String externalId, String title) {
+        publishBroadcast(new NotificationEvent(NotificationCategory.DORM_NOTICE, "DORM_NOTICE_NEW",
+                externalId, "새 기숙사 공지", title, "NOTIFICATIONS", null));
+    }
+
+    private void publishBroadcast(NotificationEvent event) {
+        inbox.insertInbox(event, null);
+        if (pushEnabled) {
+            pushJobs.enqueueTopics(event);
+        }
     }
 
     private void publishToRecipients(NotificationEvent event, Set<Long> recipients) {

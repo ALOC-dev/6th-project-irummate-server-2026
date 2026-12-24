@@ -14,6 +14,7 @@ public class TopicSubscriptionRepository {
     private static final String JOIN_DEVICES = """
             FROM push_topic_subscriptions t
             LEFT JOIN push_devices d ON d.fcm_token = t.fcm_token
+                AND d.shard_id = t.shard_id AND d.installation_id = t.installation_id
             LEFT JOIN login_sessions s ON s.id = d.login_session_id
             LEFT JOIN users u ON u.id = s.user_id
             LEFT JOIN notification_preferences p ON p.user_id = u.id
@@ -21,54 +22,59 @@ public class TopicSubscriptionRepository {
     private static final String DESIRED = """
             (d.installation_id IS NOT NULL AND u.status = 'ACTIVE'
                 AND s.revoked_at IS NULL AND s.expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
-                AND NOT COALESCE(p.paused, false) AND COALESCE(p.admin_notice, true))
+                AND NOT COALESCE(p.paused, false)
+                AND CASE WHEN t.topic = 'service-announcements-' || t.shard_id THEN COALESCE(p.admin_notice, true)
+                         WHEN t.topic = 'dorm-notices-' || t.shard_id THEN COALESCE(p.dorm_notice, true)
+                         ELSE false END)
             """;
 
     private final JdbcClient jdbc;
 
-    public void track(String token) {
+    public void track(String token, UUID installationId, long shardId) {
         jdbc.sql("""
-                INSERT INTO push_topic_subscriptions (fcm_token) VALUES (:token)
-                ON CONFLICT (fcm_token) DO NOTHING
-                """).param("token", token).update();
+                INSERT INTO push_topic_subscriptions (fcm_token, topic, installation_id, shard_id)
+                VALUES (:token, 'service-announcements-' || :shardId, :installationId, :shardId),
+                       (:token, 'dorm-notices-' || :shardId, :installationId, :shardId)
+                ON CONFLICT (fcm_token, topic) DO UPDATE SET installation_id = EXCLUDED.installation_id
+                """).param("token", token).param("installationId", installationId).param("shardId", shardId).update();
     }
 
     public List<Change> claim(UUID lease, int limit) {
         // 기기와 세션, 푸시 설정에서 구독 여부를 계산한다.
         return jdbc.sql("""
                 WITH candidates AS (
-                    SELECT t.fcm_token, %s AS desired
+                    SELECT t.fcm_token, t.topic, %s AS desired
                     %s
                     WHERE t.subscribed IS DISTINCT FROM %s AND t.next_attempt_at <= CURRENT_TIMESTAMP
                       AND (t.lease_expires_at IS NULL OR t.lease_expires_at <= CURRENT_TIMESTAMP)
-                    ORDER BY desired, t.next_attempt_at, t.fcm_token
+                    ORDER BY t.next_attempt_at, desired, t.topic, t.fcm_token
                     LIMIT :limit FOR UPDATE OF t SKIP LOCKED
                 )
                 UPDATE push_topic_subscriptions t SET subscribed = NULL, lease_token = :lease,
                     lease_expires_at = CURRENT_TIMESTAMP + INTERVAL '2 minutes'
-                FROM candidates c WHERE t.fcm_token = c.fcm_token
-                RETURNING t.fcm_token, c.desired
+                FROM candidates c WHERE t.fcm_token = c.fcm_token AND t.topic = c.topic
+                RETURNING t.fcm_token, t.topic, c.desired
                 """.formatted(DESIRED, JOIN_DEVICES, DESIRED)).param("lease", lease).param("limit", limit)
-                .query((row, index) -> new Change(row.getString("fcm_token"), row.getBoolean("desired"))).list();
+                .query((row, index) -> new Change(row.getString("fcm_token"), row.getString("topic"), row.getBoolean("desired"))).list();
     }
 
-    public boolean hasOutstandingChanges() {
+    public boolean hasOutstandingChanges(String topic) {
         return jdbc.sql("""
                 SELECT EXISTS (
                     SELECT 1 %s
-                    WHERE t.subscribed IS DISTINCT FROM %s
+                    WHERE t.topic = :topic AND t.subscribed IS DISTINCT FROM %s
                 )
-                """.formatted(JOIN_DEVICES, DESIRED)).query(Boolean.class).single();
+                """.formatted(JOIN_DEVICES, DESIRED)).param("topic", topic).query(Boolean.class).single();
     }
 
-    public void finish(String token, UUID lease, Boolean subscribed) {
+    public void finish(String token, String topic, UUID lease, Boolean subscribed) {
         jdbc.sql("""
                 UPDATE push_topic_subscriptions SET subscribed = :subscribed, lease_token = NULL, lease_expires_at = NULL,
                     next_attempt_at = CURRENT_TIMESTAMP + :delay * INTERVAL '1 second'
-                WHERE fcm_token = :token AND lease_token = :lease
-                """).param("token", token).param("lease", lease).param("subscribed", subscribed, Types.BOOLEAN)
+                WHERE fcm_token = :token AND topic = :topic AND lease_token = :lease
+                """).param("token", token).param("topic", topic).param("lease", lease).param("subscribed", subscribed, Types.BOOLEAN)
                 .param("delay", subscribed == null ? 30 : 0).update();
     }
 
-    public record Change(String token, boolean subscribe) {}
+    public record Change(String token, String topic, boolean subscribe) {}
 }

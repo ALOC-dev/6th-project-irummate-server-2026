@@ -85,7 +85,7 @@ class NotificationServicePushConfigTest {
 
         verify(inbox).registerAnnouncement(event.key());
         verify(inbox).insertInbox(event, null);
-        verify(pushJobs, times(enabled ? 1 : 0)).enqueueTopic(event, NotificationService.ANNOUNCEMENT_TOPIC);
+        verify(pushJobs, times(enabled ? 1 : 0)).enqueueTopics(event);
     }
 
     @ParameterizedTest
@@ -102,6 +102,17 @@ class NotificationServicePushConfigTest {
 
         verify(inbox).insertInbox(event, recipients);
         verify(pushJobs, times(enabled ? 1 : 0)).enqueueDevices(event, recipients, List.of(10L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void dormNoticeUsesBroadcastAndHonorsGlobalPushFlag(boolean enabled) {
+        var service = new NotificationService(inbox, pushJobs, hashIds, enabled);
+        var event = new NotificationEvent(NotificationCategory.DORM_NOTICE, "DORM_NOTICE_NEW",
+                "42", "새 기숙사 공지", "title", "NOTIFICATIONS", null);
+        service.publishDormNotice("42", "title");
+        verify(inbox).insertInbox(event, null);
+        verify(pushJobs, times(enabled ? 1 : 0)).enqueueTopics(event);
     }
 
     @Test

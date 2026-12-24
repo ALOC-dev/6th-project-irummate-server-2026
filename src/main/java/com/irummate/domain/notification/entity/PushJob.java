@@ -32,7 +32,7 @@ import java.util.UUID;
                         (topic IS NULL AND installation_id IS NOT NULL AND recipient_id IS NOT NULL
                             AND login_session_id IS NOT NULL)
                         OR (topic IS NOT NULL AND installation_id IS NULL AND recipient_id IS NULL
-                            AND login_session_id IS NULL AND notification_id IS NULL AND category = 'ADMIN_NOTICE')
+                            AND login_session_id IS NULL AND notification_id IS NULL AND category IN ('ADMIN_NOTICE', 'DORM_NOTICE'))
                         """),
                 @CheckConstraint(name = "chk_push_job_expiry", constraint = "expires_at > created_at"),
                 @CheckConstraint(name = "push_jobs_attempt_count_check", constraint = "attempt_count >= 0"),
