@@ -7,8 +7,10 @@ import com.irummate.domain.admin.service.AdminUserService;
 import com.irummate.domain.admin.service.AdminCertificationService;
 import com.irummate.domain.admin.service.AdminMonitoringService;
 import com.irummate.domain.admin.dto.AdminCertificationApproveRequestDto;
+import com.irummate.domain.admin.dto.AdminUserBanRequestDto;
 import com.irummate.domain.admin.dto.AdminMonitoringUserResponseDto;
 import com.irummate.domain.admin.repository.AdminMonitoringRepository;
+import com.irummate.domain.auth.entity.LoginSession;
 import com.irummate.domain.calendar.service.CalendarEventExtractionService;
 import com.irummate.domain.certification.dto.CertificationRequestDto;
 import com.irummate.domain.certification.service.CertificationService;
@@ -105,6 +107,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -818,6 +822,9 @@ class IrummateApplicationTests {
         Long pairId = pair.getId();
         Long unconfirmedId = unconfirmed.getId();
         Long roomId = chatService.createChatRoomIfNotExists(pairId).getId();
+        UUID withdrawnSessionId = persistLoginSession(withdrawn);
+        UUID secondWithdrawnSessionId = persistLoginSession(withdrawn);
+        UUID remainingSessionId = persistLoginSession(remaining);
         entityManager.flush();
         entityManager.clear();
 
@@ -835,6 +842,10 @@ class IrummateApplicationTests {
                 Long.class, withdrawn)).isZero();
         assertThat(matchRepository.findById(unconfirmedId).orElseThrow().getStatusOf(withdrawn)).isEqualTo(MatchStatus.CLOSED);
         assertThat(entityManager.find(ChatRoom.class, roomId).isClosed()).isTrue();
+        assertThat(entityManager.find(Users.class, withdrawn).getStatus()).isEqualTo(UserStatus.WITHDRAWN);
+        assertThat(entityManager.find(LoginSession.class, withdrawnSessionId).getRevokedAt()).isNotNull();
+        assertThat(entityManager.find(LoginSession.class, secondWithdrawnSessionId).getRevokedAt()).isNotNull();
+        assertThat(entityManager.find(LoginSession.class, remainingSessionId).getRevokedAt()).isNull();
 
         assertThat(matchingService.getMatchingStatus(remaining)).singleElement().satisfies(card -> {
             assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
@@ -848,6 +859,34 @@ class IrummateApplicationTests {
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> matchingService.getConfirmedContact(remaining, withdrawn));
         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @Transactional
+    void banningRevokesSessionsAndPreservesUserDetailsInResponse() {
+        Long target = savePreferences("ban-session-target", 1, 1, "FEMALE");
+        Long other = savePreferences("ban-session-other", 1, 1, "FEMALE");
+        Users admin = Users.builder().oauthId("ban-session-admin").nickname("ban-session-admin").build();
+        ReflectionTestUtils.setField(admin, "role", UserRole.ADMIN);
+        entityManager.persist(admin);
+        Long matchId = persistHeartMatch(target, other).getId();
+        UUID targetSessionId = persistLoginSession(target);
+        UUID otherSessionId = persistLoginSession(other);
+        entityManager.flush();
+        entityManager.clear();
+
+        AdminUserBanRequestDto request = new AdminUserBanRequestDto();
+        ReflectionTestUtils.setField(request, "reason", "test ban");
+        var response = adminUserService.banUser(admin.getId(), hashIdsUtils.encode(target), request);
+        assertThat(response.getStatus()).isEqualTo("BANNED");
+        assertThat(response.getRealName()).isEqualTo("ban-session-target");
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(entityManager.find(Users.class, target).getStatus()).isEqualTo(UserStatus.BANNED);
+        assertThat(entityManager.find(LoginSession.class, targetSessionId).getRevokedAt()).isNotNull();
+        assertThat(entityManager.find(LoginSession.class, otherSessionId).getRevokedAt()).isNull();
+        assertThat(matchRepository.findById(matchId).orElseThrow().getStatusOf(target)).isEqualTo(MatchStatus.CLOSED);
     }
 
     @Test
@@ -1449,6 +1488,40 @@ class IrummateApplicationTests {
             var approved = adminCertificationService.approveCertification(fixture.userId(), fixture.publicId(), request);
             assertThat(approved.getStatus()).isEqualTo("APPROVED");
             assertThat(approved.getVersion()).isEqualTo(2L);
+        } finally {
+            deleteCertificationFixture(fixture.userId());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void resubmissionDeletesPreviousImageOnlyAfterDatabaseCommit(boolean committed) {
+        String semester = SemesterUtils.currentSemester();
+        CertificationFixture fixture = saveCertificationFixture(CertificationStatus.REJECTED, semester);
+        String prefix = "certifications/" + semester + "/" + fixture.userId() + "/";
+        String oldKey = prefix + "old.png";
+        String newKey = prefix + "new.png";
+        try {
+            CertificationRequestDto request = new CertificationRequestDto();
+            ReflectionTestUtils.setField(request, "imageKey", newKey);
+            new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+                certificationService.createCertification(fixture.userId(), request);
+                verify(s3Utils, never()).delete(anyString());
+                if (!committed) {
+                    transaction.setRollbackOnly();
+                }
+            });
+
+            Certification saved = certificationRepository.findById(fixture.certificationId()).orElseThrow();
+            assertThat(saved.getImageKey()).isEqualTo(committed ? newKey : oldKey);
+            assertThat(saved.getCertificationStatus())
+                    .isEqualTo(committed ? CertificationStatus.PENDING : CertificationStatus.REJECTED);
+            if (committed) {
+                verify(s3Utils).delete(oldKey);
+            } else {
+                verify(s3Utils, never()).delete(oldKey);
+            }
+            verify(s3Utils, never()).delete(newKey);
         } finally {
             deleteCertificationFixture(fixture.userId());
         }
@@ -2223,6 +2296,13 @@ class IrummateApplicationTests {
             certification.approve(null, null, expiresAt);
         }
         entityManager.persist(certification);
+    }
+
+    private UUID persistLoginSession(Long userId) {
+        LoginSession session = new LoginSession(entityManager.getReference(Users.class, userId),
+                UUID.randomUUID().toString(), LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1));
+        entityManager.persist(session);
+        return session.getId();
     }
 
     private Long savePreferences(String name, int bedtime, int smokingStatus, String gender) {

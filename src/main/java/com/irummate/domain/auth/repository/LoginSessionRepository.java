@@ -53,7 +53,7 @@ public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<LoginSession> findByRefreshTokenHash(String refreshTokenHash);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             update LoginSession session
                set session.revokedAt = :revokedAt
