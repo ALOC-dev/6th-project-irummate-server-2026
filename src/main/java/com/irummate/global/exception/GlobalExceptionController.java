@@ -88,7 +88,10 @@ public class GlobalExceptionController {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<GlobalApiResponse<?>> handleValidationException(MethodArgumentNotValidException e){
 
-        log.warn("Validation failed: {}", e.getMessage());
+        List<String> failedFields = e.getBindingResult().getFieldErrors().stream()
+                .map(fe -> fe.getField() + "(" + fe.getCode() + ")")
+                .toList();
+        log.warn("Validation failed: fields={}", failedFields);
 
         List<GlobalApiResponse.ErrorResponse> errors = e.getBindingResult()
                 .getFieldErrors()

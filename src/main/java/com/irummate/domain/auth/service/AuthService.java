@@ -47,6 +47,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -69,14 +70,18 @@ public class AuthService {
 
     private final SecureRandom secureRandom = new SecureRandom();
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate kakaoRestTemplate;
 
     @Transactional
     public LoginResult loginOrRegister(String code) {
         KakaoTokenResponseDto tokenResponse = getKakaoToken(code);
         KakaoUserInfoResponseDto userInfo = getKakaoUserInfo(tokenResponse.getAccessToken());
 
+        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))")
+                .setParameter("identity", "KAKAO:" + userInfo.getId()).getSingleResult();
         UserRegistration userRegistration = findOrCreateUser(userInfo);
+        usersRepository.findByIdForUpdate(userRegistration.user().getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         return issueLoginResult(userRegistration);
     }
 
@@ -133,7 +138,7 @@ public class AuthService {
         return new LoginResult(response, refreshToken);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = BusinessException.class)
     public RefreshResult refreshAccessToken(String refreshToken) {
         LoginSession session = loginSessionRepository.findByRefreshTokenHash(hashRefreshToken(refreshToken))
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
@@ -166,13 +171,25 @@ public class AuthService {
     }
 
     @Transactional
-    public void logout(String refreshToken) {
-        if (refreshToken == null || refreshToken.isBlank()) {
-            return;
+    public void logout(String refreshToken, String authorizationHeader) {
+        boolean revoked = false;
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            var found = loginSessionRepository.findForLogoutByRefreshTokenHash(hashRefreshToken(refreshToken));
+            if (found.isPresent()) { found.get().revoke(); revoked = true; }
         }
-        loginSessionRepository.findByRefreshTokenHash(hashRefreshToken(refreshToken))
-                .ifPresent(LoginSession::revoke);
+        if (!revoked && authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
+            try {
+                var claims = jwtTokenProvider.parseClaims(authorizationHeader.substring(7));
+                if (!"access".equals(claims.get("type", String.class))) return;
+                UUID sessionId = UUID.fromString(claims.get("sid", String.class));
+                Long userId = hashIdsUtils.decode(claims.getSubject());
+                loginSessionRepository.findById(sessionId)
+                        .filter(s -> s.getUser().getId().equals(userId)).ifPresent(LoginSession::revoke);
+            } catch (Exception ignored) { }
+        }
     }
+
+    public void logout(String refreshToken) { logout(refreshToken, null); }
 
     public AuthStatusResponseDto getCurrentUserStatus() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -304,7 +321,7 @@ public class AuthService {
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
 
         try {
-            KakaoTokenResponseDto response = restTemplate.postForObject(tokenUri, request, KakaoTokenResponseDto.class);
+            KakaoTokenResponseDto response = kakaoRestTemplate.postForObject(tokenUri, request, KakaoTokenResponseDto.class);
             if (response == null || response.getAccessToken() == null) {
                 throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
             }
@@ -325,7 +342,7 @@ public class AuthService {
         HttpEntity<?> request = new HttpEntity<>(headers);
 
         try {
-            KakaoUserInfoResponseDto response = restTemplate.exchange(
+            KakaoUserInfoResponseDto response = kakaoRestTemplate.exchange(
                     userInfoUri,
                     HttpMethod.GET,
                     request,

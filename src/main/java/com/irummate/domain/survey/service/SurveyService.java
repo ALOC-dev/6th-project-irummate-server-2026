@@ -42,8 +42,7 @@ public class SurveyService {
     @Transactional
     public void saveSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
 
-        Users user = usersRepository.findByIdForUpdate(userId)
-                .orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));
+        Users user = requireActiveUserForUpdate(userId);
 
         if(userPreferencesRepository.findByUserId(userId).isPresent()) {
             throw new BusinessException(ErrorCode.SURVEY_ALREADY_SUBMITTED);
@@ -66,6 +65,8 @@ public class SurveyService {
     @Transactional
     public UserPreferencesResponseDto updateSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
 
+        requireActiveUserForUpdate(userId);
+
         // 행 잠금 후 isMatched를 검사해야 동시에 커밋된 최종 확정(is_matched=true)을 덮어쓰지 않음
         // 잠금 대기 없이 실패(NOWAIT)하면 PessimisticLockingFailureException → 409
         UserPreferences userPreferences = requireCompleted(
@@ -87,6 +88,14 @@ public class SurveyService {
         userPreferencesRepository.saveAndFlush(userPreferences);
 
         return UserPreferencesDtoMapper.toDto(userPreferences);
+    }
+
+    private Users requireActiveUserForUpdate(Long userId) {
+        Users user = usersRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == com.irummate.domain.user.entity.UserStatus.WITHDRAWN) throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        if (user.getStatus() == com.irummate.domain.user.entity.UserStatus.BANNED) throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        return user;
     }
 
     // 조회한 설문으로 완료 여부까지 확인

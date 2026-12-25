@@ -30,6 +30,9 @@ public class LoginSession {
     @Column(name = "refresh_token_hash", nullable = false, unique = true, length = 64)
     private String refreshTokenHash;
 
+    @Column(name = "previous_refresh_token_hash", length = 64)
+    private String previousRefreshTokenHash;
+
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
@@ -58,6 +61,7 @@ public class LoginSession {
     }
 
     public void rotate(String newHash, LocalDateTime newExpiresAt) {
+        this.previousRefreshTokenHash = this.refreshTokenHash;
         this.refreshTokenHash = newHash;
         this.expiresAt = newExpiresAt;
         this.lastUsedAt = now();

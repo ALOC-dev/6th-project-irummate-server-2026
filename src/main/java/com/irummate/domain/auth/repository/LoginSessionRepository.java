@@ -53,6 +53,10 @@ public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<LoginSession> findByRefreshTokenHash(String refreshTokenHash);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select session from LoginSession session where session.refreshTokenHash = :hash or session.previousRefreshTokenHash = :hash")
+    Optional<LoginSession> findForLogoutByRefreshTokenHash(@Param("hash") String hash);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             update LoginSession session

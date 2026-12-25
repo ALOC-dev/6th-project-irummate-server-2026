@@ -3,6 +3,7 @@ package com.irummate.domain.user.dto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -11,9 +12,11 @@ import lombok.NoArgsConstructor;
 public class UserDetailsRequestDto {
 
     @NotBlank(message = "realName은 필수입니다.")
+    @Size(max = 50, message = "realName은 50자를 초과할 수 없습니다.")
     private String realName;
 
     @NotBlank(message = "studentId는 필수입니다.")
+    @Size(max = 20, message = "studentId는 20자를 초과할 수 없습니다.")
     private String studentId;
 
     @NotNull(message = "age는 필수입니다.")
@@ -24,6 +27,7 @@ public class UserDetailsRequestDto {
     private String gender;
 
     @NotBlank(message = "department는 필수입니다.")
+    @Size(max = 100, message = "department는 100자를 초과할 수 없습니다.")
     private String department;
 
     @NotBlank(message = "phoneNumber is required.")

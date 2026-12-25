@@ -70,7 +70,7 @@ public class UserDetailsService {
     private final ChatRoomRepository chatRoomRepository;
     private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate kakaoRestTemplate;
 
     /**
      * 역할: 사용자의 추가 필수 정보(본명, 학번, 나이 등)를 최초로 저장합니다.
@@ -80,8 +80,7 @@ public class UserDetailsService {
     public UserDetailsResponseDto createDetails(Long userId, UserDetailsRequestDto request) {
         validateAge(request.getAge());
         Long userPk = Long.valueOf(userId);
-        Users user = usersRepository.findByIdForUpdate(userPk)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        Users user = requireActiveUserForUpdate(userPk);
         // 이미 상세 정보가 등록된 유저인지 검사합니다.
         if (userDetailsRepository.existsById(userPk)) {
             // 이미 존재한다면 예외(409 Conflict)를 발생시킵니다.
@@ -112,8 +111,7 @@ public class UserDetailsService {
     @Transactional
     public UserDetailsResponseDto updateDetails(Long userId, UserDetailsUpdateRequestDto request) {
         if (request.getAge() != null) validateAge(request.getAge());
-        usersRepository.findByIdForUpdate(userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        requireActiveUserForUpdate(userId);
         privacyConsentService.requireRequiredConsents(userId);
         Long userPk = Long.valueOf(userId);
 
@@ -176,8 +174,7 @@ public class UserDetailsService {
     public UserProfileUpdateResponseDto updateProfile(Long userId, UserProfileUpdateRequestDto request) {
         Long userPk = Long.valueOf(userId);
         // 1. 수정할 유저를 DB에서 찾습니다.
-        Users user = usersRepository.findByIdForUpdate(userPk)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        Users user = requireActiveUserForUpdate(userPk);
 
         // 2. 더티 체킹: 엔티티 객체의 값을 바꿔줍니다.
         // 스프링은 트랜잭션 안에서 객체의 값이 바뀌면, 메서드가 끝날 때 자동으로 DB에 UPDATE 쿼리를 날려줍니다.
@@ -327,9 +324,17 @@ public class UserDetailsService {
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
 
         try {
-            restTemplate.postForObject("https://kapi.kakao.com/v1/user/unlink", request, String.class);
+            kakaoRestTemplate.postForObject("https://kapi.kakao.com/v1/user/unlink", request, String.class);
         } catch (RestClientException e) {
             throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
         }
+    }
+
+    private Users requireActiveUserForUpdate(Long userId) {
+        Users user = usersRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == UserStatus.WITHDRAWN) throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        if (user.getStatus() == UserStatus.BANNED) throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        return user;
     }
 }
