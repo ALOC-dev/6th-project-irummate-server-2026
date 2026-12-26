@@ -5,7 +5,6 @@ import com.irummate.domain.report.dto.ReportResponseDto;
 import com.irummate.domain.report.dto.ReportsResponseDto;
 import com.irummate.domain.report.dto.ReportReviewRequestDto;
 import com.irummate.domain.report.entity.ReportStatus;
-import com.irummate.domain.report.entity.ReportSourceType;
 import com.irummate.domain.report.service.ReportService;
 import com.irummate.global.response.GlobalApiResponse;
 import com.irummate.global.util.HashIdsUtils;
@@ -41,7 +40,7 @@ public class ReportController {
     @GetMapping("/api/admin/reports")
     public ResponseEntity<GlobalApiResponse<ReportsResponseDto>> findReports(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size, @RequestParam(required=false) ReportStatus status, @RequestParam(required=false) ReportSourceType sourceType, @RequestParam(required=false) String reportedUserId) {
+            @RequestParam(defaultValue = "20") int size, @RequestParam(required=false) ReportStatus status, @RequestParam(required=false) String sourceType, @RequestParam(required=false) String reportedUserId) {
         return ResponseEntity.ok(GlobalApiResponse.success(
                 HttpStatus.OK, "신고 목록 조회 성공", reportService.findReports(page, size, status, sourceType, reportedUserId == null || reportedUserId.isBlank() ? null : hashIdsUtils.decode(reportedUserId))));
     }

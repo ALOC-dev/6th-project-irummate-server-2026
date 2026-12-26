@@ -34,9 +34,8 @@ public class Report {
     @JoinColumn(name = "reported_id", nullable = false, foreignKey = @ForeignKey(name = "fk_user_reports_reported"))
     private Users reported; // 신고당한 회원
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "source_type", nullable = false, length = 30)
-    private ReportSourceType sourceType;
+    private String sourceType;
 
     @Column(nullable = false, columnDefinition = "TEXT")
     private String reason;
@@ -49,13 +48,13 @@ public class Report {
     @Column(name="reviewed_at") private LocalDateTime reviewedAt;
     @Column(name="admin_note", length=500) private String adminNote;
 
-    public Report(Users reporter, Users reported, ReportSourceType sourceType, String reason) {
+    public Report(Users reporter, Users reported, String sourceType, String reason) {
         this(reporter, reported, sourceType, null, reason);
     }
-    public Report(Users reporter, Users reported, ReportSourceType sourceType, String sourceId, String reason) {
+    public Report(Users reporter, Users reported, String sourceType, String sourceId, String reason) {
         this.reporter = reporter;
         this.reported = reported;
-        this.sourceType = sourceType;
+        this.sourceType = sourceType.strip();
         this.sourceId = sourceId == null || sourceId.isBlank() ? null : sourceId.strip();
         this.reason = reason.strip();
     }

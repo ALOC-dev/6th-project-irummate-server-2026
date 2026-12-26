@@ -5,7 +5,6 @@ import com.irummate.domain.report.dto.ReportResponseDto;
 import com.irummate.domain.report.dto.ReportsResponseDto;
 import com.irummate.domain.report.entity.Report;
 import com.irummate.domain.report.entity.ReportStatus;
-import com.irummate.domain.report.entity.ReportSourceType;
 import com.irummate.domain.report.dto.ReportReviewRequestDto;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
@@ -52,7 +51,8 @@ public class ReportService {
     public ReportsResponseDto findReports(int page, int size) {
         return findReports(page,size,null,null,null);
     }
-    public ReportsResponseDto findReports(int page, int size, ReportStatus status, ReportSourceType sourceType, Long reportedUserId) {
+    public ReportsResponseDto findReports(int page, int size, ReportStatus status, String sourceType, Long reportedUserId) {
+        sourceType = sourceType == null || sourceType.isBlank() ? null : sourceType.strip();
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
