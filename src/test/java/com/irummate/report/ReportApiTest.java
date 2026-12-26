@@ -4,7 +4,7 @@ import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.matching.repository.MatchingConfigRepository;
 import com.irummate.domain.report.controller.ReportController;
 import com.irummate.domain.report.entity.Report;
-import com.irummate.domain.report.entity.ReportSourceType;
+import com.irummate.domain.report.entity.ReportStatus;
 import com.irummate.domain.report.repository.ReportRepository;
 import com.irummate.domain.report.service.ReportService;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
@@ -123,7 +123,7 @@ class ReportApiTest {
         verify(reports).save(saved.capture());
         assertThat(saved.getValue().getReporter()).isSameAs(reporter);
         assertThat(saved.getValue().getReported()).isSameAs(reported);
-        assertThat(saved.getValue().getSourceType()).isEqualTo(ReportSourceType.CHAT);
+        assertThat(saved.getValue().getSourceType()).isEqualTo("CHAT");
         assertThat(saved.getValue().getReason()).isEqualTo("반복적인 욕설");
     }
 
@@ -140,14 +140,25 @@ class ReportApiTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "{}", "{\"sourceType\":\"CHAT\",\"reason\":\"   \"}",
-            "{\"sourceType\":\"UNKNOWN\",\"reason\":\"사유\"}",
-            "{\"sourceType\":0,\"reason\":\"사유\"}", "{"
+            "{\"sourceType\":\"chat\",\"reason\":\"사유\"}",
+            "{\"sourceType\":\"   \",\"reason\":\"사유\"}",
+            "{\"sourceType\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"reason\":\"사유\"}", "{"
     })
     void rejectsInvalidBody(String body) throws Exception {
         mvc.perform(post("/api/users/{id}/reports", hashIds.encode(2L))
                         .header("Authorization", userToken).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(reports);
+    }
+
+    @Test void acceptsCustomUppercaseSourceType() throws Exception {
+        mvc.perform(post("/api/users/{id}/reports", hashIds.encode(2L))
+                        .header("Authorization", userToken).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceType\":\"GROUP_CHAT\",\"reason\":\"욕설\"}"))
+                .andExpect(status().isCreated());
+        var saved = ArgumentCaptor.forClass(Report.class);
+        verify(reports).save(saved.capture());
+        assertThat(saved.getValue().getSourceType()).isEqualTo("GROUP_CHAT");
     }
 
     @Test void rejectsOversizedReason() throws Exception {
@@ -180,15 +191,49 @@ class ReportApiTest {
         when(report.getReporterNickname()).thenReturn("신고자");
         when(report.getReportedId()).thenReturn(2L);
         when(report.getReportedNickname()).thenReturn("대상");
-        when(report.getSourceType()).thenReturn(ReportSourceType.CHAT);
+        when(report.getSourceType()).thenReturn("CHAT");
         when(report.getReason()).thenReturn("신고 사유");
         when(report.getCreatedAt()).thenReturn(LocalDateTime.of(2026, 11, 15, 12, 0));
+        when(report.getReporterStatus()).thenReturn(UserStatus.ACTIVE);
+        when(report.getReportedStatus()).thenReturn(UserStatus.ACTIVE);
+        when(report.getStatus()).thenReturn(ReportStatus.PENDING);
         return report;
+    }
+
+    @Test void rejectsReportingAdmin() throws Exception {
+        mvc.perform(post("/api/users/{id}/reports", hashIds.encode(3L)).header("Authorization", userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(validBody())).andExpect(status().isForbidden());
+    }
+
+    @Test void rejectsDuplicateReportWithinTenMinutes() throws Exception {
+        when(reports.existsByReporter_IdAndReported_IdAndCreatedAtAfter(eq(1L), eq(2L), any())).thenReturn(true);
+        mvc.perform(post("/api/users/{id}/reports", hashIds.encode(2L)).header("Authorization", userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(validBody())).andExpect(status().isConflict());
+    }
+
+    @Test void rejectsHourlyReportLimitExceeded() throws Exception {
+        when(reports.countByReporter_IdAndCreatedAtAfter(eq(1L), any())).thenReturn(10L);
+        mvc.perform(post("/api/users/{id}/reports", hashIds.encode(2L)).header("Authorization", userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(validBody())).andExpect(status().isTooManyRequests());
+    }
+
+    @Test void adminCanReviewReportAndOrdinaryUserIsForbidden() throws Exception {
+        Report report = mock(Report.class);
+        when(report.getId()).thenReturn(10L); when(report.getReporter()).thenReturn(reporter); when(report.getReported()).thenReturn(reported);
+        when(report.getSourceType()).thenReturn("CHAT"); when(report.getReason()).thenReturn("reason");
+        when(report.getCreatedAt()).thenReturn(LocalDateTime.now()); when(report.getStatus()).thenReturn(ReportStatus.ACTION_TAKEN);
+        when(reports.findById(10L)).thenReturn(Optional.of(report));
+        mvc.perform(patch("/api/admin/reports/{id}", hashIds.encode(10L)).header("Authorization", adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTION_TAKEN\",\"adminNote\":\"7일 정지\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ACTION_TAKEN"));
+        mvc.perform(patch("/api/admin/reports/{id}", hashIds.encode(10L)).header("Authorization", userToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTION_TAKEN\"}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test void adminListAndDetailEncodeAllIds() throws Exception {
         var report = reportView();
-        when(reports.findReports(PageRequest.of(0, 20)))
+        when(reports.findReports(null, null, null, PageRequest.of(0, 20)))
                 .thenReturn(new PageImpl<>(List.of(report), PageRequest.of(0, 20), 1));
         when(reports.findReport(10L)).thenReturn(Optional.of(report));
         mvc.perform(get("/api/admin/reports").header("Authorization", adminToken))
@@ -202,7 +247,7 @@ class ReportApiTest {
     }
 
     @Test void adminCanReadEmptyListAndMissingReportReturns404() throws Exception {
-        when(reports.findReports(PageRequest.of(0, 20)))
+        when(reports.findReports(null, null, null, PageRequest.of(0, 20)))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
         mvc.perform(get("/api/admin/reports").header("Authorization", adminToken))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").isEmpty());

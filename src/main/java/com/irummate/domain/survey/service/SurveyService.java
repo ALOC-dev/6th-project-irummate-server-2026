@@ -12,21 +12,25 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.irummate.global.moderation.ContentModerationService;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class SurveyService {
 
     private final UsersRepository usersRepository;
     private final UserPreferencesRepository userPreferencesRepository;
     private final MatchingPeriodProvider matchingPeriodProvider;
     private final Clock clock;
+    private final ContentModerationService contentModerationService;
+    public SurveyService(UsersRepository u, UserPreferencesRepository p, MatchingPeriodProvider m, Clock c) { this(u,p,m,c,new ContentModerationService()); }
 
 
     @Transactional(readOnly = true)
@@ -40,6 +44,7 @@ public class SurveyService {
 
     @Transactional
     public void saveSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
+        contentModerationService.validateClean(requestDto.getIntroduce());
 
         Users user = requireActiveUserForUpdate(userId);
 
@@ -63,6 +68,7 @@ public class SurveyService {
 
     @Transactional
     public UserPreferencesResponseDto updateSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
+        contentModerationService.validateClean(requestDto.getIntroduce());
 
         requireActiveUserForUpdate(userId);
 

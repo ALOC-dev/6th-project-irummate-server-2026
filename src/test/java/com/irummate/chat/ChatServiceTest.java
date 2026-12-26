@@ -23,10 +23,13 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.domain.block.service.UserBlockService;
+import com.irummate.global.moderation.ContentModerationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
@@ -43,6 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
 
 @ExtendWith(MockitoExtension.class)
 class ChatServiceTest {
@@ -70,6 +74,8 @@ class ChatServiceTest {
 
     @Mock
     private NotificationService notifications;
+    @Mock private UserBlockService userBlocks;
+    @Spy private ContentModerationService contentModerationService = new ContentModerationService();
 
     @Mock
     private Clock clock;
@@ -133,6 +139,8 @@ class ChatServiceTest {
         Long userId = 2L;
 
         givenActiveUser(userId);
+        ChatRoom room = readRoom();
+        when(chatRoomRepository.findById(7L)).thenReturn(Optional.of(room));
         when(chatMessageRepository.existsByIdAndRoom_Id(105L, roomId)).thenReturn(true);
         when(chatRoomMemberRepository.advanceReadCursor(roomId, userId, 105L)).thenReturn(1);
         when(hashIdsUtils.encode(userId)).thenReturn("hashed-reader");
@@ -155,6 +163,8 @@ class ChatServiceTest {
         Long userId = 2L;
 
         givenActiveUser(userId);
+        ChatRoom room = readRoom();
+        when(chatRoomRepository.findById(7L)).thenReturn(Optional.of(room));
         when(chatMessageRepository.existsByIdAndRoom_Id(105L, roomId)).thenReturn(true);
 
         ChatReadResult result = chatService.markMessagesAsRead(roomId, userId, 105L);
@@ -166,11 +176,22 @@ class ChatServiceTest {
     @Test
     void markMessagesAsReadRejectsMessageOutsideTheRoom() {
         givenActiveUser(2L);
+        ChatRoom room = readRoom();
+        when(chatRoomRepository.findById(7L)).thenReturn(Optional.of(room));
 
         assertThatThrownBy(() -> chatService.markMessagesAsRead(7L, 2L, 105L))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
         verify(chatRoomMemberRepository, never()).advanceReadCursor(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test void markMessagesAsReadRejectsBlockedMatchUsers() {
+        givenActiveUser(2L);
+        ChatRoom room = mock(ChatRoom.class); MatchRequests request = mock(MatchRequests.class); Users low = mock(Users.class), high = mock(Users.class);
+        when(room.getType()).thenReturn(ChatRoomType.MATCH); when(room.getMatchRequest()).thenReturn(request); when(request.getUserLow()).thenReturn(low); when(request.getUserHigh()).thenReturn(high);
+        when(low.getId()).thenReturn(1L); when(high.getId()).thenReturn(2L); when(chatRoomRepository.findById(7L)).thenReturn(Optional.of(room));
+        doThrow(new BusinessException(ErrorCode.USER_BLOCKED)).when(userBlocks).validateNotBlocked(1L, 2L);
+        assertThatThrownBy(() -> chatService.markMessagesAsRead(7L, 2L, 105L)).isInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -233,4 +254,5 @@ class ChatServiceTest {
         when(clock.getZone()).thenReturn(zone);
         when(clock.instant()).thenReturn(time.atZone(zone).toInstant());
     }
+    private ChatRoom readRoom() { ChatRoom room=mock(ChatRoom.class); when(room.getType()).thenReturn(ChatRoomType.RECRUITMENT); return room; }
 }
