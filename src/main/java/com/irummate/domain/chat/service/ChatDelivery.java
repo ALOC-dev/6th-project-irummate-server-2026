@@ -77,20 +77,20 @@ public class ChatDelivery {
     }
 
     private void send(ChatSocketSessions.Socket socket, Long roomId, Object payload) {
-        send(socket.id(), ChatSocketSessions.EVENTS_QUEUE, roomId, payload);
+        send(socket.id(), roomId, payload);
     }
 
     public void acknowledge(String socketId, ChatSendAckDto acknowledgement) {
-        send(socketId, ChatSocketSessions.ACKS_QUEUE, acknowledgement.roomId(), acknowledgement);
+        send(socketId, acknowledgement.roomId(), acknowledgement);
     }
 
-    private void send(String socketId, String destination, Long roomId, Object payload) {
+    private void send(String socketId, Long roomId, Object payload) {
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         headers.setSessionId(socketId);
         headers.setHeader(ChatSocketSessions.ROOM_HEADER, roomId);
         headers.setHeader(ChatSocketSessions.SOCKET_HEADER, socketId);
         headers.setLeaveMutable(true);
         // Using the socket ID as the user destination confines this message to that exact socket.
-        messaging.convertAndSendToUser(socketId, destination, payload, headers.getMessageHeaders());
+        messaging.convertAndSendToUser(socketId, ChatSocketSessions.EVENTS_QUEUE, payload, headers.getMessageHeaders());
     }
 }
