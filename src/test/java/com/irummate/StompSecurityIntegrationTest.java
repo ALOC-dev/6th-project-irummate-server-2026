@@ -156,37 +156,62 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     }
 
     @Test
-    void acknowledgementGoesOnlyToSendingSocketAndSimultaneousRetryKeepsOneMessage() throws Exception {
+    void sharedEventSubscriptionAcknowledgesOnlySendingSocketAndKeepsOneMessageOnRetry() throws Exception {
         var sender = connect(access(ALICE, aliceSession));
         var secondSocket = connect(access(ALICE, aliceSession));
         var recipient = connect(access(BOB, bobSession));
-        var senderAcks = subscribe(sender, ALICE, "/user/queue/chat-acks");
+        var senderEvents = subscribe(sender, ALICE, "/user/queue/chat-events");
         var senderErrors = subscribe(sender, ALICE, "/user/queue/chat-errors");
-        var secondSocketAcks = subscribe(secondSocket, ALICE, "/user/queue/chat-acks");
-        var recipientAcks = subscribe(recipient, BOB, "/user/queue/chat-acks");
+        var secondSocketEvents = subscribe(secondSocket, ALICE, "/user/queue/chat-events");
+        var recipientEvents = subscribe(recipient, BOB, "/user/queue/chat-events");
         var clientMessageId = UUID.randomUUID();
         byte[] payload = json.writeValueAsBytes(java.util.Map.of(
                 "roomId", roomId, "message", "same request", "clientMessageId", clientMessageId));
 
         sender.session.send(chatHeaders(), payload);
         sender.session.send(chatHeaders(), payload);
-        String firstAck = senderAcks.poll(5, TimeUnit.SECONDS);
-        String retryAck = senderAcks.poll(5, TimeUnit.SECONDS);
-        assertThat(firstAck).isNotNull();
-        assertThat(retryAck).isEqualTo(firstAck);
-        assertThat(json.readTree(firstAck).path("clientMessageId").asString()).isEqualTo(clientMessageId.toString());
-        assertThat(secondSocketAcks.poll(250, TimeUnit.MILLISECONDS)).isNull();
-        assertThat(recipientAcks.poll(250, TimeUnit.MILLISECONDS)).isNull();
+        var senderFrames = receiveChatEvents(senderEvents, 3);
+        assertThat(senderFrames).extracting(frame -> frame.path("type").asString())
+                .containsExactlyInAnyOrder("SEND_ACK", "SEND_ACK", "MESSAGE");
+        var firstAcks = senderFrames.stream().filter(frame -> frame.path("type").asString().equals("SEND_ACK")).toList();
+        var firstAck = firstAcks.getFirst();
+        assertThat(firstAcks.getLast()).isEqualTo(firstAck);
+        assertThat(firstAck.path("clientMessageId").asString()).isEqualTo(clientMessageId.toString());
+        assertThat(senderFrames).allSatisfy(frame ->
+                assertThat(frame.path("messageId").asLong()).isEqualTo(firstAck.path("messageId").asLong()));
+        assertThat(receiveChatEvents(secondSocketEvents, 1)).extracting(frame -> frame.path("type").asString())
+                .containsExactly("MESSAGE");
+        assertThat(receiveChatEvents(recipientEvents, 2)).extracting(frame -> frame.path("type").asString())
+                .containsExactlyInAnyOrder("MESSAGE", "NOTIFICATION");
+        assertThat(secondSocketEvents.poll(250, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(recipientEvents.poll(250, TimeUnit.MILLISECONDS)).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
 
+        var nextClientMessageId = UUID.randomUUID();
         sender.session.send(chatHeaders(), json.writeValueAsBytes(java.util.Map.of(
-                "roomId", roomId, "message", "same request", "clientMessageId", UUID.randomUUID())));
-        assertThat(senderAcks.poll(5, TimeUnit.SECONDS)).isNotNull().isNotEqualTo(firstAck);
+                "roomId", roomId, "message", "same request", "clientMessageId", nextClientMessageId)));
+        var nextFrames = receiveChatEvents(senderEvents, 2);
+        assertThat(nextFrames).extracting(frame -> frame.path("type").asString())
+                .containsExactlyInAnyOrder("SEND_ACK", "MESSAGE");
+        var nextAck = nextFrames.stream().filter(frame -> frame.path("type").asString().equals("SEND_ACK"))
+                .findFirst().orElseThrow();
+        assertThat(nextAck.path("clientMessageId").asString()).isEqualTo(nextClientMessageId.toString());
+        assertThat(nextAck.path("messageId").asLong()).isNotEqualTo(firstAck.path("messageId").asLong());
 
         sender.session.send(chatHeaders(), json.writeValueAsBytes(java.util.Map.of(
                 "roomId", roomId, "message", "different content", "clientMessageId", clientMessageId)));
         assertThat(senderErrors.poll(5, TimeUnit.SECONDS)).contains("UPDATE_CONFLICT");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(2);
+    }
+
+    private List<JsonNode> receiveChatEvents(BlockingQueue<String> frames, int count) throws InterruptedException {
+        var events = new ArrayList<JsonNode>(count);
+        for (int i = 0; i < count; i++) {
+            var frame = frames.poll(5, TimeUnit.SECONDS);
+            assertThat(frame).isNotNull();
+            events.add(json.readTree(frame));
+        }
+        return events;
     }
 
     private void registerPushDevice(UUID session, String token) {

@@ -10,11 +10,10 @@
 
 | 구독 경로 | 앱에서 사용하는 데이터 |
 |---|---|
-| `/user/queue/chat-events` | `MESSAGE`, `READ`, `NOTIFICATION`을 앱 공통 연결에서 수신 |
+| `/user/queue/chat-events` | `MESSAGE`, `READ`, `NOTIFICATION`, `SEND_ACK` 수신 |
 | `/user/queue/chat-errors` | 현재 연결의 전송 실패 안내. 응답은 `errorCode`와 `message`를 담는다. |
-| `/user/queue/chat-acks` | 전송 ID를 사용하는 앱의 저장 확인. 해당 전송 연결만 받는다. |
 
-새 앱은 최초 전송 전에 UUID를 만들고 `/app/chat/send`에 `roomId`, `message`, `clientMessageId`를 보낸다. 같은 전송을 재시도하거나 재연결 후 다시 보낼 때에는 같은 UUID를 사용한다. 저장 확인은 `roomId`, `clientMessageId`, `messageId`를 반환하고 앱은 이 ID로 대기 메시지를 확정한다. 확인은 서버에 저장됐다는 뜻이다. 상대방 화면과 읽음 상태는 재연결 시 기존 REST 조회로 동기화한다.
+새 앱은 최초 전송 전에 UUID를 만들고 `/app/chat/send`에 `roomId`, `message`, `clientMessageId`를 보낸다. 같은 전송을 재시도하거나 재연결 후 다시 보낼 때에는 같은 UUID를 사용한다. 저장 확인은 `/user/queue/chat-events`의 `SEND_ACK`로 받는다. 앱은 `clientMessageId`와 `messageId`를 연결해 대기 메시지를 확정한다. 재연결 시에는 기존 REST 조회로 메시지와 읽음 상태를 맞춘다.
 
 서버는 같은 방·발신자·전송 ID를 재시도하면 기존 `messageId`로 확인만 돌려준다. 같은 전송 ID에 다른 본문을 사용하면 `UPDATE_CONFLICT`가 반환된다. 구버전의 `roomId`, `message` 요청도 사용할 수 있으며, 전송 ID를 보내는 앱부터 재전송 중복 방지가 적용된다.
 
@@ -23,8 +22,9 @@
 | `MESSAGE` | `roomId`, `messageId`, `senderId`, `senderName`, `senderProfileImageUrl`, `message`, `createdAt`, `isRead`. 대화와 방 목록의 마지막 메시지를 반영한다. 자신의 메시지 반향은 `senderId`로 식별하고, 인앱 배너는 상대 메시지에만 표시한다. |
 | `READ` | `roomId`, `readerId`, `lastReadMessageId`. 읽음 위치를 갱신한다. |
 | `NOTIFICATION` | `roomId`, `messageId`, `unreadCount`, `totalUnreadCount`. 방·탭 미읽음 숫자를 서버 값으로 갱신한다. |
+| `SEND_ACK` | `roomId`, `clientMessageId`, `messageId`. 메시지가 서버에 저장됐다는 확인이며, 그 전송을 요청한 연결만 받는다. |
 
-서버는 `MESSAGE`를 미읽음 집계보다 먼저 발행한다. 앱은 두 이벤트의 수신 순서에 의존하지 않고 각 필드를 독립적으로 반영한다. 첫 앱 연동에서는 `/user/queue/chat-events`의 `type`에 따라 처리한다.
+서버는 `MESSAGE`를 미읽음 집계보다 먼저 발행한다. 앱은 도착 순서와 관계없이 `type`별로 처리하고, `SEND_ACK`와 `MESSAGE`가 모두 오면 서버 `messageId`로 합친다.
 
 ### 읽음 처리
 
