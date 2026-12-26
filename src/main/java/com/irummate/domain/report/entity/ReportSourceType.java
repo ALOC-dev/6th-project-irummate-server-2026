@@ -6,7 +6,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 public enum ReportSourceType {
     PROFILE,
     MATCHING,
-    CHAT;
+    CHAT,
+    RECRUITMENT;
 
     // 숫자 순번이 enum으로 변환되는 것을 막고 명시한 코드값만 받는다.
     @JsonCreator

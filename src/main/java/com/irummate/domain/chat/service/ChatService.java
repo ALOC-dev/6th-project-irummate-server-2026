@@ -34,7 +34,9 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.moderation.ContentModerationService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,17 +67,20 @@ public class ChatService {
     private final NotificationService notifications;
     private final UserBlockService userBlocks;
     private final Clock clock;
+    private final ContentModerationService contentModerationService;
+    public ChatService(ChatRoomRepository a, ChatRoomAccessService b, ChatRoomMemberRepository c, ChatMessageRepository d, UsersRepository e, HashIdsUtils f, MatchRepository g, NotificationService h, UserBlockService i, Clock j) { this(a,b,c,d,e,f,g,h,i,j,new ContentModerationService()); }
 
     @Value("${notification.push.enabled:false}")
     private boolean chatPushEnabled;
 
+    @Autowired
     public ChatService(ChatRoomRepository chatRoomRepository,
                        ChatRoomAccessService chatRoomAccessService,
                        ChatRoomMemberRepository chatRoomMemberRepository,
                        ChatMessageRepository chatMessageRepository,
                        UsersRepository usersRepository,
                        HashIdsUtils hashIdsUtils, MatchRepository matchRepository, NotificationService notifications,
-                       UserBlockService userBlocks, Clock clock) {
+                       UserBlockService userBlocks, Clock clock, ContentModerationService contentModerationService) {
         this.chatRoomRepository = chatRoomRepository;
         this.chatRoomAccessService = chatRoomAccessService;
         this.chatRoomMemberRepository = chatRoomMemberRepository;
@@ -86,6 +91,7 @@ public class ChatService {
         this.notifications = notifications;
         this.userBlocks = userBlocks;
         this.clock = clock;
+        this.contentModerationService = contentModerationService;
     }
 
     @Transactional(readOnly = true)
@@ -213,6 +219,8 @@ public class ChatService {
     public ChatReadResult markMessagesAsRead(Long roomId, Long userId, long lastReadMessageId) {
         requireActiveUser(userId);
         chatRoomAccessService.requireCurrentMember(roomId, userId);
+        ChatRoom readRoom = getChatRoom(roomId);
+        if (readRoom.getType() == ChatRoomType.MATCH) { MatchRequests mr=readRoom.getMatchRequest(); userBlocks.validateNotBlocked(mr.getUserLow().getId(), mr.getUserHigh().getId()); }
 
         if (lastReadMessageId <= 0 || !chatMessageRepository.existsByIdAndRoom_Id(lastReadMessageId, roomId)) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
@@ -245,6 +253,7 @@ public class ChatService {
 
     @Transactional
     public ChatMessageEventDto sendMessage(Long roomId, Long senderId, String message) {
+        contentModerationService.validateClean(message);
         validateSendRequest(roomId, senderId, message);
         Users sender = requireActiveUser(senderId);
         // Serialize inserts in the same room so a later ID cannot become visible before an earlier one.

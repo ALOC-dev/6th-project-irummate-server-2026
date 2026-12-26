@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Size;
 public record ReportRequestDto(
         @NotNull(message = "신고 발생 위치를 선택해주세요.")
         ReportSourceType sourceType,
+        @Size(max=64, message="신고 대상 식별자는 64자 이하여야 합니다.") String sourceId,
 
         @NotBlank(message = "신고 사유를 입력해주세요.")
         @Size(max = 2000, message = "신고 사유는 2000자 이하여야 합니다.")
