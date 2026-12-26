@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Getter
 @NoArgsConstructor
 public class ChatMessageSendRequestDto {
@@ -16,4 +18,6 @@ public class ChatMessageSendRequestDto {
     @NotBlank(message = "메시지 내용은 비어 있을 수 없습니다.")
     @Size(max = 500, message = "메시지는 500자를 초과할 수 없습니다.")
     private String message;
+
+    private UUID clientMessageId;
 }

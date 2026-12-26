@@ -3,7 +3,12 @@ package com.irummate;
 import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.domain.chat.entity.ChatRoomStatus;
 import com.irummate.domain.chat.entity.ChatRoomType;
+import com.irummate.domain.chat.controller.ChatWebSocketController;
+import com.irummate.domain.chat.dto.ChatMessageSendRequestDto;
+import com.irummate.domain.chat.dto.ChatSendAckDto;
+import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.notification.repository.PushJobRepository;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.recruitment.dto.RecruitmentCreateRequestDto;
 import com.irummate.domain.recruitment.dto.RecruitmentParticipantRemoveRequestDto;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
@@ -12,6 +17,7 @@ import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
 import com.irummate.domain.recruitment.service.RecruitmentService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.jwt.WebSocketPrincipal;
 import com.irummate.global.security.AccessTokenAuthenticationService;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
@@ -59,6 +65,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
 
 @TestPropertySource(properties = "notification.push.enabled=false")
 class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
@@ -68,6 +77,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @Autowired RecruitmentService recruitmentService;
     @Autowired RecruitmentParticipationService recruitmentParticipation;
     @Autowired PushJobRepository pushJobs;
+    @Autowired NotificationService notifications;
     @Autowired TransactionTemplate transactions;
     @Autowired UserBlockService userBlocks;
     @MockitoBean RecruitmentNotificationService recruitmentNotifications;
@@ -83,6 +93,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isZero();
 
         ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        ReflectionTestUtils.setField(notifications, "pushEnabled", true);
         try {
             transactions.executeWithoutResult(transaction -> {
                 chatService.sendMessage(roomId, ALICE, "rolled back");
@@ -108,7 +119,74 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
             assertThat(pushJobs.eligibleDevices(List.of(job.id()), lease)).isEmpty();
         } finally {
             ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+            ReflectionTestUtils.setField(notifications, "pushEnabled", false);
         }
+    }
+
+    @Test
+    void retryAfterPublicationFailureAcknowledgesSavedMessageWithoutAnotherPush() {
+        registerPushDevice(bobSession, "retry-device");
+        var delivery = mock(ChatDelivery.class);
+        var controller = new ChatWebSocketController(chatService, delivery);
+        var clientMessageId = UUID.randomUUID();
+        var request = json.readValue(json.writeValueAsBytes(java.util.Map.of(
+                "roomId", roomId, "message", "retry after delivery failure", "clientMessageId", clientMessageId)),
+                ChatMessageSendRequestDto.class);
+        var sender = new WebSocketPrincipal(ALICE, aliceSession, Instant.now().plusSeconds(60));
+        doThrow(new MessageDeliveryException("test publication failure"))
+                .when(delivery).publishMessage(eq(ALICE), any());
+
+        ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        ReflectionTestUtils.setField(notifications, "pushEnabled", true);
+        try {
+            assertThatThrownBy(() -> controller.sendMessage(request, sender, "first-socket"))
+                    .isInstanceOf(MessageDeliveryException.class);
+            Long messageId = jdbc.queryForObject("SELECT id FROM chat_messages WHERE client_message_id = ?",
+                    Long.class, clientMessageId);
+            controller.sendMessage(request, sender, "retry-socket");
+            verify(delivery).publishMessage(eq(ALICE), any());
+            verify(delivery).acknowledge(eq("retry-socket"),
+                    eq(new ChatSendAckDto(roomId, clientMessageId, messageId)));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isEqualTo(1);
+        } finally {
+            ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+            ReflectionTestUtils.setField(notifications, "pushEnabled", false);
+        }
+    }
+
+    @Test
+    void acknowledgementGoesOnlyToSendingSocketAndSimultaneousRetryKeepsOneMessage() throws Exception {
+        var sender = connect(access(ALICE, aliceSession));
+        var secondSocket = connect(access(ALICE, aliceSession));
+        var recipient = connect(access(BOB, bobSession));
+        var senderAcks = subscribe(sender, ALICE, "/user/queue/chat-acks");
+        var senderErrors = subscribe(sender, ALICE, "/user/queue/chat-errors");
+        var secondSocketAcks = subscribe(secondSocket, ALICE, "/user/queue/chat-acks");
+        var recipientAcks = subscribe(recipient, BOB, "/user/queue/chat-acks");
+        var clientMessageId = UUID.randomUUID();
+        byte[] payload = json.writeValueAsBytes(java.util.Map.of(
+                "roomId", roomId, "message", "same request", "clientMessageId", clientMessageId));
+
+        sender.session.send(chatHeaders(), payload);
+        sender.session.send(chatHeaders(), payload);
+        String firstAck = senderAcks.poll(5, TimeUnit.SECONDS);
+        String retryAck = senderAcks.poll(5, TimeUnit.SECONDS);
+        assertThat(firstAck).isNotNull();
+        assertThat(retryAck).isEqualTo(firstAck);
+        assertThat(json.readTree(firstAck).path("clientMessageId").asString()).isEqualTo(clientMessageId.toString());
+        assertThat(secondSocketAcks.poll(250, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(recipientAcks.poll(250, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(1);
+
+        sender.session.send(chatHeaders(), json.writeValueAsBytes(java.util.Map.of(
+                "roomId", roomId, "message", "same request", "clientMessageId", UUID.randomUUID())));
+        assertThat(senderAcks.poll(5, TimeUnit.SECONDS)).isNotNull().isNotEqualTo(firstAck);
+
+        sender.session.send(chatHeaders(), json.writeValueAsBytes(java.util.Map.of(
+                "roomId", roomId, "message", "different content", "clientMessageId", clientMessageId)));
+        assertThat(senderErrors.poll(5, TimeUnit.SECONDS)).contains("UPDATE_CONFLICT");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(2);
     }
 
     private void registerPushDevice(UUID session, String token) {

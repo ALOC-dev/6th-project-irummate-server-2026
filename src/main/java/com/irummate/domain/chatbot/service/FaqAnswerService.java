@@ -45,6 +45,10 @@ public class FaqAnswerService {
     }
 
     public String generateAnswer(String userQuestion, FaqSearchResult selectedFaq) {
+        return generateAnswer(userQuestion, selectedFaq, null);
+    }
+
+    String generateAnswer(String userQuestion, FaqSearchResult selectedFaq, FaqRequestBudget budget) {
         var parameters = ResponseCreateParams.builder()
                 .model(model)
                 .instructions(INSTRUCTIONS)
@@ -59,11 +63,14 @@ public class FaqAnswerService {
                         %s
                         """.formatted(userQuestion, selectedFaq.getQuestion(), selectedFaq.getAnswer()))
                 .store(false)
-                .text(FaqAnswerOutput.class)
-                .build();
+                .text(FaqAnswerOutput.class);
+        if (budget != null) {
+            parameters.maxOutputTokens(1536L);
+        }
 
         try {
-            var response = client.responses().create(parameters);
+            var requestClient = budget == null ? client : budget.clientFor(client);
+            var response = requestClient.responses().create(parameters.build());
             if (response.error().isPresent() || response.status().filter(ResponseStatus.COMPLETED::equals).isEmpty()) {
                 throw new IllegalStateException("FAQ answer response did not complete successfully");
             }

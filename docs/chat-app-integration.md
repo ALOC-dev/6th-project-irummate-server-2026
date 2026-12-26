@@ -12,6 +12,11 @@
 |---|---|
 | `/user/queue/chat-events` | `MESSAGE`, `READ`, `NOTIFICATION`을 앱 공통 연결에서 수신 |
 | `/user/queue/chat-errors` | 현재 연결의 전송 실패 안내. 응답은 `errorCode`와 `message`를 담는다. |
+| `/user/queue/chat-acks` | 전송 ID를 사용하는 앱의 저장 확인. 해당 전송 연결만 받는다. |
+
+새 앱은 최초 전송 전에 UUID를 만들고 `/app/chat/send`에 `roomId`, `message`, `clientMessageId`를 보낸다. 같은 전송을 재시도하거나 재연결 후 다시 보낼 때에는 같은 UUID를 사용한다. 저장 확인은 `roomId`, `clientMessageId`, `messageId`를 반환하고 앱은 이 ID로 대기 메시지를 확정한다. 확인은 서버에 저장됐다는 뜻이다. 상대방 화면과 읽음 상태는 재연결 시 기존 REST 조회로 동기화한다.
+
+서버는 같은 방·발신자·전송 ID를 재시도하면 기존 `messageId`로 확인만 돌려준다. 같은 전송 ID에 다른 본문을 사용하면 `UPDATE_CONFLICT`가 반환된다. 구버전의 `roomId`, `message` 요청도 사용할 수 있으며, 전송 ID를 보내는 앱부터 재전송 중복 방지가 적용된다.
 
 | 이벤트 `type` | 필드와 앱 처리 |
 |---|---|

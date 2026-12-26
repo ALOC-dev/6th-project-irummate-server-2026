@@ -44,6 +44,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Comparator;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -245,6 +246,11 @@ public class ChatService {
 
     @Transactional
     public ChatMessageEventDto sendMessage(Long roomId, Long senderId, String message) {
+        return sendMessage(roomId, senderId, message, null).event();
+    }
+
+    @Transactional
+    public SendResult sendMessage(Long roomId, Long senderId, String message, UUID clientMessageId) {
         validateSendRequest(roomId, senderId, message);
         Users sender = requireActiveUser(senderId);
         // Serialize inserts in the same room so a later ID cannot become visible before an earlier one.
@@ -259,7 +265,22 @@ public class ChatService {
             userBlocks.validateNotBlocked(matchRequest.getUserLow().getId(), matchRequest.getUserHigh().getId());
         }
 
-        ChatMessage chatMessage = ChatMessage.create(chatRoom, sender, message.trim());
+        String normalizedMessage = message.trim();
+        String publicSenderId = hashIdsUtils.encode(senderId);
+        Boolean isRead = matchRoom ? Boolean.FALSE : null;
+        if (clientMessageId != null) {
+            var previous = chatMessageRepository.findByRoom_IdAndSender_IdAndClientMessageId(
+                    roomId, senderId, clientMessageId);
+            if (previous.isPresent()) {
+                var saved = previous.get();
+                if (!saved.getMessage().equals(normalizedMessage)) {
+                    throw new BusinessException(ErrorCode.UPDATE_CONFLICT, "같은 전송 ID에는 같은 메시지를 사용해야 합니다.");
+                }
+                return new SendResult(ChatMessageEventDto.from(roomId, saved, publicSenderId, isRead), false);
+            }
+        }
+
+        ChatMessage chatMessage = ChatMessage.create(chatRoom, sender, normalizedMessage, clientMessageId);
         ChatMessage savedMessage = chatMessageRepository.save(chatMessage);
         if (chatPushEnabled) {
             var recipients = chatRoomMemberRepository.findCurrentRecipientIds(roomId, senderId);
@@ -268,9 +289,10 @@ public class ChatService {
             }
         }
 
-        Boolean isRead = matchRoom ? Boolean.FALSE : null;
-        return ChatMessageEventDto.from(roomId, savedMessage, hashIdsUtils.encode(senderId), isRead);
+        return new SendResult(ChatMessageEventDto.from(roomId, savedMessage, publicSenderId, isRead), true);
     }
+
+    public record SendResult(ChatMessageEventDto event, boolean created) {}
 
     @Transactional
     public ChatRoom createChatRoomIfNotExists(Long matchRequestId) {

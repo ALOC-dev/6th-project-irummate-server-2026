@@ -19,6 +19,10 @@ public class FaqChatService {
     private final FaqAnswerService faqAnswerService;
 
     public String chat(String userQuestion) {
+        return chat(userQuestion, null);
+    }
+
+    String chat(String userQuestion, FaqRequestBudget budget) {
         if (userQuestion == null || userQuestion.isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "질문을 입력해 주세요.");
         }
@@ -27,12 +31,15 @@ public class FaqChatService {
         }
 
         try {
-            var candidates = faqSearchService.search(userQuestion);
+            var candidates = budget == null ? faqSearchService.search(userQuestion)
+                    : faqSearchService.search(userQuestion, budget);
             if (candidates.isEmpty()) {
                 return FALLBACK_MESSAGE;
             }
-            return faqSelectionService.select(userQuestion, candidates)
-                    .map(faq -> faqAnswerService.generateAnswer(userQuestion, faq))
+            var selected = budget == null ? faqSelectionService.select(userQuestion, candidates)
+                    : faqSelectionService.select(userQuestion, candidates, budget);
+            return selected.map(faq -> budget == null ? faqAnswerService.generateAnswer(userQuestion, faq)
+                            : faqAnswerService.generateAnswer(userQuestion, faq, budget))
                     .orElse(FALLBACK_MESSAGE);
         } catch (OpenAIException exception) {
             throw new IllegalStateException("OpenAI FAQ search or selection failed", exception);

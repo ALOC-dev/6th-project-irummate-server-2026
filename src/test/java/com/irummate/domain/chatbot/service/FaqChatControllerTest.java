@@ -1,17 +1,15 @@
-package com.irummate.chatbot;
+package com.irummate.domain.chatbot.service;
 
 import com.irummate.domain.chatbot.controller.FaqChatController;
+import com.irummate.domain.chatbot.repository.DormitoryFaqRepository;
 import com.irummate.domain.chatbot.repository.FaqSearchResult;
-import com.irummate.domain.chatbot.service.FaqAnswerService;
-import com.irummate.domain.chatbot.service.FaqChatService;
-import com.irummate.domain.chatbot.service.FaqSearchService;
-import com.irummate.domain.chatbot.service.FaqSelectionService;
 import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.SecurityConfig;
+import com.irummate.global.config.ValidationConfig;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
@@ -23,6 +21,7 @@ import com.irummate.global.security.AccessTokenAuthenticationService;
 import java.time.Instant;
 import java.util.UUID;
 import com.openai.errors.OpenAIException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -50,11 +49,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "jwt.secret=faq-chat-test-signing-key-at-least-32-bytes",
         "jwt.access-token-expiration=3600000",
         "hashids.salt=faq-chat-test-salt",
-        "hashids.minlength=8"
+        "hashids.minlength=8",
+        "faq.ask.user-minute-limit=100"
 })
 @EnableConfigurationProperties(JwtProperties.class)
 @Import({SecurityConfig.class, SecurityErrorResponseWriter.class, JwtAuthenticationFilter.class,
-        JwtTokenProvider.class, HashIdsUtils.class, FaqChatService.class})
+        JwtTokenProvider.class, HashIdsUtils.class, ValidationConfig.class, FaqChatService.class, FaqQuestionService.class})
 class FaqChatControllerTest {
     private static final String PATH = "/api/chatbot/ask";
     private static final String QUESTION = "기숙사 통금 있어?";
@@ -68,19 +68,27 @@ class FaqChatControllerTest {
     @MockitoBean private UsersRepository users;
     @MockitoBean private AccessTokenAuthenticationService accessTokens;
     @MockitoBean private PrivacyConsentService consents;
+    @MockitoBean private DormitoryFaqRepository repository;
+    @MockitoBean private FaqDailyQuota quota;
     @MockitoSpyBean private FaqChatService chat;
     @MockitoBean private FaqSearchService search;
     @MockitoBean private FaqSelectionService selector;
     @MockitoBean private FaqAnswerService answerService;
+
+    @BeforeEach
+    void faqIsReady() {
+        when(repository.existsByIsActiveTrueAndEmbeddingIsNotNull()).thenReturn(true);
+    }
 
     @ParameterizedTest
     @EnumSource(UserRole.class)
     void authenticatedRequestRunsOneSearchSelectionAndAnswer(UserRole role) throws Exception {
         var selected = mock(FaqSearchResult.class);
         List<FaqSearchResult> candidates = List.of(mock(FaqSearchResult.class), selected, mock(FaqSearchResult.class));
-        when(search.search(QUESTION)).thenReturn(candidates);
-        when(selector.select(QUESTION, candidates)).thenReturn(Optional.of(selected));
-        when(answerService.generateAnswer(QUESTION, selected)).thenReturn("야간 통행금지 시간은 없습니다.");
+        when(search.search(eq(QUESTION), any(FaqRequestBudget.class))).thenReturn(candidates);
+        when(selector.select(eq(QUESTION), eq(candidates), any(FaqRequestBudget.class))).thenReturn(Optional.of(selected));
+        when(answerService.generateAnswer(eq(QUESTION), eq(selected), any(FaqRequestBudget.class)))
+                .thenReturn("야간 통행금지 시간은 없습니다.");
 
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(role))
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
@@ -89,12 +97,13 @@ class FaqChatControllerTest {
                 .andExpect(jsonPath("$.code").value("OK"))
                 .andExpect(jsonPath("$.data.answer").value("야간 통행금지 시간은 없습니다."));
 
-        verify(chat).chat(QUESTION);
-        var order = inOrder(consents, search, selector, answerService);
+        verify(chat).chat(eq(QUESTION), any(FaqRequestBudget.class));
+        var order = inOrder(consents, quota, search, selector, answerService);
         order.verify(consents).requireFaqTransferConsent(42L);
-        order.verify(search).search(QUESTION);
-        order.verify(selector).select(QUESTION, candidates);
-        order.verify(answerService).generateAnswer(QUESTION, selected);
+        order.verify(quota).reserve(42L);
+        order.verify(search).search(eq(QUESTION), any(FaqRequestBudget.class));
+        order.verify(selector).select(eq(QUESTION), eq(candidates), any(FaqRequestBudget.class));
+        order.verify(answerService).generateAnswer(eq(QUESTION), eq(selected), any(FaqRequestBudget.class));
         verifyNoMoreInteractions(search, selector, answerService);
     }
 
@@ -106,7 +115,7 @@ class FaqChatControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED"));
-        verifyNoInteractions(chat, search, selector, answerService);
+        verifyNoInteractions(quota, chat, search, selector, answerService);
     }
 
     @Test
@@ -141,21 +150,21 @@ class FaqChatControllerTest {
     void noneReturnsNormalResponseWithoutGeneration() throws Exception {
         String question = "서울시립대 이번 학기 등록금 얼마야?";
         var candidates = List.of(mock(FaqSearchResult.class));
-        when(search.search(question)).thenReturn(candidates);
-        when(selector.select(question, candidates)).thenReturn(Optional.empty());
+        when(search.search(eq(question), any(FaqRequestBudget.class))).thenReturn(candidates);
+        when(selector.select(eq(question), eq(candidates), any(FaqRequestBudget.class))).thenReturn(Optional.empty());
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"" + question + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.answer").value(FaqChatService.FALLBACK_MESSAGE));
-        verify(search).search(question);
-        verify(selector).select(question, candidates);
+        verify(search).search(eq(question), any(FaqRequestBudget.class));
+        verify(selector).select(eq(question), eq(candidates), any(FaqRequestBudget.class));
         verifyNoInteractions(answerService);
         verifyNoMoreInteractions(search, selector);
     }
 
     @Test
     void preservesSharedBusinessErrorResponse() throws Exception {
-        doThrow(new BusinessException(ErrorCode.INVALID_INPUT)).when(chat).chat(QUESTION);
+        doThrow(new BusinessException(ErrorCode.INVALID_INPUT)).when(chat).chat(eq(QUESTION), any(FaqRequestBudget.class));
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isBadRequest())
@@ -165,13 +174,13 @@ class FaqChatControllerTest {
     }
 
     @Test
-    void openAiFailureReturnsGenericServerError() throws Exception {
-        when(search.search(QUESTION)).thenThrow(new OpenAIException("internal provider payload"));
+    void openAiFailureReturnsUnavailableWithoutProviderDetails() throws Exception {
+        when(search.search(eq(QUESTION), any(FaqRequestBudget.class))).thenThrow(new OpenAIException("internal provider payload"));
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
-                .andExpect(jsonPath("$.message").value("서버 내부 오류입니다."))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("FAQ_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value(ErrorCode.FAQ_UNAVAILABLE.getMessage()))
                 .andExpect(jsonPath("$.data").doesNotExist())
                 .andExpect(jsonPath("$.trace").doesNotExist());
         verifyNoInteractions(selector, answerService);
@@ -191,19 +200,19 @@ class FaqChatControllerTest {
     @Test
     void acceptsExactly500CharactersWithoutExternalCalls() throws Exception {
         String question = "가".repeat(500);
-        when(search.search(question)).thenReturn(List.of());
+        when(search.search(eq(question), any(FaqRequestBudget.class))).thenReturn(List.of());
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"" + question + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.answer").value(FaqChatService.FALLBACK_MESSAGE));
-        verify(search).search(question);
+        verify(search).search(eq(question), any(FaqRequestBudget.class));
         verifyNoInteractions(selector, answerService);
     }
 
     @Test
     void databaseAndMalformedModelFailuresKeepTheirHttpContracts() throws Exception {
         String token = bearer(UserRole.USER);
-        when(search.search(QUESTION)).thenThrow(
+        when(search.search(eq(QUESTION), any(FaqRequestBudget.class))).thenThrow(
                 new org.springframework.dao.DataAccessResourceFailureException("test database unavailable"));
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
@@ -214,14 +223,38 @@ class FaqChatControllerTest {
 
         FaqSearchResult selected = mock(FaqSearchResult.class);
         var candidates = List.of(selected);
-        doReturn(candidates).when(search).search(QUESTION);
-        when(selector.select(QUESTION, candidates)).thenReturn(Optional.of(selected));
-        when(answerService.generateAnswer(QUESTION, selected)).thenThrow(
+        doReturn(candidates).when(search).search(eq(QUESTION), any(FaqRequestBudget.class));
+        when(selector.select(eq(QUESTION), eq(candidates), any(FaqRequestBudget.class))).thenReturn(Optional.of(selected));
+        when(answerService.generateAnswer(eq(QUESTION), eq(selected), any(FaqRequestBudget.class))).thenThrow(
                 new IllegalStateException("FAQ answer response did not contain a valid answer"));
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.message").value("서버 내부 오류입니다."))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("FAQ_UNAVAILABLE"))
                 .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    void dailyLimitReturnsRetryAfterWithoutCallingProvider() throws Exception {
+        doThrow(new FaqLimitException(ErrorCode.FAQ_USER_DAILY_LIMIT_EXCEEDED, 42))
+                .when(quota).reserve(42L);
+        mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
+                        .header(HttpHeaders.ORIGIN, "https://test.irummate.com")
+                        .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.RETRY_AFTER))
+                .andExpect(jsonPath("$.code").value("FAQ_USER_DAILY_LIMIT_EXCEEDED"));
+        verifyNoInteractions(chat, search, selector, answerService);
+    }
+
+    @Test
+    void emptyFaqReturnsUnavailableWithoutChargingQuota() throws Exception {
+        when(repository.existsByIsActiveTrueAndEmbeddingIsNotNull()).thenReturn(false);
+        mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, bearer(UserRole.USER))
+                        .contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("FAQ_UNAVAILABLE"));
+        verifyNoInteractions(quota, chat, search, selector, answerService);
     }
 }

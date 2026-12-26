@@ -11,10 +11,14 @@ import com.irummate.domain.chat.service.ChatService;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.messaging.MessagingException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -26,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/chat")
+@Slf4j
 public class ChatController {
 
     private final ChatService chatService;
@@ -70,7 +75,12 @@ public class ChatController {
         ChatReadResult result = chatService.markMessagesAsRead(roomId, userId, request.lastReadMessageId());
 
         if (result.event() != null) {
-            chatDelivery.publishRead(roomId, result.event());
+            try {
+                chatDelivery.publishRead(roomId, result.event());
+            } catch (MessagingException | DataAccessException | TransactionException exception) {
+                // The cursor has already committed. Reconnecting clients can read it from message history.
+                log.warn("Could not publish a committed read cursor for chat room {}", roomId, exception);
+            }
         }
 
         return ResponseEntity.ok(

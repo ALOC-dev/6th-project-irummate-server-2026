@@ -32,8 +32,8 @@ try {
 HTTP 증적은 수동 플래그를 해제한 뒤 아래처럼 수집한다.
 
 ```powershell
-.\gradlew.bat test --tests 'com.irummate.chatbot.FaqChatControllerTest' --console=plain
-Copy-Item build/test-results/test/TEST-com.irummate.chatbot.FaqChatControllerTest.xml build/reports/faq-edge-eval/mock-api.xml
+.\gradlew.bat test --tests 'com.irummate.domain.chatbot.service.FaqChatControllerTest' --console=plain
+Copy-Item build/test-results/test/TEST-com.irummate.domain.chatbot.service.FaqChatControllerTest.xml build/reports/faq-edge-eval/mock-api.xml
 ```
 
 선택된 FAQ 원문과 답변을 대조하고 `build/reports/faq-edge-eval/reviews.json`에

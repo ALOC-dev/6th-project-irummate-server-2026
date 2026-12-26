@@ -1,5 +1,7 @@
 package com.irummate.chatbot;
 
+import com.irummate.domain.chatbot.init.DormitoryFaqSeeder;
+
 import com.irummate.domain.admin.controller.AdminFaqController;
 import com.irummate.domain.chatbot.dto.AdminFaqDtos.AddResponse;
 import com.irummate.domain.chatbot.dto.AdminFaqDtos.Item;
@@ -65,6 +67,7 @@ class AdminFaqControllerTest {
     @MockitoBean private UsersRepository users;
     @MockitoBean private AccessTokenAuthenticationService accessTokens;
     @MockitoBean private AdminFaqService service;
+    @MockitoBean private DormitoryFaqSeeder seeder;
 
     @Test
     void restrictsAllOperationsToAdmins() throws Exception {
@@ -77,7 +80,17 @@ class AdminFaqControllerTest {
         mvc.perform(patch(PATH + "/3/active").header(HttpHeaders.AUTHORIZATION, userToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}"))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(service);
+        mvc.perform(post(PATH + "/seed").header(HttpHeaders.AUTHORIZATION, userToken))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service, seeder);
+    }
+
+    @Test
+    void adminCanExplicitlySeedFaqs() throws Exception {
+        when(seeder.seedIfEmpty()).thenReturn(44);
+        mvc.perform(post(PATH + "/seed").header(HttpHeaders.AUTHORIZATION, bearer(UserRole.ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.added").value(44));
     }
 
     @Test

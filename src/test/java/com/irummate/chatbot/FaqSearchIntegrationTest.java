@@ -9,6 +9,8 @@ import com.irummate.domain.chatbot.repository.DormitoryFaqRepository;
 import com.irummate.domain.chatbot.repository.FaqSearchResult;
 import com.irummate.domain.chatbot.service.AdminFaqService;
 import com.irummate.domain.chatbot.service.EmbeddingService;
+import com.irummate.domain.chatbot.service.FaqDailyQuota;
+import com.irummate.domain.chatbot.service.FaqLimitException;
 import com.irummate.domain.chatbot.service.FaqSearchService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -22,6 +24,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,6 +34,12 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.util.List;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,7 +48,8 @@ import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = FaqSearchIntegrationTest.TestConfig.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = "spring.jpa.hibernate.ddl-auto=create-drop")
+        properties = {"spring.jpa.hibernate.ddl-auto=create-drop",
+                "faq.ask.user-daily-limit=2", "faq.ask.service-daily-limit=3"})
 @Transactional
 class FaqSearchIntegrationTest {
 
@@ -49,7 +59,7 @@ class FaqSearchIntegrationTest {
     @EnableAutoConfiguration
     @EntityScan(basePackageClasses = DormitoryFaq.class)
     @EnableJpaRepositories(basePackageClasses = DormitoryFaqRepository.class)
-    @Import({FaqSearchService.class, AdminFaqService.class})
+    @Import({FaqSearchService.class, AdminFaqService.class, FaqDailyQuota.class})
     static class TestConfig {
         @Bean
         @ServiceConnection
@@ -57,6 +67,11 @@ class FaqSearchIntegrationTest {
             return new PostgreSQLContainer(
                     DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
                     .withInitScript("db/test-init.sql");
+        }
+
+        @Bean
+        Clock clock() {
+            return Clock.fixed(Instant.parse("2026-12-26T14:59:50Z"), ZoneOffset.UTC);
         }
     }
 
@@ -72,8 +87,46 @@ class FaqSearchIntegrationTest {
     @Autowired
     private DormitoryFaqRepository repository;
 
+    @Autowired private FaqDailyQuota quota;
+    @Autowired private JdbcTemplate jdbc;
+
     @MockitoBean
     private EmbeddingService embeddingService;
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentDailyReservationsRespectBothLimitsAndRollbackOnGlobalDenial() throws Exception {
+        try (var executor = Executors.newFixedThreadPool(3)) {
+            var start = new CountDownLatch(1);
+            var reservations = List.of(21L, 21L, 21L).stream().map(userId -> executor.submit(() -> {
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("test start timed out");
+                }
+                try {
+                    quota.reserve(userId);
+                    return null;
+                } catch (FaqLimitException exception) {
+                    assertThat(exception.getRetryAfterSeconds()).isEqualTo(10);
+                    return exception.getErrorCode();
+                }
+            })).toList();
+            start.countDown();
+            var results = new java.util.ArrayList<ErrorCode>();
+            for (var reservation : reservations) {
+                results.add(reservation.get(10, TimeUnit.SECONDS));
+            }
+            assertThat(results).containsExactlyInAnyOrder(null, null, ErrorCode.FAQ_USER_DAILY_LIMIT_EXCEEDED);
+            quota.reserve(22L);
+            assertThatThrownBy(() -> quota.reserve(23L)).isInstanceOfSatisfying(FaqLimitException.class,
+                    exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.FAQ_DAILY_LIMIT_EXCEEDED));
+            assertThat(jdbc.queryForObject("SELECT used_count FROM faq_daily_usage WHERE user_scope = 0", Integer.class))
+                    .isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM faq_daily_usage WHERE user_scope = 23", Long.class))
+                    .isZero();
+        } finally {
+            jdbc.update("DELETE FROM faq_daily_usage");
+        }
+    }
 
     @Test
     void returnsTopThreeByL2DistanceAndExcludesInactiveAndMissingEmbeddings() {

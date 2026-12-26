@@ -16,14 +16,18 @@ public class EmbeddingService {
     private final OpenAIClient openAIClient;
 
     public List<Float> embed(String text) {
+        return embed(text, null);
+    }
+
+    private List<Float> embed(String text, FaqRequestBudget budget) {
         EmbeddingCreateParams params = EmbeddingCreateParams.builder()
                 .input(text)
                 .model(EmbeddingModel.TEXT_EMBEDDING_3_LARGE)
                 .dimensions(1536L)
                 .build();
 
-        CreateEmbeddingResponse response =
-                openAIClient.embeddings().create(params);
+        var client = budget == null ? openAIClient : budget.clientFor(openAIClient);
+        CreateEmbeddingResponse response = client.embeddings().create(params);
 
         List<Float> vector = response.data().get(0).embedding();
         if (vector.size() != 1536 || vector.stream().anyMatch(value -> value == null || !Float.isFinite(value))) {
@@ -33,7 +37,11 @@ public class EmbeddingService {
     }
 
     public float[] embedToArray(String text) {
-        List<Float> embedding = embed(text);
+        return embedToArray(text, null);
+    }
+
+    float[] embedToArray(String text, FaqRequestBudget budget) {
+        List<Float> embedding = embed(text, budget);
 
         float[] result = new float[embedding.size()];
 
