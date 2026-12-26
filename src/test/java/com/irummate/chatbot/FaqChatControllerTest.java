@@ -19,6 +19,9 @@ import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.security.SecurityErrorResponseWriter;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.security.AccessTokenAuthenticationService;
+import java.time.Instant;
+import java.util.UUID;
 import com.openai.errors.OpenAIException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -63,6 +66,7 @@ class FaqChatControllerTest {
     @Autowired private JwtTokenProvider tokens;
     @Autowired private HashIdsUtils hashIds;
     @MockitoBean private UsersRepository users;
+    @MockitoBean private AccessTokenAuthenticationService accessTokens;
     @MockitoBean private PrivacyConsentService consents;
     @MockitoSpyBean private FaqChatService chat;
     @MockitoBean private FaqSearchService search;
@@ -107,6 +111,7 @@ class FaqChatControllerTest {
 
     @Test
     void rejectsAnonymousAndInvalidTokenBeforeChat() throws Exception {
+        when(accessTokens.authenticate("invalid-token")).thenThrow(new BusinessException(ErrorCode.UNAUTHORIZED));
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token")
@@ -178,7 +183,9 @@ class FaqChatControllerTest {
         when(user.getRole()).thenReturn(role);
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(users.findById(userId)).thenReturn(Optional.of(user));
-        return "Bearer " + tokens.createAccessToken(hashIds.encode(userId), role.name(), "faq-test-session");
+        String token = tokens.createAccessToken(hashIds.encode(userId), role.name(), "faq-test-session");
+        when(accessTokens.authenticate(token)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(userId, role, UUID.randomUUID(), Instant.now().plusSeconds(60)));
+        return "Bearer " + token;
     }
 
     @Test

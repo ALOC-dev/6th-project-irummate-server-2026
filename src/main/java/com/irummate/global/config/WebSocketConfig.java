@@ -54,7 +54,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .setAllowedOriginPatterns(
                         "https://localhost",     // Android
                         "capacitor://localhost", // iOS
-                        "http://localhost.com:5173",
+                        "http://localhost:5173",
                         "https://www.irummate.com",
                         "https://irummate.com",
                         "https://test.irummate.com"

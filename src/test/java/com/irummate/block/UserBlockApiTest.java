@@ -12,6 +12,7 @@ import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtTokenProvider;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import com.irummate.global.util.HashIdsUtils;
 import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.time.Instant;
+import com.irummate.domain.user.entity.UserRole;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -38,6 +42,7 @@ class UserBlockApiTest {
     @MockitoBean JwtTokenProvider jwt;
     @MockitoBean HashIdsUtils hashIds;
     @MockitoBean UsersRepository users;
+    @MockitoBean AccessTokenAuthenticationService accessTokens;
 
     @BeforeEach void authentication() {
         Claims claims = mock(Claims.class);
@@ -48,6 +53,7 @@ class UserBlockApiTest {
         when(hashIds.decode("me")).thenReturn(1L);
         when(hashIds.decode("target")).thenReturn(2L);
         when(users.findById(1L)).thenReturn(Optional.of(Users.builder().oauthId("test").nickname("me").build()));
+        when(accessTokens.authenticate("token")).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(1L, UserRole.USER, UUID.randomUUID(), Instant.now().plusSeconds(60)));
     }
 
     @Test void allEndpointsRequireAuthentication() throws Exception {

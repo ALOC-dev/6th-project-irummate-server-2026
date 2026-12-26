@@ -29,9 +29,12 @@ import java.util.Set;
 public class AuthController {
 
     private static final Set<String> TRUSTED_ORIGINS = Set.of(
-            "https://irummate.com",
+            "http://localhost:5173",
             "https://www.irummate.com",
-            "http://localhost.com:5173"
+            "https://irummate.com",
+            "https://test.irummate.com",
+            "capacitor://localhost",
+            "https://localhost"
     );
 
     private final AuthService authService;
@@ -113,7 +116,7 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<GlobalApiResponse<Void>> logout(HttpServletRequest request, HttpServletResponse response) {
         validateOrigin(request);
-        authService.logout(extractRefreshToken(request));
+        authService.logout(extractRefreshToken(request), request.getHeader(HttpHeaders.AUTHORIZATION));
         // 똑같은 이름의 쿠키를 만들되, 만료시간(maxAge)을 0으로 주어 브라우저가 즉시 삭제하게 만듭니다.
         ResponseCookie clearCookie = ResponseCookie.from("refreshToken", "")
                 .httpOnly(true)

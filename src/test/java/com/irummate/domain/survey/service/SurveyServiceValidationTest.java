@@ -12,6 +12,7 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -29,6 +30,12 @@ class SurveyServiceValidationTest {
     private final MatchingPeriodProvider periods = mock(MatchingPeriodProvider.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-19T00:00:00Z"), ZoneId.of("Asia/Seoul"));
     private final SurveyService service = new SurveyService(users, preferences, periods, clock);
+
+    @BeforeEach
+    void stubActiveUserForUpdates() {
+        when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(
+                Users.builder().provider(com.irummate.domain.user.entity.AuthProvider.KAKAO).oauthId("test").build()));
+    }
 
     @Test
     void checksForDuplicateSubmissionAfterLockingUser() {
