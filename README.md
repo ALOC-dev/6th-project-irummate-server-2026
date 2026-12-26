@@ -208,6 +208,7 @@ cd 6th-project-irummate-server-2026
 
 - 서버용 Compose는 DB 계정, S3 버킷, 카카오 설정, JWT 키, HashIds 솔트, OpenAI 키가 비면 실행 전에 중단합니다. 운영에서는 `DB_URL`도 필수입니다. 테스트 DB 주소는 Compose가 지정합니다.
 - 환경별로 S3 버킷, 인증 키, Firebase 프로젝트를 구분합니다. AWS 자격 증명은 EC2 인스턴스 프로파일 또는 로컬 AWS CLI 설정을 사용합니다.
+- `APP_ALLOWED_ORIGINS`는 HTTP API, 채팅 WebSocket, 토큰 갱신·로그아웃에 공통으로 적용하는 Origin 목록입니다. 쉼표로 구분합니다. 운영 Compose의 기본 목록은 운영 웹과 Capacitor Origin을 허용하고, 테스트 Compose의 기본 목록은 테스트 웹, 로컬 개발 웹, Capacitor Origin을 허용합니다. 다른 Origin이 필요한 경우 해당 서버의 환경 파일에서 목록 전체를 지정합니다.
 - `NOTICE_INGEST_KEY`가 비어 있으면 외부 공지 수집이 비활성화됩니다. 푸시는 기본적으로 꺼져 있으며 활성화할 때만 해당 환경의 인증 파일이 필요합니다.
 - 모델과 달력 추출 옵션은 생략하면 `application.properties`의 기본값을 사용합니다. 액세스 토큰의 기본 만료 시간은 15분이며 기존 환경 파일에 명시한 값이 우선합니다.
 

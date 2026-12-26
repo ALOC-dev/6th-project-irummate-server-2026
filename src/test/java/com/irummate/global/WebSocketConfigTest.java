@@ -5,6 +5,7 @@ import com.irummate.domain.user.entity.UserRole;
 import com.irummate.global.security.AccessTokenAuthenticationService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.config.OriginProperties;
 import com.irummate.global.config.WebSocketConfig;
 import com.irummate.global.jwt.WebSocketPrincipal;
 import com.irummate.global.websocket.WebSocketStompErrorHandler;
@@ -18,13 +19,17 @@ import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRegistration;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WebSocketConfigTest {
@@ -33,9 +38,23 @@ class WebSocketConfigTest {
     private final WebSocketConfig config = new WebSocketConfig(
             authenticationService,
             mock(WebSocketStompErrorHandler.class),
-            mock(ChatSocketSessions.class)
+            mock(ChatSocketSessions.class),
+            new OriginProperties(List.of("https://test.irummate.com"))
     );
     private final MessageChannel channel = mock(MessageChannel.class);
+
+    @Test
+    void usesConfiguredOriginsForSockJs() {
+        var registry = mock(StompEndpointRegistry.class);
+        var endpoint = mock(StompWebSocketEndpointRegistration.class);
+        when(registry.addEndpoint("/ws/chat")).thenReturn(endpoint);
+        when(endpoint.setAllowedOrigins("https://test.irummate.com")).thenReturn(endpoint);
+
+        config.registerStompEndpoints(registry);
+
+        verify(endpoint).setAllowedOrigins("https://test.irummate.com");
+        verify(endpoint).withSockJS();
+    }
 
     @Test
     void allowsOnlyExactChatSendDestination() {

@@ -5,6 +5,7 @@ import com.irummate.global.security.NoticeIngestKeyFilter;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.security.SecurityErrorResponseWriter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -24,21 +25,14 @@ import java.util.List;
 
 @Configuration
 @EnableWebSecurity
+@EnableConfigurationProperties(OriginProperties.class)
 public class SecurityConfig {
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(OriginProperties origins) {
         CorsConfiguration config = new CorsConfiguration();
 
-        //여기에 프론트 주소 추가하면 됨
-        config.setAllowedOrigins(List.of(
-                "http://localhost:5173",
-                "https://www.irummate.com",
-                "https://irummate.com",
-                "https://test.irummate.com",
-                "capacitor://localhost",
-                "https://localhost"
-        ));
+        config.setAllowedOrigins(origins.allowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of("Retry-After"));

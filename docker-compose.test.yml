@@ -30,6 +30,7 @@ services:
         condition: service_healthy
     mem_limit: ${APP_MEMORY_LIMIT:-1g}
     environment:
+      APP_ALLOWED_ORIGINS: "${APP_ALLOWED_ORIGINS:-https://test.irummate.com,http://localhost:5173,capacitor://localhost,https://localhost}"
       DB_DDL_AUTO: update
       INITIALIZE_NICKNAME_INDEX: "true"
       SWAGGER_ENABLED: "true"
