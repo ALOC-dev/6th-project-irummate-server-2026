@@ -41,7 +41,7 @@ class UserAuditFixesTest {
         UsersRepository users = mock(UsersRepository.class); UserPreferencesRepository prefs = mock(UserPreferencesRepository.class);
         Users withdrawn = Users.builder().provider(AuthProvider.KAKAO).oauthId("k1").nickname("n1").build(); withdrawn.withdraw();
         when(users.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(withdrawn));
-        UserDetailsService details = new UserDetailsService(users, mock(NicknameService.class), mock(AppleCredentialService.class), mock(com.irummate.domain.privacy.service.PrivacyConsentService.class), mock(UserDetailsRepository.class), mock(LoginSessionRepository.class), mock(com.irummate.domain.certification.repository.CertificationRepository.class), prefs, mock(com.irummate.domain.matching.repository.MatchRepository.class), mock(com.irummate.domain.chat.repository.ChatRoomRepository.class), mock(S3Utils.class), mock(KakaoProperties.class), mock(org.springframework.web.client.RestTemplate.class));
+        UserDetailsService details = new UserDetailsService(users, mock(NicknameService.class), mock(AppleCredentialService.class), mock(com.irummate.domain.privacy.service.PrivacyConsentService.class), mock(UserDetailsRepository.class), mock(LoginSessionRepository.class), mock(com.irummate.domain.certification.repository.CertificationRepository.class), prefs, mock(com.irummate.domain.matching.repository.MatchRepository.class), mock(com.irummate.domain.chat.repository.ChatRoomRepository.class), mock(com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService.class), mock(S3Utils.class), mock(KakaoProperties.class), mock(org.springframework.web.client.RestTemplate.class));
         SurveyService survey = new SurveyService(users, prefs, mock(MatchingPeriodProvider.class), java.time.Clock.systemUTC());
         assertThatThrownBy(() -> details.updateProfile(1L, new UserProfileUpdateRequestDto())).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ACCOUNT_WITHDRAWN));
         UserPreferencesRequestDto request = mock(UserPreferencesRequestDto.class);
@@ -50,3 +50,5 @@ class UserAuditFixesTest {
         verifyNoInteractions(prefs);
     }
 }
+
+

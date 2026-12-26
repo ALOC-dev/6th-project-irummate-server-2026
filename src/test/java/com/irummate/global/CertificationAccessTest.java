@@ -5,6 +5,7 @@ import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.certification.service.CertificationService;
 import com.irummate.domain.matching.controller.MatchingController;
+import com.irummate.domain.matching.dto.MatchConfirmRequestDto;
 import com.irummate.domain.matching.dto.MatchingPeriod;
 import com.irummate.domain.matching.service.MatchingPeriodProvider;
 import com.irummate.domain.matching.service.MatchingService;
@@ -88,14 +89,39 @@ class CertificationAccessTest {
     @Test
     void validApprovalStillRequiresOpenPeriod() {
         when(records.existsApprovedCertification(1L, "2030-2", now)).thenReturn(true);
-        LocalDate today = now.toLocalDate();
-        when(periods.getRequired()).thenReturn(new MatchingPeriod(today, today.plusDays(1), today.plusDays(2)),
-                new MatchingPeriod(today, today, today));
+        when(periods.getRequired()).thenReturn(new MatchingPeriod(now.minusHours(1), now.plusMinutes(1), now.plusHours(2)),
+                new MatchingPeriod(now.minusHours(1), now, now.plusMinutes(1)));
         MatchingController api = context.getBean(MatchingController.class);
         assertThatThrownBy(() -> api.match(1L)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
         api.match(1L);
         verify(matching).match(1L);
+    }
+
+    @Test
+    void confirmAndContactRequireOpenPeriod() {
+        when(records.existsApprovedCertification(1L, "2030-2", now)).thenReturn(true);
+        MatchingPeriod closedPeriod = new MatchingPeriod(now.minusDays(1), now.minusHours(1), now);
+        MatchingPeriod openPeriod = new MatchingPeriod(now.minusDays(1), now, now.plusMinutes(1));
+        when(periods.getRequired()).thenReturn(closedPeriod, closedPeriod, openPeriod, openPeriod);
+        when(ids.decode("receiver")).thenReturn(2L);
+        MatchingController api = context.getBean(MatchingController.class);
+        MatchConfirmRequestDto request = new MatchConfirmRequestDto("receiver");
+
+        assertThatThrownBy(() -> api.sendConfirm(1L, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
+        assertThatThrownBy(() -> api.getConfirmedContact(1L, "receiver"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_NOT_OPEN));
+        verifyNoInteractions(matching);
+
+        assertThat(api.getConfirmedContact(1L, "receiver").getStatusCode().value()).isEqualTo(200);
+        verify(matching).getConfirmedContact(1L, 2L);
+
+        assertThat(api.sendConfirm(1L, request).getStatusCode().value()).isEqualTo(200);
+        verify(matching).confirm(1L, 2L);
+        verify(periods, times(4)).getRequired();
     }
 
     @ParameterizedTest

@@ -32,6 +32,7 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
                    a.id as authorId,
                    a.nickname as authorNickname,
                    case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
+                   case when a.status = com.irummate.domain.user.entity.UserStatus.BANNED then true else false end as authorBanned,
                    a.profileImageUrl as authorProfileImageUrl,
                    p.status as participantStatus,
                    case when incoming.id is not null then true else false end as blockedByAuthor
@@ -88,6 +89,7 @@ public interface RecruitmentBookmarksRepository extends JpaRepository<Recruitmen
         Long getAuthorId();
         String getAuthorNickname();
         boolean isAuthorWithdrawn();
+        boolean isAuthorBanned();
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
         boolean isBlockedByAuthor();

@@ -49,6 +49,8 @@ class RecruitmentParticipantQueryTest {
         Long lateMember = insertUser("late-member");
         Long leftMember = insertUser("left-member");
         Long removedMember = insertUser("removed-member");
+        Long bannedMember = insertUser("banned-member");
+        jdbc.update("UPDATE users SET status = 'BANNED' WHERE id = ?", bannedMember);
         Long recruitmentId = jdbc.queryForObject("""
                 INSERT INTO recruitments (
                     author_id, title, category, status, visibility, activity_at, deadline_at,
@@ -60,6 +62,7 @@ class RecruitmentParticipantQueryTest {
         insertParticipant(recruitmentId, earlyMember, "MEMBER", "JOINED", now.minusHours(2));
         insertParticipant(recruitmentId, leftMember, "MEMBER", "LEFT", now.minusDays(1));
         insertParticipant(recruitmentId, removedMember, "MEMBER", "REMOVED", now.minusDays(1));
+        insertParticipant(recruitmentId, bannedMember, "MEMBER", "JOINED", now.minusDays(1));
 
         var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         boolean previouslyEnabled = statistics.isStatisticsEnabled();

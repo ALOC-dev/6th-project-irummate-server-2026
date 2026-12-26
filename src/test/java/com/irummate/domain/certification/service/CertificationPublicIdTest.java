@@ -26,6 +26,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -87,6 +90,54 @@ class CertificationPublicIdTest {
         assertThat(response.getCertificationId()).isEqualTo(originalId);
         assertThat(existing.getCertificationStatus()).isEqualTo(CertificationStatus.PENDING);
         verify(repository, never()).saveAndFlush(any());
+        verify(s3Utils, never()).delete(anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void previousImageIsDeletedOnlyAfterCommit(boolean committed) {
+        Certification existing = certification(CertificationStatus.REJECTED);
+        String oldKey = "certifications/" + semester + "/7/old.png";
+        ReflectionTestUtils.setField(existing, "imageKey", oldKey);
+        when(repository.findByUser_IdAndSemester(7L, semester)).thenReturn(Optional.of(existing));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.createCertification(7L, request());
+            verify(repository).flush();
+            verify(s3Utils, never()).delete(anyString());
+            assertThat(TransactionSynchronizationManager.getSynchronizations()).hasSize(1);
+
+            if (committed) {
+                TransactionSynchronizationUtils.triggerAfterCommit();
+                verify(s3Utils).delete(oldKey);
+                verify(s3Utils, never()).delete(imageKey);
+            } else {
+                TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+                verify(s3Utils, never()).delete(anyString());
+            }
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void previousImageDeletionFailureDoesNotEscapeAfterCommit() {
+        Certification existing = certification(CertificationStatus.REJECTED);
+        String oldKey = "certifications/" + semester + "/7/old.png";
+        ReflectionTestUtils.setField(existing, "imageKey", oldKey);
+        when(repository.findByUser_IdAndSemester(7L, semester)).thenReturn(Optional.of(existing));
+        doThrow(new IllegalStateException("S3 unavailable")).when(s3Utils).delete(oldKey);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.createCertification(7L, request());
+            verify(s3Utils, never()).delete(anyString());
+            TransactionSynchronizationUtils.triggerAfterCommit();
+            verify(s3Utils).delete(oldKey);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test

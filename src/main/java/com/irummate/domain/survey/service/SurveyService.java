@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -118,8 +117,8 @@ public class SurveyService {
             throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
         }
 
-        if (!matchingPeriodProvider.getRequired().isSurveyEditable(LocalDate.now(clock))) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "매칭 시작일 전까지만 설문을 수정할 수 있습니다.");
+        if (!matchingPeriodProvider.getRequired().isSurveyEditable(LocalDateTime.now(clock))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "매칭 시작 시각 전까지만 설문을 수정할 수 있습니다.");
         }
     }
 

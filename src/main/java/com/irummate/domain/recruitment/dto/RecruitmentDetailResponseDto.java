@@ -1,6 +1,7 @@
 package com.irummate.domain.recruitment.dto;
 
 import com.irummate.domain.recruitment.entity.*;
+import com.irummate.domain.user.entity.UserStatus;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -80,7 +81,8 @@ public class RecruitmentDetailResponseDto {
             boolean blockedByAuthor
     ) {
         // now: 참여 가능 여부 판단 기준 시각(서비스에서 주입된 Clock으로 계산해 전달)
-        boolean joinable = participating.isJoinable(recruitment, now, blockedByAuthor);
+        boolean authorBanned = recruitment.getAuthor().getStatus() == UserStatus.BANNED;
+        boolean joinable = !authorBanned && participating.isJoinable(recruitment, now, blockedByAuthor);
         boolean full =
                 recruitment.getNowParticipants()
                         >= recruitment.getMaxParticipants();
@@ -91,13 +93,13 @@ public class RecruitmentDetailResponseDto {
                 .category(recruitment.getCategory())
                 .status(recruitment.getStatus())
 
-                .authorId(authorId)
+                .authorId(authorBanned ? null : authorId)
                 .authorWithdrawn(recruitment.getAuthor().isWithdrawn())
                 .authorNickname(
-                        recruitment.getAuthor().getNickname()
+                        authorBanned ? RecruitmentResponseDto.BANNED_AUTHOR_NICKNAME : recruitment.getAuthor().getNickname()
                 )
                 .authorProfileImageUrl(
-                        recruitment.getAuthor().getProfileImageUrl()
+                        authorBanned ? null : recruitment.getAuthor().getProfileImageUrl()
                 )
 
                 .place(recruitment.getPlace())

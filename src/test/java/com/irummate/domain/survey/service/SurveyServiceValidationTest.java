@@ -87,7 +87,7 @@ class SurveyServiceValidationTest {
     void updatesCompletedSurveyBeforeMatchStart() {
         UserPreferences saved = survey(true, false);
         when(preferences.findByUserIdForUpdate(1L)).thenReturn(Optional.of(saved));
-        when(periods.getRequired()).thenReturn(period(LocalDate.now(clock).plusDays(1)));
+        when(periods.getRequired()).thenReturn(period(LocalDateTime.now(clock).plusMinutes(1)));
 
         assertThat(service.updateSurveyStatus(1L, request()).getIntroduce()).isEqualTo("수정된 소개");
 
@@ -98,7 +98,7 @@ class SurveyServiceValidationTest {
     @Test
     void stillRejectsSurveyUpdateAfterMatchStart() {
         when(preferences.findByUserIdForUpdate(1L)).thenReturn(Optional.of(survey(true, false)));
-        when(periods.getRequired()).thenReturn(period(LocalDate.now(clock)));
+        when(periods.getRequired()).thenReturn(period(LocalDateTime.now(clock)));
 
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.updateSurveyStatus(1L, request()));
@@ -134,7 +134,7 @@ class SurveyServiceValidationTest {
                 .temperaturePreference(1).showerFrequency(1).speakerStyle(1).callInRoom(1).eatingInRoom(1).build();
     }
 
-    private MatchingPeriod period(LocalDate matchStart) {
+    private MatchingPeriod period(LocalDateTime matchStart) {
         return new MatchingPeriod(matchStart.minusDays(7), matchStart, matchStart.plusDays(7));
     }
 }

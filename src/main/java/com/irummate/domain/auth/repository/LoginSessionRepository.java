@@ -57,7 +57,7 @@ public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID
     @Query("select session from LoginSession session where session.refreshTokenHash = :hash or session.previousRefreshTokenHash = :hash")
     Optional<LoginSession> findForLogoutByRefreshTokenHash(@Param("hash") String hash);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             update LoginSession session
                set session.revokedAt = :revokedAt

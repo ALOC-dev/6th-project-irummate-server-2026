@@ -1,6 +1,7 @@
 package com.irummate.domain.user.service;
 
 import com.irummate.domain.privacy.service.PrivacyConsentService;
+import com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService;
 
 import com.irummate.domain.user.dto.UserDetailsRequestDto;
 import com.irummate.domain.user.dto.UserDetailsResponseDto;
@@ -23,6 +24,7 @@ import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
+import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.global.s3.S3Utils;
@@ -68,6 +70,7 @@ public class UserDetailsService {
     private final UserPreferencesRepository userPreferencesRepository;
     private final MatchRepository matchRepository;
     private final ChatRoomRepository chatRoomRepository;
+    private final RecruitmentAccountCleanupService recruitmentAccountCleanup;
     private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
     private final RestTemplate kakaoRestTemplate;
@@ -215,13 +218,16 @@ public class UserDetailsService {
                 .filter(Objects::nonNull)
                 .toList();
 
+        recruitmentAccountCleanup.withdraw(userPk);
+        // 확정 처리와 같은 설문 → 매칭 요청 순서로 잠가 최종 확정 여부를 보존한다.
+        userPreferencesRepository.findByUserIdForUpdateWaiting(userPk);
+        List<MatchRequests> matches = matchRepository.findAllForWithdrawal(userPk);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
         if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);
         loginSessionRepository.revokeAllByUserId(userPk, now);
 
-        matchRepository.findAllByUserLow_IdOrUserHigh_Id(userPk, userPk)
-                .forEach(match -> match.closeForWithdrawal(userPk, now));
+        matches.forEach(match -> match.closeForWithdrawal(userPk, now));
         chatRoomRepository.findMatchRoomsByParticipantId(userPk).forEach(room -> room.close());
         matchRepository.flush();
 

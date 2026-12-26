@@ -1,11 +1,15 @@
 package com.irummate.domain.calendar.controller;
 
 import com.irummate.domain.calendar.dto.CalendarEventDto.Item;
+import com.irummate.domain.calendar.dto.CalendarEventDto.Patch;
 import com.irummate.domain.calendar.dto.CalendarEventDto.Request;
 import com.irummate.domain.calendar.service.CalendarEventService;
 import com.irummate.domain.calendar.service.CalendarExtractionResultService;
 import com.irummate.domain.calendar.service.CalendarExtractionResultService.ReviewItem;
 import com.irummate.global.response.GlobalApiResponse;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -28,7 +32,9 @@ public class AdminCalendarController {
     }
 
     @PatchMapping("/{eventId}")
-    public GlobalApiResponse<Item> update(@PathVariable long eventId, @RequestBody ObjectNode patch) {
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = Patch.class)))
+    public GlobalApiResponse<Item> update(@PathVariable long eventId, @Parameter(hidden = true) @RequestBody ObjectNode patch) {
         return GlobalApiResponse.success(HttpStatus.OK, "일정 수정 완료", calendar.update(eventId, patch));
     }
 

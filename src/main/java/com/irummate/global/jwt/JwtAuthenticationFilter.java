@@ -8,16 +8,23 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
 
 @Component
+@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
@@ -48,9 +55,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         List.of(new SimpleGrantedAuthority("ROLE_" + auth.role().name()))));
             } catch (BusinessException e) {
                 SecurityContextHolder.clearContext();
+            } catch (CannotCreateTransactionException | DataAccessResourceFailureException
+                     | TransientDataAccessResourceException | QueryTimeoutException e) {
+                SecurityContextHolder.clearContext();
+                log.warn("Database unavailable during authentication: {}", e.getClass().getSimpleName());
+                response.setHeader(HttpHeaders.RETRY_AFTER, "2");
+                errorWriter.write(response, ErrorCode.DATABASE_BUSY);
+                return;
             } catch (RuntimeException e) {
                 SecurityContextHolder.clearContext();
-                errorWriter.write(response, ErrorCode.UNAUTHORIZED);
+                log.error("Unexpected error during authentication", e);
+                errorWriter.write(response, ErrorCode.INTERNAL_ERROR);
                 return;
             }
         }

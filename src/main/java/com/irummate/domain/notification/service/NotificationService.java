@@ -9,7 +9,7 @@ import com.irummate.domain.notification.repository.PushJobRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,14 +20,20 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class NotificationService {
-    public static final String ANNOUNCEMENT_TOPIC = "service-announcements";
-
     private final NotificationRepository inbox;
     private final PushJobRepository pushJobs;
     private final HashIdsUtils hashIds;
+    private final boolean pushEnabled;
+
+    public NotificationService(NotificationRepository inbox, PushJobRepository pushJobs, HashIdsUtils hashIds,
+                               @Value("${notification.push.enabled:false}") boolean pushEnabled) {
+        this.inbox = inbox;
+        this.pushJobs = pushJobs;
+        this.hashIds = hashIds;
+        this.pushEnabled = pushEnabled;
+    }
 
     public NotificationResponses.Page list(long userId, NotificationCategory category,
                                            LocalDateTime cursorAt, Long cursorId, int size) {
@@ -84,12 +90,24 @@ public class NotificationService {
             return;
         }
         if (all) {
-            inbox.insertInbox(event, null);
-            pushJobs.enqueueTopic(event, ANNOUNCEMENT_TOPIC);
+            publishBroadcast(event);
             return;
         }
         var recipients = request.recipientIds().stream().map(hashIds::decode).collect(Collectors.toSet());
         publishToRecipients(event, recipients);
+    }
+
+    @Transactional
+    public void publishDormNotice(String externalId, String title) {
+        publishBroadcast(new NotificationEvent(NotificationCategory.DORM_NOTICE, "DORM_NOTICE_NEW",
+                externalId, "새 기숙사 공지", title, "NOTIFICATIONS", null));
+    }
+
+    private void publishBroadcast(NotificationEvent event) {
+        inbox.insertInbox(event, null);
+        if (pushEnabled) {
+            pushJobs.enqueueTopics(event);
+        }
     }
 
     private void publishToRecipients(NotificationEvent event, Set<Long> recipients) {
@@ -97,11 +115,14 @@ public class NotificationService {
             return;
         }
         if (event.category() == NotificationCategory.CHAT) {
-            pushJobs.enqueueDevices(event, recipients, List.of());
+            if (pushEnabled) {
+                pushJobs.enqueueDevices(event, recipients, List.of());
+            }
             return;
         }
         var inboxIds = inbox.insertInbox(event, recipients);
-        if (!inboxIds.isEmpty()) {
+        // 서버 전체 푸시 설정과 관계없이 알림함은 저장한다.
+        if (pushEnabled && !inboxIds.isEmpty()) {
             pushJobs.enqueueDevices(event, recipients, inboxIds);
         }
     }

@@ -221,6 +221,8 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 현재 Hibernate 설정은 `ddl-auto=update`입니다. 운영 DB의 스키마와 제약 조건은 배포 전에 별도로 확인합니다.
 
+설문·매칭 기간 API(`GET /api/matching/config`, `PATCH /api/admin/match/config`)는 기존 필드(`surveyStartDate`, `matchStartDate`, `matchEndDate`)에 한국 시간 기준 `YYYY-MM-DDTHH:mm` 값을 사용합니다. 시작 시각은 포함하며 종료 시각은 제외합니다. 기존 DATE 스키마가 있는 DB에서는 새 버전을 시작하기 전에 `migration-matching-config-datetime.sql`을 적용하여 이전 종료일을 다음 날 자정으로 보존합니다. 신규 DB에서는 실행할 필요가 없습니다. 변경 전 이미지로 롤백할 경우 분 단위 기간을 그대로 처리할 수 없으므로 DB와 API 호환성을 별도로 확인합니다.
+
 ### 4. 실행
 
 로컬에서는 DB만 Docker로 실행합니다. DB 이름은 `DB_USERNAME`과 같아야 합니다.
@@ -348,7 +350,9 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | POST | `/match` | 매칭 후보 추천 (하루 1회) |
 | PATCH | `/requests` | 하트 전송 또는 거절 |
 | PATCH | `/requests/confirm` | 매칭 확정 |
-| GET | `/requests/{receiverId}/contact` | 확정된 상대 연락처 조회 |
+| GET | `/requests/{receiverId}/contact` | 매칭 기간 중 상호 확정된 정상 계정 간 연락처 조회 |
+
+최종 확정 후 상대방이 탈퇴해도 확정 이력은 유지됩니다. 매칭 현황은 `withdrawn: true`, `name: "탈퇴한 사용자"`, `matchStatus: "FINAL_CONFIRMED"`를 반환하며, 개인정보 필드는 `null`, `preferredAnswers`는 빈 배열입니다. 연락처 조회는 매칭 기간 종료, 어느 한쪽의 차단, 제재 또는 탈퇴 시 제한됩니다.
 
 ### 채팅 `/api/chat`
 

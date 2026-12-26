@@ -21,7 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -46,9 +46,9 @@ class MatchingConfigControllerTest {
 
     private static final String READ_PATH = "/api/matching/config";
     private static final String WRITE_PATH = "/api/admin/match/config";
-    private static final LocalDate SURVEY_START = LocalDate.of(2026, 12, 1);
-    private static final LocalDate MATCH_START = LocalDate.of(2026, 12, 5);
-    private static final LocalDate MATCH_END = LocalDate.of(2026, 12, 10);
+    private static final LocalDateTime SURVEY_START = LocalDateTime.of(2026, 12, 1, 10, 30);
+    private static final LocalDateTime MATCH_START = LocalDateTime.of(2026, 12, 5, 14, 15);
+    private static final LocalDateTime MATCH_END = LocalDateTime.of(2026, 12, 10, 18, 45);
 
     @Autowired private MockMvc mvc;
     @MockitoBean private UsersRepository usersRepository;
@@ -68,6 +68,18 @@ class MatchingConfigControllerTest {
                 .andExpect(jsonPath("$.data.matchEndDate").value(MATCH_END.toString()));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-01", "2026-12-01T10:30:12", "2026-02-30T10:30", "2026-12-01T10:30Z"})
+    void rejectsDatesWithoutValidLocalMinutePrecision(String start) throws Exception {
+        mvc.perform(patch(WRITE_PATH).with(user("admin").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"surveyStartDate":"%s","matchStartDate":"2026-12-05T14:15","matchEndDate":"2026-12-10T18:45"}
+                                """.formatted(start)))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(matchingConfigService);
+    }
+
     @Test
     void requiresMembershipForReadsAndAdminRoleForUpdates() throws Exception {
         mvc.perform(get(READ_PATH)).andExpect(status().isUnauthorized());
@@ -80,7 +92,7 @@ class MatchingConfigControllerTest {
         mvc.perform(patch(WRITE_PATH).with(user("admin").roles("ADMIN"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"surveyStartDate":"2026-12-01","matchStartDate":"2026-12-05","matchEndDate":"2026-12-10"}
+                                {"surveyStartDate":"2026-12-01T10:30","matchStartDate":"2026-12-05T14:15","matchEndDate":"2026-12-10T18:45"}
                                 """))
                 .andExpect(status().isOk());
         verify(matchingConfigService).setMatchDate(SURVEY_START, MATCH_START, MATCH_END);

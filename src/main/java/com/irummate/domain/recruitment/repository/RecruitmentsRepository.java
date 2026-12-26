@@ -34,6 +34,32 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
             @Param("recruitmentId") UUID recruitmentId
     );
 
+    // 탈퇴·제재가 겹쳐도 같은 순서로 모집글을 잠가 참여·취소와 직렬화한다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select r from Recruitments r
+        where r.activityAt > :now
+          and (
+              (r.status in :activeStatuses and (
+                  r.author.id = :userId or exists (
+                      select p.id from RecruitmentParticipants p
+                      where p.recruitment = r and p.user.id = :userId
+                        and p.status = com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus.JOINED
+                        and p.role = com.irummate.domain.recruitment.entity.RecruitmentParticipantRole.MEMBER
+                  )
+              ))
+              or (r.author.id = :userId
+                  and r.status = com.irummate.domain.recruitment.entity.RecruitmentStatus.CANCELLED
+                  and r.visibility = com.irummate.domain.recruitment.entity.RecruitmentVisibility.VISIBLE)
+          )
+        order by r.id
+        """)
+    List<Recruitments> findBeforeActivityForAccountCleanup(
+            @Param("userId") Long userId,
+            @Param("now") LocalDateTime now,
+            @Param("activeStatuses") List<RecruitmentStatus> activeStatuses
+    );
+
     // 마감 사유와 무관하게 시작이 임박한 공개 글을 잠가 수정·취소와 직렬화
     @Query(value = """
             SELECT *
@@ -90,6 +116,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
                a.id as authorId,
                a.nickname as authorNickname,
                case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
+               case when a.status = com.irummate.domain.user.entity.UserStatus.BANNED then true else false end as authorBanned,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
                case when b.id is not null then true else false end as bookmarked,
@@ -134,6 +161,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
                a.id as authorId,
                a.nickname as authorNickname,
                case when a.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as authorWithdrawn,
+               case when a.status = com.irummate.domain.user.entity.UserStatus.BANNED then true else false end as authorBanned,
                a.profileImageUrl as authorProfileImageUrl,
                p.status as participantStatus,
                case when b.id is not null then true else false end as bookmarked,
@@ -234,6 +262,7 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
         Long getAuthorId();
         String getAuthorNickname();
         boolean isAuthorWithdrawn();
+        boolean isAuthorBanned();
         String getAuthorProfileImageUrl();
         RecruitmentParticipantStatus getParticipantStatus();
         boolean isBookmarked();

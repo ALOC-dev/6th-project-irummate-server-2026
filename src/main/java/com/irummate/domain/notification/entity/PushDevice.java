@@ -16,7 +16,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "push_devices",
         uniqueConstraints = @UniqueConstraint(name = "push_devices_fcm_token_key", columnNames = "fcm_token"),
-        indexes = @Index(name = "idx_push_devices_session", columnList = "login_session_id"),
+        indexes = {@Index(name = "idx_push_devices_session", columnList = "login_session_id"),
+                @Index(name = "idx_push_devices_shard", columnList = "shard_id")},
         check = @CheckConstraint(name = "chk_push_device_active_token",
                 constraint = "(disabled_at IS NULL) = (fcm_token IS NOT NULL)"))
 @Getter
@@ -26,6 +27,9 @@ public class PushDevice {
     @Id
     @Column(name = "installation_id", updatable = false)
     private UUID installationId;
+
+    @Column(name = "shard_id")
+    private Long shardId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "login_session_id", nullable = false,

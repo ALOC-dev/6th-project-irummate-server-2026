@@ -73,7 +73,7 @@ public class SurveyController {
             @ApiResponse(responseCode = "200", description = "설문 수정 성공"),
             @ApiResponse(responseCode = "400", description = "필수 항목 누락 / 값 범위 초과"),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
-            @ApiResponse(responseCode = "403", description = "기본 정보 또는 설문 작성이 필요하거나, 매칭 시작일 이후에는 수정할 수 없습니다."),
+            @ApiResponse(responseCode = "403", description = "기본 정보 또는 설문 작성이 필요하거나, 매칭 시작 시각부터는 수정할 수 없습니다."),
             @ApiResponse(responseCode = "404", description = "매칭 날짜를 찾을 수 없습니다."),
             @ApiResponse(responseCode = "409", description = "이미 매칭이 확정된 상태입니다.")
     })

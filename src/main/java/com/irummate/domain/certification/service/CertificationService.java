@@ -21,6 +21,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -62,9 +64,9 @@ public class CertificationService {
             Certification certification = existingCertification.get();
             String previousImageKey = certification.getImageKey();
             certification.resubmit(requestDto.getImageKey());
-            // 동시 수정 충돌을 확인한 뒤 이전 이미지 정리
+            // 동시 수정 충돌을 확인하고, 커밋 성공 후 이전 이미지 정리
             certificationRepository.flush();
-            deletePreviousImage(previousImageKey, requestDto.getImageKey());
+            deletePreviousImageAfterCommit(previousImageKey, requestDto.getImageKey());
 
             return CertificationResponseDto.from(certification,
                     hashIdsUtils.encode(user.getId()),
@@ -151,15 +153,20 @@ public class CertificationService {
         }
     }
 
-    private void deletePreviousImage(String previousImageKey, String currentImageKey) {
+    private void deletePreviousImageAfterCommit(String previousImageKey, String currentImageKey) {
         if (previousImageKey.equals(currentImageKey)) {
             return;
         }
 
-        try {
-            s3Utils.delete(previousImageKey);
-        } catch (Exception e) {
-            log.warn("Failed to delete previous certification image. key={}", previousImageKey, e);
-        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    s3Utils.delete(previousImageKey);
+                } catch (Exception e) {
+                    log.warn("Failed to delete previous certification image. key={}", previousImageKey, e);
+                }
+            }
+        });
     }
 }

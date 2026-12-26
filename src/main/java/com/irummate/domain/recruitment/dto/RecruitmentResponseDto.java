@@ -6,6 +6,7 @@ import com.irummate.domain.recruitment.entity.RecruitmentPriceType;
 import com.irummate.domain.recruitment.entity.RecruitmentStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.entity.Recruitments;
+import com.irummate.domain.user.entity.UserStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -17,6 +18,8 @@ import java.util.UUID;
 @Builder
 @AllArgsConstructor
 public class RecruitmentResponseDto {
+
+    public static final String BANNED_AUTHOR_NICKNAME = "제재된 사용자";
 
     // 게시글 정보
     private final UUID recruitmentId;
@@ -65,6 +68,7 @@ public class RecruitmentResponseDto {
     ) {
         return from(recruitment, participating, authorId,
                 recruitment.getAuthor().getNickname(), recruitment.getAuthor().isWithdrawn(),
+                recruitment.getAuthor().getStatus() == UserStatus.BANNED,
                 recruitment.getAuthor().getProfileImageUrl(), bookmarked, now, false);
     }
 
@@ -76,12 +80,13 @@ public class RecruitmentResponseDto {
             String authorId,
             String authorNickname,
             boolean authorWithdrawn,
+            boolean authorBanned,
             String authorProfileImageUrl,
             boolean bookmarked,
             LocalDateTime now,
             boolean blockedByAuthor
     ) {
-        boolean joinable = participating.isJoinable(recruitment, now, blockedByAuthor);
+        boolean joinable = !authorBanned && participating.isJoinable(recruitment, now, blockedByAuthor);
         boolean full = recruitment.getNowParticipants()
                 >= recruitment.getMaxParticipants();
 
@@ -97,10 +102,10 @@ public class RecruitmentResponseDto {
                                 : null
                 )
 
-                .authorId(authorId)
-                .authorNickname(authorNickname)
+                .authorId(authorBanned ? null : authorId)
+                .authorNickname(authorBanned ? BANNED_AUTHOR_NICKNAME : authorNickname)
                 .authorWithdrawn(authorWithdrawn)
-                .authorProfileImageUrl(authorProfileImageUrl)
+                .authorProfileImageUrl(authorBanned ? null : authorProfileImageUrl)
 
                 .place(recruitment.getPlace())
                 .activityAt(recruitment.getActivityAt())
