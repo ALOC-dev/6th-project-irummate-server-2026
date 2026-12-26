@@ -163,6 +163,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         var senderEvents = subscribe(sender, ALICE, "/user/queue/chat-events");
         var senderErrors = subscribe(sender, ALICE, "/user/queue/chat-errors");
         var secondSocketEvents = subscribe(secondSocket, ALICE, "/user/queue/chat-events");
+        var secondSocketErrors = subscribe(secondSocket, ALICE, "/user/queue/chat-errors");
         var recipientEvents = subscribe(recipient, BOB, "/user/queue/chat-events");
         var clientMessageId = UUID.randomUUID();
         byte[] payload = json.writeValueAsBytes(java.util.Map.of(
@@ -200,7 +201,11 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
 
         sender.session.send(chatHeaders(), json.writeValueAsBytes(java.util.Map.of(
                 "roomId", roomId, "message", "different content", "clientMessageId", clientMessageId)));
-        assertThat(senderErrors.poll(5, TimeUnit.SECONDS)).contains("UPDATE_CONFLICT");
+        var error = receiveChatEvents(senderErrors, 1).getFirst();
+        assertThat(error.path("errorCode").asString()).isEqualTo("UPDATE_CONFLICT");
+        assertThat(error.path("roomId").asLong()).isEqualTo(roomId);
+        assertThat(error.path("clientMessageId").asString()).isEqualTo(clientMessageId.toString());
+        assertThat(secondSocketErrors.poll(250, TimeUnit.MILLISECONDS)).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isEqualTo(2);
     }
 
@@ -550,7 +555,10 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         var outsider = connect(access(OUTSIDER, outsiderSession));
         var errors = subscribe(outsider, OUTSIDER, "/user/queue/chat-errors");
         sendChat(outsider, "not-allowed");
-        assertThat(errors.poll(5, TimeUnit.SECONDS)).contains("NOT_CHAT_PARTICIPANT");
+        var error = receiveChatEvents(errors, 1).getFirst();
+        assertThat(error.path("errorCode").asString()).isEqualTo("NOT_CHAT_PARTICIPANT");
+        assertThat(error.path("roomId").asLong()).isEqualTo(roomId);
+        assertThat(error.has("clientMessageId")).isFalse();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class)).isZero();
     }
 

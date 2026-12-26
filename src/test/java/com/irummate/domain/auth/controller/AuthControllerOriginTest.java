@@ -18,7 +18,10 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = AuthController.class, properties = "spring.config.import=")
+@WebMvcTest(controllers = AuthController.class, properties = {
+        "spring.config.import=",
+        "app.security.allowed-origins=https://www.irummate.com,https://irummate.com,capacitor://localhost,https://localhost"
+})
 @Import({SecurityConfig.class, SecurityErrorResponseWriter.class, JwtAuthenticationFilter.class})
 class AuthControllerOriginTest {
     @Autowired MockMvc mvc;
@@ -28,7 +31,7 @@ class AuthControllerOriginTest {
     @MockitoBean AccessTokenAuthenticationService accessTokens;
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://localhost:5173", "https://www.irummate.com", "https://irummate.com", "https://test.irummate.com", "capacitor://localhost", "https://localhost"})
+    @ValueSource(strings = {"https://www.irummate.com", "https://irummate.com", "capacitor://localhost", "https://localhost"})
     void trustedOriginsAreAllowed(String origin) throws Exception {
         when(jwtProperties.getRefreshTokenExpiration()).thenReturn(1209600000L);
         when(authService.refreshAccessToken("dummy")).thenReturn(new AuthService.RefreshResult(RefreshTokenResponseDto.builder().accessToken("new-at").tokenType("Bearer").accessTokenExpiresIn(900L).build(), "new-rt"));
@@ -37,7 +40,7 @@ class AuthControllerOriginTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"https://evil.example.com", "http://localhost.com:5173"})
+    @ValueSource(strings = {"https://test.irummate.com", "http://localhost:5173", "https://evil.example.com"})
     void untrustedOriginsAreRejected(String origin) throws Exception {
         mvc.perform(post("/api/auth/refresh").header(HttpHeaders.ORIGIN, origin).cookie(new jakarta.servlet.http.Cookie("refreshToken", "dummy"))).andExpect(status().isForbidden());
         mvc.perform(post("/api/auth/logout").header(HttpHeaders.ORIGIN, origin)).andExpect(status().isForbidden());

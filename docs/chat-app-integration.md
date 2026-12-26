@@ -11,11 +11,13 @@
 | 구독 경로 | 앱에서 사용하는 데이터 |
 |---|---|
 | `/user/queue/chat-events` | `MESSAGE`, `READ`, `NOTIFICATION`, `SEND_ACK` 수신 |
-| `/user/queue/chat-errors` | 현재 연결의 전송 실패 안내. 응답은 `errorCode`와 `message`를 담는다. |
+| `/user/queue/chat-errors` | 전송을 요청한 연결에만 전달되는 오류. 응답은 `errorCode`, `message`와 요청에 포함된 `roomId`, `clientMessageId`를 담는다. |
 
 새 앱은 최초 전송 전에 UUID를 만들고 `/app/chat/send`에 `roomId`, `message`, `clientMessageId`를 보낸다. 같은 전송을 재시도하거나 재연결 후 다시 보낼 때에는 같은 UUID를 사용한다. 저장 확인은 `/user/queue/chat-events`의 `SEND_ACK`로 받는다. 앱은 `clientMessageId`와 `messageId`를 연결해 대기 메시지를 확정한다. 재연결 시에는 기존 REST 조회로 메시지와 읽음 상태를 맞춘다.
 
 서버는 같은 방·발신자·전송 ID를 재시도하면 기존 `messageId`로 확인만 돌려준다. 같은 전송 ID에 다른 본문을 사용하면 `UPDATE_CONFLICT`가 반환된다. 구버전의 `roomId`, `message` 요청도 사용할 수 있으며, 전송 ID를 보내는 앱부터 재전송 중복 방지가 적용된다.
+
+전송 오류를 받으면 응답의 `roomId`와 `clientMessageId`로 해당 대기 메시지를 찾아 실패로 표시한다. 요청에 `clientMessageId`가 없으면 오류 응답에서도 생략한다. `roomId`도 요청에 값이 있을 때 반환한다.
 
 | 이벤트 `type` | 필드와 앱 처리 |
 |---|---|

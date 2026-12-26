@@ -46,6 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = FaqChatController.class, properties = {
         "spring.config.import=",
+        "app.security.allowed-origins=https://test.irummate.com",
         "jwt.secret=faq-chat-test-signing-key-at-least-32-bytes",
         "jwt.access-token-expiration=3600000",
         "hashids.salt=faq-chat-test-salt",
