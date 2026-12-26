@@ -10,8 +10,10 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
+    Optional<ChatMessage> findByRoom_IdAndSender_IdAndClientMessageId(Long roomId, Long senderId, UUID clientMessageId);
 
     long countByCreatedAtGreaterThanEqual(java.time.LocalDateTime createdAt);
 

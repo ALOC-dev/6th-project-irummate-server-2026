@@ -66,7 +66,7 @@ class ChatWebSocketControllerTest {
         when(request.getMessage()).thenReturn("hello");
         when(chatService.sendMessage(7L, 1L, "hello")).thenReturn(response);
 
-        controller.sendMessage(request, new WebSocketPrincipal(1L));
+        controller.sendMessage(request, new WebSocketPrincipal(1L), "socket-1");
 
         verify(delivery).publishMessage(1L, response);
     }
@@ -84,7 +84,7 @@ class ChatWebSocketControllerTest {
 
         BusinessException exception = catchThrowableOfType(
                 BusinessException.class,
-                () -> controller.sendMessage(request, new WebSocketPrincipal(1L))
+                () -> controller.sendMessage(request, new WebSocketPrincipal(1L), "socket-1")
         );
         WebSocketErrorResponseDto response = controller.handleChatBusinessException(exception);
 

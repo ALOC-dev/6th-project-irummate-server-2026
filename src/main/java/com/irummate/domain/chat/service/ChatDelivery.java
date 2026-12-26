@@ -4,6 +4,7 @@ import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatNotificationEventDto;
 import com.irummate.domain.chat.dto.ChatReadEventDto;
+import com.irummate.domain.chat.dto.ChatSendAckDto;
 import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
 import lombok.RequiredArgsConstructor;
@@ -76,12 +77,20 @@ public class ChatDelivery {
     }
 
     private void send(ChatSocketSessions.Socket socket, Long roomId, Object payload) {
+        send(socket.id(), ChatSocketSessions.EVENTS_QUEUE, roomId, payload);
+    }
+
+    public void acknowledge(String socketId, ChatSendAckDto acknowledgement) {
+        send(socketId, ChatSocketSessions.ACKS_QUEUE, acknowledgement.roomId(), acknowledgement);
+    }
+
+    private void send(String socketId, String destination, Long roomId, Object payload) {
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
-        headers.setSessionId(socket.id());
+        headers.setSessionId(socketId);
         headers.setHeader(ChatSocketSessions.ROOM_HEADER, roomId);
-        headers.setHeader(ChatSocketSessions.SOCKET_HEADER, socket.id());
+        headers.setHeader(ChatSocketSessions.SOCKET_HEADER, socketId);
         headers.setLeaveMutable(true);
         // Using the socket ID as the user destination confines this message to that exact socket.
-        messaging.convertAndSendToUser(socket.id(), ChatSocketSessions.EVENTS_QUEUE, payload, headers.getMessageHeaders());
+        messaging.convertAndSendToUser(socketId, destination, payload, headers.getMessageHeaders());
     }
 }

@@ -75,8 +75,8 @@ abstract class SecurityIntegrationSupport {
         jdbc.execute("TRUNCATE users RESTART IDENTITY CASCADE");
         for (long id : new long[]{ALICE, BOB, OUTSIDER}) {
             jdbc.update("""
-                    INSERT INTO users(id, oauth_id, nickname, role, status, created_at, updated_at)
-                    VALUES (?, ?, ?, 'USER', 'ACTIVE', now(), now())
+                    INSERT INTO users(id, provider, oauth_id, nickname, role, status, created_at, updated_at)
+                    VALUES (?, 'KAKAO', ?, ?, 'USER', 'ACTIVE', now(), now())
                     """, id, "security-" + id, "user-" + id);
         }
         aliceSession = session(ALICE, "alice-refresh");
