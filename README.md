@@ -372,7 +372,7 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | 구독 주소 | 수신 내용 |
 | --- | --- |
 | `/user/queue/chat-events` | `MATCH`·`RECRUITMENT` 방의 `MESSAGE`·`READ`·`NOTIFICATION` 이벤트와 발신 연결의 `SEND_ACK` |
-| `/user/queue/chat-errors` | 현재 연결에 대한 메시지 전송 오류 |
+| `/user/queue/chat-errors` | 전송을 요청한 연결에만 전달되는 오류. `errorCode`, `message`, 요청의 `roomId`와 `clientMessageId`를 반환하며, 요청에 없는 식별자는 생략합니다. |
 
 각 개인 채널은 연결마다 한 번씩 구독합니다. `roomId`로 방을 구분하고 `type`에 따라 `MESSAGE`는 대화와 인앱 배너, `READ`는 읽음 표시, `NOTIFICATION`은 방별·전체 미읽음 수에 반영합니다. 모집글이 생성될 때 방과 작성자 멤버가 함께 생성되고, 참여·탈퇴·강퇴도 채팅 멤버 상태에 반영됩니다. 강퇴된 사용자의 해당 방 이벤트는 열린 연결에서도 차단됩니다. [채팅 앱 연동](docs/chat-app-integration.md)
 
