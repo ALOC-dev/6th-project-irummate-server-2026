@@ -10,15 +10,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
 @RequiredArgsConstructor
-public class DormitoryFaqSeeder implements CommandLineRunner {
+public class DormitoryFaqSeeder {
 
     private static final String SEED_RESOURCE = "chatbot/faq-seed.json";
     private static final Pattern SOURCE_KEY = Pattern.compile("[a-z0-9][a-z0-9._-]{0,99}");
@@ -26,11 +27,12 @@ public class DormitoryFaqSeeder implements CommandLineRunner {
     private final DormitoryFaqRepository dormitoryFaqRepository;
     private final EmbeddingService embeddingService;
     private final JsonMapper jsonMapper;
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate writeTransaction;
 
-    @Override
-    public void run(String... args) throws IOException {
+    public synchronized int seedIfEmpty() throws IOException {
         if (dormitoryFaqRepository.count() > 0) {
-            return;
+            return 0;
         }
 
         List<FaqSeed> seeds;
@@ -50,7 +52,15 @@ public class DormitoryFaqSeeder implements CommandLineRunner {
                     .embedding(embedding)
                     .build());
         }
-        dormitoryFaqRepository.saveAll(faqs);
+        return writeTransaction.execute(status -> {
+            // Serialize the empty-table check and insert with concurrent FAQ writes.
+            jdbc.execute("LOCK TABLE dormitory_faq IN SHARE ROW EXCLUSIVE MODE");
+            if (dormitoryFaqRepository.count() > 0) {
+                return 0;
+            }
+            dormitoryFaqRepository.saveAll(faqs);
+            return faqs.size();
+        });
     }
 
     private static void validate(List<FaqSeed> seeds) {

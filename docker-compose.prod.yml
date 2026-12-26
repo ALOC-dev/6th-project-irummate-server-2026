@@ -10,6 +10,9 @@ services:
     container_name: irummate-app
     mem_limit: ${APP_MEMORY_LIMIT:-1536m}
     environment:
+      DB_DDL_AUTO: validate
+      INITIALIZE_NICKNAME_INDEX: "false"
+      SWAGGER_ENABLED: "false"
       JAVA_TOOL_OPTIONS: >-
         -Duser.timezone=Asia/Seoul
         -XX:MaxRAMPercentage=65.0

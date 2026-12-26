@@ -9,7 +9,11 @@ import com.irummate.domain.chat.controller.ChatController;
 import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.chat.service.ChatService;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.messaging.MessageDeliveryException;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
@@ -40,5 +44,16 @@ class ChatControllerTest {
         controller.markMessagesAsRead(7L, 2L, new ChatReadRequestDto(105L));
 
         verifyNoInteractions(delivery);
+    }
+
+    @Test
+    void returnsSuccessIfDeliveryFailsAfterTheCursorWasSaved() {
+        var event = ChatReadEventDto.of(7L, "reader", 105L);
+        when(chatService.markMessagesAsRead(7L, 2L, 105L))
+                .thenReturn(new ChatReadResult(new ChatReadResponseDto(true), event));
+        doThrow(new MessageDeliveryException("test publication failure")).when(delivery).publishRead(7L, event);
+
+        assertThat(controller.markMessagesAsRead(7L, 2L, new ChatReadRequestDto(105L)).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 }

@@ -37,6 +37,10 @@ public class FaqSelectionService {
     }
 
     public Optional<FaqSearchResult> select(String userQuestion, List<FaqSearchResult> candidates) {
+        return select(userQuestion, candidates, null);
+    }
+
+    Optional<FaqSearchResult> select(String userQuestion, List<FaqSearchResult> candidates, FaqRequestBudget budget) {
         if (userQuestion == null || userQuestion.isBlank() || candidates == null || candidates.size() > 3) {
             throw new IllegalArgumentException("A question and at most three FAQ candidates are required");
         }
@@ -52,9 +56,12 @@ public class FaqSelectionService {
                     .append("\nanswer: ").append(faq.getAnswer()).append("\n\n");
         }
         var parameters = ResponseCreateParams.builder().model(model).instructions(INSTRUCTIONS)
-                .input(input.toString()).store(false).text(FaqSelectionOutput.class).build();
-        // API/SDK 파싱 예외는 NONE으로 바꾸지 않고 기존 전역 예외 처리로 전달한다.
-        var response = client.responses().create(parameters);
+                .input(input.toString()).store(false).text(FaqSelectionOutput.class);
+        if (budget != null) {
+            parameters.maxOutputTokens(512L);
+        }
+        var requestClient = budget == null ? client : budget.clientFor(client);
+        var response = requestClient.responses().create(parameters.build());
         if (response.error().isPresent() || !response.status().filter(ResponseStatus.COMPLETED::equals).isPresent()) {
             throw new IllegalStateException("FAQ selector response did not complete successfully");
         }

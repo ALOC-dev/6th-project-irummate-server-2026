@@ -30,6 +30,9 @@ services:
         condition: service_healthy
     mem_limit: ${APP_MEMORY_LIMIT:-1g}
     environment:
+      DB_DDL_AUTO: update
+      INITIALIZE_NICKNAME_INDEX: "true"
+      SWAGGER_ENABLED: "true"
       JAVA_TOOL_OPTIONS: >-
         -Duser.timezone=Asia/Seoul
         -XX:MaxRAMPercentage=50.0

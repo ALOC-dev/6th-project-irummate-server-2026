@@ -13,10 +13,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,6 +44,8 @@ class FaqEdgeCaseLiveTest {
     @Autowired private DormitoryFaqRepository repository;
     @Autowired private EntityManager entityManager;
     @Autowired private Environment environment;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private TransactionTemplate transaction;
     @MockitoSpyBean private EmbeddingService embedding;
     @MockitoSpyBean private FaqSearchService search;
     @MockitoSpyBean private FaqSelectionService selector;
@@ -59,7 +63,7 @@ class FaqEdgeCaseLiveTest {
     @BeforeAll
     void seedLocalEvaluationDatabase() throws Exception {
         if (SEED_44) {
-            new DormitoryFaqSeeder(repository, embedding, json).run();
+            new DormitoryFaqSeeder(repository, embedding, json, jdbc, transaction).seedIfEmpty();
         }
     }
 

@@ -890,6 +890,23 @@ class IrummateApplicationTests {
     }
 
     @Test
+    void adminUserApiRejectsDatedBanAndOversizedOffset() throws Exception {
+        var admin = authentication(new TestingAuthenticationToken(42L, null, "ROLE_ADMIN"));
+        mockMvc.perform(patch("/api/admin/users/{userId}/ban", hashIdsUtils.encode(43L))
+                        .with(admin).contentType("application/json")
+                        .content("""
+                                {"reason":"test ban","expiresAt":"2030-01-01T00:00:00"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+
+        mockMvc.perform(get("/api/admin/users").with(admin)
+                        .param("page", "42949673").param("size", "50"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
     @Transactional
     void replenishmentCountsInitialShortageAndOnlyEligibleInitialClosures() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 3, 0, 0);

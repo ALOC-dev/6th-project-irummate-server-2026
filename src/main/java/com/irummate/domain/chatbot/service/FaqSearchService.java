@@ -16,9 +16,15 @@ public class FaqSearchService {
     private final DormitoryFaqRepository dormitoryFaqRepository;
 
     public List<FaqSearchResult> search(String question) {
+        return search(question, null);
+    }
 
-        float[] embedding =
-                embeddingService.embedToArray(question);
+    List<FaqSearchResult> search(String question, FaqRequestBudget budget) {
+        float[] embedding = budget == null ? embeddingService.embedToArray(question)
+                : embeddingService.embedToArray(question, budget);
+        if (budget != null) {
+            budget.check();
+        }
 
         String queryVector = Arrays.toString(embedding);
 

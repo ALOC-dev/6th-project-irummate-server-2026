@@ -84,6 +84,9 @@ public class AdminUserService {
 
     @Transactional
     public AdminUserResponseDto banUser(Long adminUserId, String userId, AdminUserBanRequestDto request) {
+        if (request.getExpiresAt() != null) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "계정 정지는 관리자가 직접 해제합니다.");
+        }
         Users user = usersRepository.findByIdForUpdate(decodeUserId(userId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         Users admin = getUser(adminUserId);
@@ -97,7 +100,7 @@ public class AdminUserService {
         // 재요청은 기존 제재 기록을 중복 생성하지 않지만 누락된 모집 정리는 재실행할 수 있다.
         if (user.getStatus() != UserStatus.BANNED) {
             user.ban();
-            userBanRepository.save(new UserBan(user, admin, request.getReason(), request.getExpiresAt()));
+            userBanRepository.save(new UserBan(user, admin, request.getReason(), null));
         }
         loginSessionRepository.revokeAllByUserId(user.getId(), LocalDateTime.now(ZoneId.of("Asia/Seoul")));
 
@@ -144,7 +147,7 @@ public class AdminUserService {
     }
 
     private void validatePageRequest(int page, int size) {
-        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
     }
