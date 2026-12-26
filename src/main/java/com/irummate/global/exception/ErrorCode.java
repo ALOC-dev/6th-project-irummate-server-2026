@@ -11,6 +11,7 @@ public enum ErrorCode {
     // ── 400 ──
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "잘못된 요청입니다."),
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값이 유효하지 않습니다."),
+    INAPPROPRIATE_CONTENT(HttpStatus.BAD_REQUEST, "부적절한 표현이 포함되어 있습니다."),
     INVALID_CONSENT_TYPE(HttpStatus.BAD_REQUEST, "지원하지 않는 동의 항목입니다."),
     INVALID_DOCUMENT_VERSION(HttpStatus.BAD_REQUEST, "동의서 버전 형식이 올바르지 않습니다."),
     SELF_BLOCK_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "자기 자신을 차단할 수 없습니다."),
@@ -47,6 +48,7 @@ public enum ErrorCode {
     CONSENT_NOT_WITHDRAWABLE(HttpStatus.FORBIDDEN, "필수 동의 철회는 앱 설정의 운영팀 문의로 요청해 주세요."),
     USER_BLOCKED(HttpStatus.FORBIDDEN, "해당 사용자와의 상호작용이 제한되어 있습니다."),
     ADMIN_ONLY(HttpStatus.FORBIDDEN, "관리자 권한이 필요합니다."),
+    CANNOT_REPORT_ADMIN(HttpStatus.FORBIDDEN, "관리자 계정은 신고할 수 없습니다."),
     ACCOUNT_BANNED(HttpStatus.FORBIDDEN, "정지된 계정입니다."),
     ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
     CERTIFICATION_REQUIRED(HttpStatus.FORBIDDEN, "기숙사 인증이 필요합니다."),
@@ -84,6 +86,7 @@ public enum ErrorCode {
     CONSENT_VERSION_CONFLICT(HttpStatus.CONFLICT, "현재 동의서를 다시 확인해 주세요."),
     ONBOARDING_CONSENT_ALREADY_SUBMITTED(HttpStatus.CONFLICT, "가입 동의 제출이 이미 완료됐습니다."),
     LOCK_CONFLICT(HttpStatus.CONFLICT, "다른 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요."),
+    DUPLICATE_REPORT(HttpStatus.CONFLICT, "동일한 사용자는 10분 이내에 다시 신고할 수 없습니다."),
     DETAILS_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 필수 정보가 등록된 상태입니다."),
     CERTIFICATION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 인증 요청이 존재합니다."),
     CERTIFICATION_ALREADY_PROCESSED(HttpStatus.CONFLICT, "이미 처리된 인증 건입니다."),
@@ -111,6 +114,7 @@ public enum ErrorCode {
 
     // ── 429 ──
     CERTIFICATION_UPLOAD_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "인증 이미지 업로드 URL은 최근 5분 동안 최대 5회 요청할 수 있습니다."),
+    REPORT_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "신고는 1시간 동안 최대 10회까지 가능합니다."),
 
     // ── 500 ──
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다."),

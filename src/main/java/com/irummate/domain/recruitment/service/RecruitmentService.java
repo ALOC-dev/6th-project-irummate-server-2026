@@ -12,9 +12,11 @@ import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.moderation.ContentModerationService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -27,8 +29,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class RecruitmentService {
+    private final ContentModerationService contentModerationService;
+    public RecruitmentService(RecruitmentsRepository a, RecruitmentParticipantsRepository b, UsersRepository c, RecruitmentBookmarksRepository d, Clock e, RecruitmentChatRoomService f, RecruitmentNotificationService g, HashIdsUtils h) { this(new ContentModerationService(),a,b,c,d,e,f,g,h); }
 
     private static final int MAX_PAGE_SIZE = 50;
 
@@ -132,6 +136,7 @@ public class RecruitmentService {
     public RecruitmentCreateResponseDto createRecruitment(
             Long userId,
             RecruitmentCreateRequestDto request){
+        contentModerationService.validateClean(request.getTitle()); contentModerationService.validateClean(request.getPlace());
 
         // 탈퇴 또는 제재가 진행되는 동안 새 모집글을 생성할 수 없게 한다.
         Users user = usersRepository.findByIdForUpdate(userId)
@@ -212,6 +217,7 @@ public class RecruitmentService {
             UUID recruitmentId,
             RecruitmentUpdateRequestDto request
     ){
+        contentModerationService.validateClean(request.getTitle()); contentModerationService.validateClean(request.getPlace());
         applyLockTimeout();
 
         // 게시글 조회
