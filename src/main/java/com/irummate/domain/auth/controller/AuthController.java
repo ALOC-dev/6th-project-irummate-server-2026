@@ -5,6 +5,7 @@ import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
 import com.irummate.domain.auth.service.AuthService;
 import com.irummate.domain.auth.service.AppleNonceService;
+import com.irummate.global.config.OriginProperties;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
@@ -21,25 +22,16 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
-import java.util.Set;
 
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private static final Set<String> TRUSTED_ORIGINS = Set.of(
-            "http://localhost:5173",
-            "https://www.irummate.com",
-            "https://irummate.com",
-            "https://test.irummate.com",
-            "capacitor://localhost",
-            "https://localhost"
-    );
-
     private final AuthService authService;
     private final AppleNonceService appleNonceService;
     private final JwtProperties jwtProperties;
+    private final OriginProperties origins;
 
     @GetMapping("/apple/nonce")
     public GlobalApiResponse<String> appleNonce(HttpServletResponse response) {
@@ -168,7 +160,7 @@ public class AuthController {
 
     private void validateOrigin(HttpServletRequest request) {
         String origin = request.getHeader(HttpHeaders.ORIGIN);
-        if (origin != null && !TRUSTED_ORIGINS.contains(origin)) {
+        if (origin != null && !origins.allowedOrigins().contains(origin)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "허용되지 않은 요청 출처입니다.");
         }
     }

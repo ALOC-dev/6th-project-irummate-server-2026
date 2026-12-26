@@ -36,13 +36,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final AccessTokenAuthenticationService authenticationService;
     private final WebSocketStompErrorHandler stompErrorHandler;
     private final ChatSocketSessions chatSockets;
+    private final OriginProperties origins;
 
     public WebSocketConfig(AccessTokenAuthenticationService authenticationService,
                             WebSocketStompErrorHandler stompErrorHandler,
-                            ChatSocketSessions chatSockets) {
+                            ChatSocketSessions chatSockets,
+                            OriginProperties origins) {
         this.authenticationService = authenticationService;
         this.stompErrorHandler = stompErrorHandler;
         this.chatSockets = chatSockets;
+        this.origins = origins;
     }
 
     @Override
@@ -51,14 +54,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         // 프론트에서 최초로 웹소켓 연결을 맺는 endpoint
         registry.addEndpoint("/ws/chat")
-                .setAllowedOriginPatterns(
-                        "https://localhost",     // Android
-                        "capacitor://localhost", // iOS
-                        "http://localhost:5173",
-                        "https://www.irummate.com",
-                        "https://irummate.com",
-                        "https://test.irummate.com"
-                )
+                .setAllowedOrigins(origins.allowedOrigins().toArray(String[]::new))
                 .withSockJS();
     }
 

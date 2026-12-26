@@ -10,6 +10,7 @@ services:
     container_name: irummate-app
     mem_limit: ${APP_MEMORY_LIMIT:-1536m}
     environment:
+      APP_ALLOWED_ORIGINS: "${APP_ALLOWED_ORIGINS:-https://irummate.com,https://www.irummate.com,capacitor://localhost,https://localhost}"
       DB_DDL_AUTO: validate
       INITIALIZE_NICKNAME_INDEX: "false"
       SWAGGER_ENABLED: "false"
