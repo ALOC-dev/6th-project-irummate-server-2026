@@ -16,6 +16,8 @@ public interface DormitoryFaqRepository
 
     List<DormitoryFaq> findAllByIsActiveTrue();
 
+    boolean existsByIsActiveTrueAndEmbeddingIsNotNull();
+
     @Query("""
             SELECT new com.irummate.domain.chatbot.dto.AdminFaqDtos$Item(
                 faq.id, faq.sourceKey, faq.category, faq.question, faq.answer, faq.isActive)

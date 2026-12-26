@@ -12,4 +12,7 @@
 
 질문 API가 `403 FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED`를 반환하면 동의 상태를 다시 조회하고 안내를 표시합니다. 이 응답에서는 서버가 FAQ 검색이나 OpenAI 호출을 시작하지 않습니다.
 
+- `429 FAQ_RATE_LIMIT_EXCEEDED`는 분당 한도입니다. `FAQ_USER_DAILY_LIMIT_EXCEEDED`와 `FAQ_DAILY_LIMIT_EXCEEDED`는 각각 사용자와 서비스 전체의 하루 한도입니다. 응답의 `Retry-After`(초)를 사용해 재시도 가능 시점을 표시합니다. 하루 한도는 서울 시각 자정에 새 날짜로 넘어갑니다.
+- `503 FAQ_BUSY`는 동시 처리 상한으로 잠시 기다린 뒤 다시 요청할 수 있다는 응답입니다. `503 FAQ_UNAVAILABLE`은 FAQ 준비 전이거나 외부 답변 과정에 문제가 생긴 경우입니다. 정상적으로 검색 결과를 찾지 못한 경우에는 기존 안내 문구를 반환합니다.
+
 사용자가 나중에 동의를 철회하면 같은 PUT 경로에 `{"action":"WITHDRAW"}`를 보냅니다. 철회 후 다음 질문부터 다시 동의가 필요합니다.

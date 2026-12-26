@@ -221,6 +221,8 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 현재 Hibernate 설정은 `ddl-auto=update`입니다. 운영 DB의 스키마와 제약 조건은 배포 전에 별도로 확인합니다.
 
+채팅 재전송과 FAQ 하루 한도 기능을 배포하기 전에 기존 DB에 `migration-launch-faq-chat.sql`을 적용합니다.
+
 설문·매칭 기간 API(`GET /api/matching/config`, `PATCH /api/admin/match/config`)는 기존 필드(`surveyStartDate`, `matchStartDate`, `matchEndDate`)에 한국 시간 기준 `YYYY-MM-DDTHH:mm` 값을 사용합니다. 시작 시각은 포함하며 종료 시각은 제외합니다. 기존 DATE 스키마가 있는 DB에서는 새 버전을 시작하기 전에 `migration-matching-config-datetime.sql`을 적용하여 이전 종료일을 다음 날 자정으로 보존합니다. 신규 DB에서는 실행할 필요가 없습니다. 변경 전 이미지로 롤백할 경우 분 단위 기간을 그대로 처리할 수 없으므로 DB와 API 호환성을 별도로 확인합니다.
 
 ### 4. 실행
@@ -378,6 +380,10 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 [FAQ 챗봇 프론트 연동 안내](docs/faq-chatbot-app-integration.md)
 
+기본 FAQ는 서버가 시작할 때 적재하지 않습니다. 빈 FAQ 테이블을 초기화하려면 서버 기동 후 관리자 인증으로 `POST /api/admin/chatbot/faqs/seed`를 한 번 실행합니다. 이미 행이 있으면 `added: 0`을 반환하며 데이터를 보존합니다. 적재에는 OpenAI 임베딩 44건이 필요합니다. 실패 시 전체 행 저장을 건너뛰며, 요청 시간이 만료되면 관리자 FAQ 목록을 확인한 뒤 다시 실행합니다.
+
+FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하루 500건, 사용자당 분당 5건, 서버당 동시 4건, 요청 시간 15초입니다. 배포 예산과 환경에 맞춰 `FAQ_ASK_USER_DAILY_LIMIT`, `FAQ_ASK_SERVICE_DAILY_LIMIT`, `FAQ_ASK_USER_MINUTE_LIMIT`, `FAQ_ASK_MAX_CONCURRENT`, `FAQ_ASK_TIMEOUT`으로 조정합니다. 하루 사용량은 서울 시각 기준으로 PostgreSQL에 기록하며, 외부 호출을 위해 예약한 질문은 실패해도 집계합니다.
+
 기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
 
 ### 관리자 `/api/admin`
@@ -390,7 +396,7 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | PATCH | `/certifications/{id}/reject` | 인증 반려 |
 | GET | `/users` | 회원 목록 조회 |
 | GET | `/users/{userId}` | 회원 상세 조회 |
-| PATCH | `/users/{userId}/ban` | 회원 정지 |
+| PATCH | `/users/{userId}/ban` | 관리자가 해제할 때까지 회원 정지. `reason`은 필수이며 `expiresAt`은 생략하거나 `null`이어야 함 |
 | PATCH | `/users/{userId}/unban` | 정지 해제 |
 | GET | `/match/config` | 매칭 기간 조회 |
 | PATCH | `/match/config` | 매칭 기간 설정 |

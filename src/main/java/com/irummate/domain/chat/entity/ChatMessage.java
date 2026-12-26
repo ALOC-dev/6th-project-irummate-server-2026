@@ -8,11 +8,14 @@ import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.UUID;
 
 @Entity
 @Table(
         name = "chat_messages",
-        indexes = @Index(name = "idx_chat_messages_room_id_id", columnList = "room_id, id")
+        indexes = @Index(name = "idx_chat_messages_room_id_id", columnList = "room_id, id"),
+        uniqueConstraints = @UniqueConstraint(name = "uk_chat_message_client_id",
+                columnNames = {"room_id", "sender_id", "client_message_id"})
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -41,17 +44,25 @@ public class ChatMessage {
     @Column(name = "message", nullable = false, length = 500)
     private String message;
 
+    @Column(name = "client_message_id", updatable = false)
+    private UUID clientMessageId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    private ChatMessage(ChatRoom room, Users sender, String message) {
+    private ChatMessage(ChatRoom room, Users sender, String message, UUID clientMessageId) {
         this.room = room;
         this.sender = sender;
         this.message = message;
+        this.clientMessageId = clientMessageId;
     }
 
     public static ChatMessage create(ChatRoom room, Users sender, String message) {
-        return new ChatMessage(room, sender, message);
+        return create(room, sender, message, null);
+    }
+
+    public static ChatMessage create(ChatRoom room, Users sender, String message, UUID clientMessageId) {
+        return new ChatMessage(room, sender, message, clientMessageId);
     }
 
     @PrePersist

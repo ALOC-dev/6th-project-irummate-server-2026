@@ -15,6 +15,7 @@ import com.irummate.global.s3.S3Utils;
 import com.irummate.domain.user.init.UserSchemaInitializer;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.lang.reflect.Field;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +38,19 @@ class UserAuditFixesTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class); new UserSchemaInitializer(jdbc).run(null);
         verify(jdbc).execute(argThat((String sql) -> sql.contains("uk_users_nickname_live") && sql.contains("WHERE status <> 'WITHDRAWN'")));
     }
+
+    @Test
+    void initializerCanBeDisabledWhenSchemaIsManagedSeparately() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        var contextRunner = new ApplicationContextRunner()
+                .withUserConfiguration(UserSchemaInitializer.class)
+                .withBean(JdbcTemplate.class, () -> jdbcTemplate);
+
+        contextRunner.run(context -> assertThat(context).hasSingleBean(UserSchemaInitializer.class));
+        contextRunner.withPropertyValues("app.schema.initialize-nickname-index=false")
+                .run(context -> assertThat(context).doesNotHaveBean(UserSchemaInitializer.class));
+    }
+
     @Test void withdrawnUserCannotWriteDetailsOrSurvey() {
         UsersRepository users = mock(UsersRepository.class); UserPreferencesRepository prefs = mock(UserPreferencesRepository.class);
         Users withdrawn = Users.builder().provider(AuthProvider.KAKAO).oauthId("k1").nickname("n1").build(); withdrawn.withdraw();
