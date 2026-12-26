@@ -5,7 +5,6 @@ import com.irummate.domain.chat.dto.ChatRoomUnreadCountDto;
 import com.irummate.domain.chat.entity.ChatMessage;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -19,8 +18,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     @Query("""
             SELECT COUNT(cm)
             FROM ChatMessage cm
-            JOIN ChatRoom cr ON cr.id = cm.roomId
-            JOIN MatchRequests mr ON mr.id = cr.matchRequestId
+            JOIN cm.room cr
+            JOIN cr.matchRequest mr
             WHERE mr.userLow.role = com.irummate.domain.user.entity.UserRole.USER
               AND mr.userLow.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
               AND mr.userHigh.role = com.irummate.domain.user.entity.UserRole.USER
@@ -31,8 +30,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     @Query("""
             SELECT COUNT(cm)
             FROM ChatMessage cm
-            JOIN ChatRoom cr ON cr.id = cm.roomId
-            JOIN MatchRequests mr ON mr.id = cr.matchRequestId
+            JOIN cm.room cr
+            JOIN cr.matchRequest mr
             WHERE cm.createdAt >= :createdAt
               AND mr.userLow.role = com.irummate.domain.user.entity.UserRole.USER
               AND mr.userLow.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
@@ -42,62 +41,50 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     long countActiveUserRoomMessagesByCreatedAtGreaterThanEqual(@Param("createdAt") java.time.LocalDateTime createdAt);
 
     // 특정 채팅방의 메시지를 최신순으로 조회한다.
-    List<ChatMessage> findByRoomIdOrderByIdDesc(Long roomId, Pageable pageable);
+    List<ChatMessage> findByRoom_IdOrderByIdDesc(Long roomId, Pageable pageable);
 
     // cursor보다 오래된 메시지를 최신순으로 조회한다.
-    List<ChatMessage> findByRoomIdAndIdLessThanOrderByIdDesc(Long roomId, Long cursor, Pageable pageable);
+    List<ChatMessage> findByRoom_IdAndIdLessThanOrderByIdDesc(Long roomId, Long cursor, Pageable pageable);
 
-    // 채팅방 목록에서 마지막 메시지를 보여주기 위해 사용한다.
-    Optional<ChatMessage> findTopByRoomIdOrderByCreatedAtDesc(Long roomId);
+    boolean existsByIdAndRoom_Id(Long messageId, Long roomId);
 
-    // 특정 채팅방에서 내가 읽지 않은 메시지 수를 조회한다.
-    int countByRoomIdAndSenderIdNotAndIsReadFalse(Long roomId, Long senderId);
+    @Query("SELECT MAX(message.id) FROM ChatMessage message WHERE message.room.id = :roomId")
+    Optional<Long> findLastMessageId(@Param("roomId") Long roomId);
+
+    @Query("""
+            SELECT membership.user.id AS userId, COUNT(message.id) AS totalUnreadCount,
+                   SUM(CASE WHEN membership.room.id = :roomId THEN 1 ELSE 0 END) AS unreadCount
+            FROM ChatRoomMember membership
+            JOIN ChatMessage message ON message.room = membership.room
+            WHERE membership.user.id IN :userIds AND membership.leftAt IS NULL
+              AND message.sender.id <> membership.user.id
+              AND message.id > COALESCE(membership.lastReadMessageId, 0L)
+            GROUP BY membership.user.id
+            """)
+    List<RecipientUnreadCount> countUnreadByRecipients(@Param("roomId") Long roomId,
+                                                        @Param("userIds") List<Long> userIds);
+
+    interface RecipientUnreadCount {
+        Long getUserId();
+        Long getTotalUnreadCount();
+        Long getUnreadCount();
+    }
 
     // 현재 유저가 참여한 채팅방 안에서만 전체 안 읽은 메시지 수를 조회한다.
     @Query("""
             SELECT COUNT(cm)
-            FROM ChatMessage cm
-            JOIN ChatRoom cr ON cr.id = cm.roomId
-            JOIN MatchRequests mr ON mr.id = cr.matchRequestId
-            WHERE (mr.userLow.id = :userId OR mr.userHigh.id = :userId)
-              AND cm.senderId <> :userId
-              AND cm.isRead = false
+            FROM ChatRoomMember membership
+            JOIN ChatMessage cm ON cm.room = membership.room
+            WHERE membership.user.id = :userId AND membership.leftAt IS NULL
+              AND cm.sender.id <> :userId
+              AND cm.id > COALESCE(membership.lastReadMessageId, 0L)
             """)
-    int countUnreadByParticipantId(@Param("userId") Long userId);
-
-    // 현재 시점에 읽음 처리할 메시지 중 가장 큰 ID를 조회한다.
-    @Query("""
-            SELECT MAX(cm.id)
-            FROM ChatMessage cm
-            WHERE cm.roomId = :roomId
-              AND cm.senderId <> :userId
-              AND cm.isRead = false
-            """)
-    Optional<Long> findLastUnreadMessageId(
-            @Param("roomId") Long roomId,
-            @Param("userId") Long userId
-    );
-
-    // 조회한 경계 ID까지의 상대방 메시지를 한 번의 UPDATE로 읽음 처리한다.
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            UPDATE ChatMessage cm
-            SET cm.isRead = true
-            WHERE cm.roomId = :roomId
-              AND cm.senderId <> :userId
-              AND cm.isRead = false
-              AND cm.id <= :lastReadMessageId
-            """)
-    int markUnreadMessagesAsRead(
-            @Param("roomId") Long roomId,
-            @Param("userId") Long userId,
-            @Param("lastReadMessageId") Long lastReadMessageId
-    );
+    int countUnreadByCurrentMemberId(@Param("userId") Long userId);
 
     // 채팅방 목록에 표시할 각 방의 마지막 메시지를 한 번에 조회한다.
     @Query("""
             SELECT new com.irummate.domain.chat.dto.ChatRoomLastMessageDto(
-                cm.roomId,
+                cm.room.id,
                 cm.message,
                 cm.createdAt
             )
@@ -105,8 +92,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             WHERE cm.id IN (
                 SELECT MAX(cm2.id)
                 FROM ChatMessage cm2
-                WHERE cm2.roomId IN :roomIds
-                GROUP BY cm2.roomId
+                WHERE cm2.room.id IN :roomIds
+                GROUP BY cm2.room.id
             )
             """)
     List<ChatRoomLastMessageDto> findLastMessagesByRoomIds(@Param("roomIds") List<Long> roomIds);
@@ -114,14 +101,16 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     // 채팅방 목록에 표시할 방별 안 읽은 메시지 개수를 한 번에 조회한다.
     @Query("""
             SELECT new com.irummate.domain.chat.dto.ChatRoomUnreadCountDto(
-                cm.roomId,
+                cm.room.id,
                 COUNT(cm)
             )
-            FROM ChatMessage cm
-            WHERE cm.roomId IN :roomIds
-              AND cm.senderId <> :userId
-              AND cm.isRead = false
-            GROUP BY cm.roomId
+            FROM ChatRoomMember membership
+            JOIN ChatMessage cm ON cm.room = membership.room
+            WHERE membership.user.id = :userId AND membership.leftAt IS NULL
+              AND membership.room.id IN :roomIds
+              AND cm.sender.id <> :userId
+              AND cm.id > COALESCE(membership.lastReadMessageId, 0L)
+            GROUP BY cm.room.id
             """)
     List<ChatRoomUnreadCountDto> countUnreadByRoomIds(
             @Param("roomIds") List<Long> roomIds,

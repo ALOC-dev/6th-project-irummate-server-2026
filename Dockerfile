@@ -1,27 +1,35 @@
-# ---------- 1단계: 빌드 ----------
-FROM gradle:8.10-jdk21 AS builder
-WORKDIR /app
+# syntax=docker/dockerfile:1
+FROM eclipse-temurin:21-jdk AS builder
+WORKDIR /workspace
 
+# Gradle 버전은 저장소의 Wrapper 한 곳에서 관리한다.
+COPY --chmod=0755 gradlew ./
+COPY gradle/wrapper/ gradle/wrapper/
 COPY build.gradle settings.gradle ./
-COPY gradle ./gradle
-COPY gradlew ./
+COPY src/main/ src/main/
 
-RUN chmod +x ./gradlew
-RUN ./gradlew dependencies --no-daemon || true
+RUN --mount=type=cache,id=irummate-gradle,target=/root/.gradle,sharing=locked \
+    ./gradlew --no-daemon --build-cache bootJar
 
-COPY src ./src
-RUN ./gradlew clean bootJar --no-daemon -x test
+# 의존성과 애플리케이션을 분리해 코드 변경 시에도 라이브러리 레이어를 재사용한다.
+RUN mv build/libs/*.jar app.jar && \
+    java -Djarmode=tools -jar app.jar extract --layers --destination layers
 
-# ---------- 2단계: 실행 ----------
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
+RUN apk add --no-cache curl && addgroup -S app && adduser -S app -G app
 
-RUN addgroup -S app && adduser -S app -G app
-
-COPY --from=builder /app/build/libs/*.jar app.jar
+COPY --from=builder /workspace/layers/dependencies/ ./
+COPY --from=builder /workspace/layers/spring-boot-loader/ ./
+COPY --from=builder /workspace/layers/snapshot-dependencies/ ./
+COPY --from=builder /workspace/layers/application/ ./
 
 USER app
-
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]
+# 각 버전의 이미지가 자신의 헬스체크를 보관한다. 이전 이미지 복구 시에도 호환된다.
+HEALTHCHECK --interval=15s --timeout=10s --start-period=90s --retries=3 CMD \
+    code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/actuator/health/readiness) || exit 1; \
+    echo "readiness HTTP $code"; [ "$code" = "200" ]
+
+ENTRYPOINT ["java", "-jar", "app.jar"]

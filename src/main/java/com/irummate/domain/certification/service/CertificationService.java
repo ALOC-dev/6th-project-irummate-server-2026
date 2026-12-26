@@ -6,7 +6,6 @@ import com.irummate.domain.certification.dto.CertificationStatusResponseDto;
 import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
-import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
@@ -16,11 +15,17 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.s3.S3Utils;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 @Service
@@ -34,14 +39,20 @@ public class CertificationService {
     private final UserDetailsRepository userDetailsRepository;
     private final HashIdsUtils hashIdsUtils;
     private final S3Utils s3Utils;
+    private final Clock clock;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Transactional
     public CertificationResponseDto createCertification(Long userId, CertificationRequestDto requestDto) {
-        Users user = usersRepository.findById(userId)
+        // 사용자 행 잠금 후 인증 기록을 조회해 최초 중복 생성 방지
+        entityManager.createNativeQuery("SET LOCAL lock_timeout = '1500ms'").executeUpdate();
+        Users user = usersRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         validateCertificationEligibility(userId, user);
-        String semester = SemesterUtils.currentSemester();
+        String semester = SemesterUtils.currentSemester(clock);
 
         Optional<Certification> existingCertification = certificationRepository.findByUser_IdAndSemester(userId, semester);
         validateCertificationSubmittable(existingCertification);
@@ -53,41 +64,50 @@ public class CertificationService {
             Certification certification = existingCertification.get();
             String previousImageKey = certification.getImageKey();
             certification.resubmit(requestDto.getImageKey());
-            deletePreviousImage(previousImageKey, requestDto.getImageKey());
+            // 동시 수정 충돌을 확인하고, 커밋 성공 후 이전 이미지 정리
+            certificationRepository.flush();
+            deletePreviousImageAfterCommit(previousImageKey, requestDto.getImageKey());
 
             return CertificationResponseDto.from(certification,
                     hashIdsUtils.encode(user.getId()),
-                    hashIdsUtils.encode(certification.getId()));
+                    certification.getPublicId());
         }
 
         Certification certification = Certification.builder()
                 .user(user)
                 .semester(semester)
                 .imageKey(requestDto.getImageKey())
-                .certificationStatus(CertificationStatus.REQUESTED)
+                .certificationStatus(CertificationStatus.PENDING)
                 .build();
 
-        Certification savedCertification = certificationRepository.save(certification);
+        Certification savedCertification = certificationRepository.saveAndFlush(certification);
         return CertificationResponseDto.from(savedCertification,
                 hashIdsUtils.encode(user.getId()),
-                hashIdsUtils.encode(savedCertification.getId()));
+                savedCertification.getPublicId());
     }
 
+    @Transactional
     public CertificationStatusResponseDto getLatestCertificationStatus(Long userId) {
         Users user = usersRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
-        Certification certification = certificationRepository.findTopByUser_IdOrderByCreatedAtDesc(userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.CERTIFICATION_NOT_FOUND));
+        // 현재 학기 기록이 없으면 미인증 상태로 응답
+        Optional<Certification> currentCertification = certificationRepository
+                .findByUser_IdAndSemester(userId, SemesterUtils.currentSemester(clock));
+        if (currentCertification.isEmpty()) {
+            return CertificationStatusResponseDto.none(hashIdsUtils.encode(user.getId()));
+        }
+        Certification certification = currentCertification.get();
+        expireIfNecessary(certification);
 
         return CertificationStatusResponseDto.from(certification,
                 hashIdsUtils.encode(user.getId()),
-                hashIdsUtils.encode(certification.getId()));
+                certification.getPublicId());
     }
 
     private void validateCertificationEligibility(Long userId, Users user) {
-        if (user.getRole() != UserRole.USER || user.getStatus() != UserStatus.PENDING) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "USER/PENDING 상태에서만 인증 요청이 가능합니다.");
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "정상 계정만 인증 요청이 가능합니다.");
         }
 
         if (!userDetailsRepository.existsById(userId)) {
@@ -95,9 +115,18 @@ public class CertificationService {
         }
     }
 
+    private void expireIfNecessary(Certification certification) {
+        if (certification.getCertificationStatus() == CertificationStatus.APPROVED
+                && certification.getExpiresAt() != null
+                && !certification.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
+            certification.expire();
+        }
+    }
+
     private void validateCertificationSubmittable(Optional<Certification> certification) {
         certification
-                .filter(existingCertification -> existingCertification.getCertificationStatus() != CertificationStatus.REJECTED)
+                .filter(existingCertification -> existingCertification.getCertificationStatus() != CertificationStatus.REJECTED
+                        && existingCertification.getCertificationStatus() != CertificationStatus.EXPIRED)
                 .ifPresent(existingCertification -> {
                     throw new BusinessException(ErrorCode.CERTIFICATION_ALREADY_EXISTS);
                 });
@@ -124,15 +153,20 @@ public class CertificationService {
         }
     }
 
-    private void deletePreviousImage(String previousImageKey, String currentImageKey) {
+    private void deletePreviousImageAfterCommit(String previousImageKey, String currentImageKey) {
         if (previousImageKey.equals(currentImageKey)) {
             return;
         }
 
-        try {
-            s3Utils.delete(previousImageKey);
-        } catch (Exception e) {
-            log.warn("Failed to delete previous certification image. key={}", previousImageKey, e);
-        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    s3Utils.delete(previousImageKey);
+                } catch (Exception e) {
+                    log.warn("Failed to delete previous certification image. key={}", previousImageKey, e);
+                }
+            }
+        });
     }
 }

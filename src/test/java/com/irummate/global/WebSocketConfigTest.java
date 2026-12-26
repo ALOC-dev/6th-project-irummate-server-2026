@@ -1,21 +1,26 @@
 package com.irummate.global;
 
-import com.irummate.domain.chat.repository.ChatRoomRepository;
-import com.irummate.domain.user.repository.UsersRepository;
+import com.irummate.domain.chat.service.ChatSocketSessions;
+import com.irummate.domain.user.entity.UserRole;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.config.WebSocketConfig;
-import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.jwt.WebSocketPrincipal;
-import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.websocket.WebSocketStompErrorHandler;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Instant;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,18 +29,66 @@ import static org.mockito.Mockito.when;
 
 class WebSocketConfigTest {
 
-    private final JwtTokenProvider jwtTokenProvider = mock(JwtTokenProvider.class);
-    private final ChatRoomRepository chatRoomRepository = mock(ChatRoomRepository.class);
-    private final UsersRepository usersRepository = mock(UsersRepository.class);
-    private final HashIdsUtils hashIdsUtils = mock(HashIdsUtils.class);
+    private final AccessTokenAuthenticationService authenticationService = mock(AccessTokenAuthenticationService.class);
     private final WebSocketConfig config = new WebSocketConfig(
-            jwtTokenProvider,
-            chatRoomRepository,
-            usersRepository,
-            hashIdsUtils,
-            mock(WebSocketStompErrorHandler.class)
+            authenticationService,
+            mock(WebSocketStompErrorHandler.class),
+            mock(ChatSocketSessions.class)
     );
     private final MessageChannel channel = mock(MessageChannel.class);
+
+    @Test
+    void allowsOnlyExactChatSendDestination() {
+        givenActiveUser(2L);
+        Message<byte[]> message = stompMessage(StompCommand.SEND, "/app/chat/send", principal(2L));
+        assertThat(inboundInterceptor().preSend(message, channel)).isSameAs(message);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "/topic/room/7", "/queue/user/other", "/user/queue/chat-errors",
+            "/app/unknown", "/app/chat/send/extra", "/app/chat/sender", "/app/chat/send?x=1"})
+    void rejectsEveryOtherSendDestination(String destination) {
+        givenActiveUser(2L);
+        Message<byte[]> message = stompMessage(StompCommand.SEND, destination, principal(2L));
+        assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_WEBSOCKET_DESTINATION));
+    }
+
+    @Test
+    void rejectsUnauthenticatedSend() {
+        Message<byte[]> message = stompMessage(StompCommand.SEND, "/app/chat/send", null);
+        assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.WEBSOCKET_UNAUTHORIZED));
+    }
+
+    @Test
+    void rejectsServerMessageCommandFromClientEvenWithAllowedDestination() {
+        givenActiveUser(2L);
+        Message<byte[]> message = stompMessage(StompCommand.MESSAGE, "/app/chat/send", principal(2L));
+        assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_WEBSOCKET_DESTINATION));
+    }
+
+    @Test
+    void alternativeStompHandshakeAuthenticatesSameAsConnect() {
+        when(authenticationService.authenticate("token")).thenReturn(
+                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.USER, SESSION_ID, EXPIRY));
+        var accessor = StompHeaderAccessor.create(StompCommand.STOMP);
+        accessor.setNativeHeader("Authorization", "Bearer token");
+        accessor.setLeaveMutable(true);
+        var message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+
+        inboundInterceptor().preSend(message, channel);
+
+        assertThat(accessor.getUser()).isInstanceOfSatisfying(WebSocketPrincipal.class, user -> {
+            assertThat(user.getUserId()).isEqualTo(2L);
+            assertThat(user.getSessionId()).isEqualTo(SESSION_ID);
+        });
+    }
 
     @Test
     void rejectsConnectWithoutValidAuthentication() {
@@ -47,28 +100,43 @@ class WebSocketConfigTest {
                                 .isEqualTo(ErrorCode.WEBSOCKET_UNAUTHORIZED));
     }
 
-    @Test
-    void rejectsRoomSubscriptionByNonParticipant() {
-        when(chatRoomRepository.existsById(7L)).thenReturn(true);
-        when(chatRoomRepository.existsByRoomIdAndParticipantId(7L, 2L)).thenReturn(false);
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/room/7", "/queue/user/legacy"})
+    void rejectsLegacyChatSubscriptions(String destination) {
+        givenActiveUser(2L);
         Message<byte[]> message = stompMessage(
                 StompCommand.SUBSCRIBE,
-                "/topic/room/7",
-                new WebSocketPrincipal(2L)
+                destination,
+                principal(2L)
         );
 
         assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         org.assertj.core.api.Assertions.assertThat(exception.getErrorCode())
-                                .isEqualTo(ErrorCode.NOT_CHAT_PARTICIPANT));
+                                .isEqualTo(ErrorCode.INVALID_WEBSOCKET_DESTINATION));
+    }
+
+    @Test
+    void rejectsConnectForAnAdminAccount() {
+        when(authenticationService.authenticate("token")).thenReturn(
+                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.ADMIN, SESSION_ID, EXPIRY));
+        var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setNativeHeader("Authorization", "Bearer token");
+        accessor.setLeaveMutable(true);
+        var message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+
+        assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.WEBSOCKET_UNAUTHORIZED));
     }
 
     @Test
     void rejectsInvalidSubscriptionDestination() {
+        givenActiveUser(2L);
         Message<byte[]> message = stompMessage(
                 StompCommand.SUBSCRIBE,
                 "/topic/unknown/7",
-                new WebSocketPrincipal(2L)
+                principal(2L)
         );
 
         assertThatThrownBy(() -> inboundInterceptor().preSend(message, channel))
@@ -79,10 +147,11 @@ class WebSocketConfigTest {
 
     @Test
     void allowsOnlyExactChatErrorUserDestination() {
+        givenActiveUser(2L);
         Message<byte[]> allowed = stompMessage(
                 StompCommand.SUBSCRIBE,
                 "/user/queue/chat-errors",
-                new WebSocketPrincipal(2L)
+                principal(2L)
         );
 
         assertThat(inboundInterceptor().preSend(allowed, channel)).isSameAs(allowed);
@@ -90,13 +159,26 @@ class WebSocketConfigTest {
         Message<byte[]> arbitraryUserDestination = stompMessage(
                 StompCommand.SUBSCRIBE,
                 "/user/queue/other-errors",
-                new WebSocketPrincipal(2L)
+                principal(2L)
         );
 
         assertThatThrownBy(() -> inboundInterceptor().preSend(arbitraryUserDestination, channel))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode())
                                 .isEqualTo(ErrorCode.INVALID_WEBSOCKET_DESTINATION));
+    }
+
+    private void givenActiveUser(Long userId) {
+        when(authenticationService.validateSession(userId, SESSION_ID, EXPIRY))
+                .thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(
+                        userId, UserRole.USER, SESSION_ID, EXPIRY));
+    }
+
+    private static final UUID SESSION_ID = UUID.randomUUID();
+    private static final Instant EXPIRY = Instant.now().plusSeconds(900);
+
+    private WebSocketPrincipal principal(Long userId) {
+        return new WebSocketPrincipal(userId, SESSION_ID, EXPIRY);
     }
 
     private Message<byte[]> stompMessage(StompCommand command, String destination, WebSocketPrincipal principal) {

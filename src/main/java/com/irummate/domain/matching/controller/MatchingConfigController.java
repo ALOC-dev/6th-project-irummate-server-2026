@@ -2,9 +2,6 @@ package com.irummate.domain.matching.controller;
 
 import com.irummate.domain.matching.dto.MatchingConfigDto;
 import com.irummate.domain.matching.service.MatchingConfigService;
-import com.irummate.global.aop.AuthRole;
-import com.irummate.global.aop.RequiresAuth;
-import com.irummate.global.aop.RequiresCertification;
 import com.irummate.global.response.GlobalApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -16,7 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/admin")
+@RequestMapping("/api")
 public class MatchingConfigController {
 
     private final MatchingConfigService matchingConfigService;
@@ -27,35 +24,35 @@ public class MatchingConfigController {
     }
 
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "매칭 날짜 조회 성공"),
+            @ApiResponse(responseCode = "200", description = "설문 및 매칭 일정 조회 성공"),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
-            @ApiResponse(responseCode = "403", description = "관리자 권한이 필요합니다."),
-            @ApiResponse(responseCode = "404", description = "매칭 날짜가 설정되어 있지 않습니다.")
+            @ApiResponse(responseCode = "403", description = "일반 회원이나 관리자 권한이 없거나 정지 또는 탈퇴한 계정입니다."),
+            @ApiResponse(responseCode = "404", description = "사용자를 찾을 수 없거나 설문 및 매칭 일정이 설정되어 있지 않습니다.")
     })
-    @RequiresCertification
-    @GetMapping("/match/config")
-    public ResponseEntity<GlobalApiResponse<MatchingConfigDto>> getMatchDate(@AuthenticationPrincipal Long userId){
+    @GetMapping("/matching/config")
+    public ResponseEntity<GlobalApiResponse<MatchingConfigDto>> getMatchDate(){
 
         return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK,
-                "매칭 날짜 조회 성공",
+                "설문/매칭 날짜 조회 성공",
                 matchingConfigService.getMatchDate()));
     }
 
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "매칭 날짜 설정 성공"),
-            @ApiResponse(responseCode = "400", description = "요청 값이 올바르지 않습니다. 시작일과 종료일은 필수이며, 시작일은 종료일보다 늦을 수 없습니다."),
+            @ApiResponse(responseCode = "200", description = "설문 및 매칭 일정 설정 성공"),
+            @ApiResponse(responseCode = "400", description = "설문 시작 시각, 매칭 시작 시각, 매칭 종료 시각은 한국 시간 기준 분 단위로 입력합니다. 설문 시작 ≤ 매칭 시작 < 매칭 종료여야 합니다."),
             @ApiResponse(responseCode = "401", description = "인증이 필요합니다."),
-            @ApiResponse(responseCode = "403", description = "관리자 권한이 필요합니다.")
+            @ApiResponse(responseCode = "403", description = "관리자 권한이 없거나 정지 또는 탈퇴한 계정입니다."),
+            @ApiResponse(responseCode = "404", description = "사용자를 찾을 수 없습니다.")
     })
-    @RequiresAuth(roles = AuthRole.ADMIN)
-    @PatchMapping("/match/config")
+    @PatchMapping("/admin/match/config")
     public ResponseEntity<GlobalApiResponse<?>> setMatchDate(@AuthenticationPrincipal Long userId,
             @Valid @RequestBody MatchingConfigDto matchingConfigDto){
-        matchingConfigService.setMatchDate(matchingConfigDto.getMatchStartDate(),
+        matchingConfigService.setMatchDate(matchingConfigDto.getSurveyStartDate(),
+                matchingConfigDto.getMatchStartDate(),
                 matchingConfigDto.getMatchEndDate());
 
         return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK,
-                "매칭 날짜 설정 성공",
+                "설문/매칭 날짜 설정 성공",
                 null));
     }
 }

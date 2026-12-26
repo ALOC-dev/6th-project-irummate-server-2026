@@ -1,38 +1,42 @@
 package com.irummate.global.jwt;
 
-import com.irummate.domain.user.entity.UserStatus;
-import com.irummate.domain.user.repository.UsersRepository;
-import com.irummate.global.util.HashIdsUtils;
-import io.jsonwebtoken.Claims;
+import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.exception.BusinessException;
+import com.irummate.global.security.SecurityErrorResponseWriter;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
 
 @Component
+@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
 
-    private final JwtTokenProvider jwtTokenProvider;
-    private final HashIdsUtils hashIdsUtils;
-    private final UsersRepository usersRepository;
+    private final AccessTokenAuthenticationService accessTokenAuthenticationService;
+    private final SecurityErrorResponseWriter errorWriter;
 
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
-                                   HashIdsUtils hashIdsUtils,
-                                   UsersRepository usersRepository) {
-        this.jwtTokenProvider = jwtTokenProvider;
-        this.hashIdsUtils = hashIdsUtils;
-        this.usersRepository = usersRepository;
+    public JwtAuthenticationFilter(AccessTokenAuthenticationService accessTokenAuthenticationService,
+                                   SecurityErrorResponseWriter errorWriter) {
+        this.accessTokenAuthenticationService = accessTokenAuthenticationService;
+        this.errorWriter = errorWriter;
     }
 
     @Override
@@ -43,29 +47,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         String token = resolveToken(request);
 
-        if (token != null && jwtTokenProvider.validateAccessToken(token)) {
+        if (token != null) {
             try {
-                Claims claims = jwtTokenProvider.parseClaims(token);
-                Long userId = hashIdsUtils.decode(claims.getSubject());
-                String role = claims.get("role", String.class);
-
-                boolean blocked = usersRepository.findById(userId)
-                        .map(user -> user.getStatus() == UserStatus.BANNED || user.getStatus() == UserStatus.WITHDRAWN)
-                        .orElse(true);
-
-                if (!blocked) {
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(
-                                    userId,
-                                    null,
-                                    List.of(new SimpleGrantedAuthority("ROLE_" + role))
-                            );
-
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                }
+                var auth = accessTokenAuthenticationService.authenticate(token);
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                        auth.userId(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_" + auth.role().name()))));
+            } catch (BusinessException e) {
+                SecurityContextHolder.clearContext();
+            } catch (CannotCreateTransactionException | DataAccessResourceFailureException
+                     | TransientDataAccessResourceException | QueryTimeoutException e) {
+                SecurityContextHolder.clearContext();
+                log.warn("Database unavailable during authentication: {}", e.getClass().getSimpleName());
+                response.setHeader(HttpHeaders.RETRY_AFTER, "2");
+                errorWriter.write(response, ErrorCode.DATABASE_BUSY);
+                return;
             } catch (RuntimeException e) {
                 SecurityContextHolder.clearContext();
-                response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+                log.error("Unexpected error during authentication", e);
+                errorWriter.write(response, ErrorCode.INTERNAL_ERROR);
                 return;
             }
         }

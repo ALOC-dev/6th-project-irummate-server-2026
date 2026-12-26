@@ -14,10 +14,12 @@ public class AuthStatusResponseDto {
     @Builder
     public static class UserInfo {
         private final String id;
+        @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
         private final String nickname;
         private final String role;
         private final String status;
         private final String certificationStatus;
+        private final Boolean detailsCompleted;
         private final Boolean surveyCompleted;
     }
 }

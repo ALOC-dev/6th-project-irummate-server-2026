@@ -17,6 +17,7 @@ public class MatchingResponseDto {
 
     // 학생 이름
     private String name;
+    private boolean withdrawn;
 
     // 성별
     private String gender;

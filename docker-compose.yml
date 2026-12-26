@@ -1,34 +1,23 @@
+# 로컬 개발 전용. 애플리케이션은 호스트에서 ./gradlew bootRun으로 실행한다.
 services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: irummate-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
-      POSTGRES_DB: ${DB_USERNAME}
-      POSTGRES_USER: ${DB_USERNAME}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_USERNAME}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Redis 추가 시 아래 주석 해제
-  # redis:
-  #   image: redis:7-alpine
-  #   container_name: irummate-redis
-  #   restart: unless-stopped
-  #   ports:
-  #     - "6379:6379"
-  #   command: redis-server --requirepass ${REDIS_PASSWORD}
-  #   volumes:
-  #     - redis_data:/data
-
 volumes:
   postgres_data:
-  # redis_data:

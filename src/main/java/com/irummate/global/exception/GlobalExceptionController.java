@@ -3,9 +3,12 @@ package com.irummate.global.exception;
 
 import com.irummate.global.response.GlobalApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -19,6 +22,35 @@ import java.util.List;
 public class GlobalExceptionController {
 
     // 요청 관리 Handler
+    // JSON 형식 오류를 공통 400 응답으로 처리
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleIntegrityViolation(
+            org.springframework.dao.DataIntegrityViolationException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
+                    && "uk_users_nickname_live".equals(violation.getConstraintName())) {
+                return errorResponse(ErrorCode.DUPLICATE_NICKNAME,
+                        ErrorCode.DUPLICATE_NICKNAME.getMessage(), null);
+            }
+        }
+        return handleException(e);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleInputFormat(HttpMessageNotReadableException e) {
+        log.warn("Invalid request body: {}", e.getClass().getSimpleName());
+        return errorResponse(ErrorCode.INVALID_INPUT, "요청 값이나 형식이 올바르지 않습니다.", null);
+    }
+
+    // UUID·숫자·Enum 등 요청 파라미터의 타입 변환 실패를 400으로 처리
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+
+        log.warn("Request parameter type mismatch: {}", e.getName());
+
+        return errorResponse(ErrorCode.INVALID_INPUT, "요청 값이나 형식이 올바르지 않습니다.", null);
+    }
+
     @ExceptionHandler({
             CannotCreateTransactionException.class,
             DataAccessResourceFailureException.class
@@ -28,16 +60,12 @@ public class GlobalExceptionController {
     ) {
         log.warn("Database unavailable or pool exhausted: {}", e.getMessage());
 
-        HttpStatus status = HttpStatus.SERVICE_UNAVAILABLE;
+        ErrorCode errorCode = ErrorCode.DATABASE_BUSY;
 
         return ResponseEntity
-                .status(status)
+                .status(errorCode.getHttpStatus())
                 .header(HttpHeaders.RETRY_AFTER, "2")
-                .body(GlobalApiResponse.error(
-                        status,
-                        "요청이 몰리고 있습니다. 잠시 후 다시 시도해주세요.",
-                        null
-                ));
+                .body(GlobalApiResponse.error(errorCode, errorCode.getMessage(), null));
     }
 
 
@@ -49,11 +77,7 @@ public class GlobalExceptionController {
 
         log.warn("Internal Server Error: {}",e.getMessage());
 
-        HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
-
-        return ResponseEntity
-                .status(status)
-                .body(GlobalApiResponse.error(status, "서버 내부 오류입니다.", null));
+        return errorResponse(ErrorCode.INTERNAL_ERROR, "서버 내부 오류입니다.", null);
     }
 
 
@@ -64,7 +88,10 @@ public class GlobalExceptionController {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<GlobalApiResponse<?>> handleValidationException(MethodArgumentNotValidException e){
 
-        log.warn("Validation failed: {}", e.getMessage());
+        List<String> failedFields = e.getBindingResult().getFieldErrors().stream()
+                .map(fe -> fe.getField() + "(" + fe.getCode() + ")")
+                .toList();
+        log.warn("Validation failed: fields={}", failedFields);
 
         List<GlobalApiResponse.ErrorResponse> errors = e.getBindingResult()
                 .getFieldErrors()
@@ -75,11 +102,7 @@ public class GlobalExceptionController {
                 ))
                 .toList();
 
-        HttpStatus status = HttpStatus.BAD_REQUEST;
-
-        return ResponseEntity
-                .status(status)
-                .body(GlobalApiResponse.error(status, "필수 항목 누락 / 값 범위 초과", errors));
+        return errorResponse(ErrorCode.INVALID_INPUT, "필수 항목 누락 / 값 범위 초과", errors);
     }
 
 
@@ -91,14 +114,40 @@ public class GlobalExceptionController {
 
         log.warn("BusinessException: {}", e.getMessage());
 
-        ErrorCode errorCode = e.getErrorCode();
-
-        HttpStatus httpStatus = errorCode.getHttpStatus();
-
-        return ResponseEntity
-                .status(httpStatus)
-                .body(GlobalApiResponse.error(httpStatus, e.getMessage(), null));
+        return errorResponse(e.getErrorCode(), e.getMessage(), null);
 
     }
 
+
+
+    // 모든 API에서 발생한 낙관적 잠금 충돌을 409로 응답
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleUpdateConflict(OptimisticLockingFailureException e) {
+
+        log.warn("낙관적 잠금 충돌: exception={}", e.getClass().getSimpleName());
+
+        ErrorCode errorCode = ErrorCode.UPDATE_CONFLICT;
+
+        return errorResponse(errorCode, errorCode.getMessage(), null);
+    }
+
+    // 모든 API에서 발생한 비관적 잠금 실패를 409로 응답
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<GlobalApiResponse<?>> handleLockConflict(
+            PessimisticLockingFailureException e
+    ){
+
+        log.warn("비관적 잠금 획득 실패: exception={}", e.getClass().getSimpleName());
+
+        ErrorCode errorCode = ErrorCode.LOCK_CONFLICT;
+
+        return errorResponse(errorCode, errorCode.getMessage(), null);
+
+    }
+
+    private ResponseEntity<GlobalApiResponse<?>> errorResponse(
+            ErrorCode errorCode, String message, List<GlobalApiResponse.ErrorResponse> errors
+    ) {
+        return ResponseEntity.status(errorCode.getHttpStatus()).body(GlobalApiResponse.error(errorCode, message, errors));
+    }
 }

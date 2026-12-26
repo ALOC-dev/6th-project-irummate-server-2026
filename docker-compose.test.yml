@@ -1,0 +1,56 @@
+# 테스트 EC2에서 실행
+# docker compose --env-file .env.test -f docker-compose.test.yml up -d
+# 기존 DB 볼륨을 유지하기 위해 프로젝트명과 볼륨명을 변경하지 않는다.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: irummate-test-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    extends:
+      file: docker-compose.common.yml
+      service: app
+    image: ${APP_IMAGE:-ghcr.io/aloc-dev/irummate-server:test}
+    container_name: irummate-test-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: ${APP_MEMORY_LIMIT:-1g}
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Duser.timezone=Asia/Seoul
+        -XX:MaxRAMPercentage=50.0
+        -XX:+ExitOnOutOfMemoryError
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_USERNAME:?DB_USERNAME is required}
+    volumes:
+      - ./secrets:/run/secrets:ro
+
+  nginx:
+    extends:
+      file: docker-compose.common.yml
+      service: nginx
+    container_name: irummate-test-nginx
+    volumes:
+      - ./nginx-test/conf.d:/etc/nginx/conf.d:ro
+
+  certbot:
+    extends:
+      file: docker-compose.common.yml
+      service: certbot
+    container_name: irummate-test-certbot
+
+volumes:
+  postgres_test_data:

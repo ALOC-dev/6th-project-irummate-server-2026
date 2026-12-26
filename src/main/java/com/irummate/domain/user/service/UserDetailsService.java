@@ -1,5 +1,8 @@
 package com.irummate.domain.user.service;
 
+import com.irummate.domain.privacy.service.PrivacyConsentService;
+import com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService;
+
 import com.irummate.domain.user.dto.UserDetailsRequestDto;
 import com.irummate.domain.user.dto.UserDetailsResponseDto;
 import com.irummate.domain.user.dto.UserDetailsUpdateRequestDto;
@@ -7,25 +10,42 @@ import com.irummate.domain.user.dto.UserProfileResponseDto;
 import com.irummate.domain.user.dto.UserProfileUpdateRequestDto;
 import com.irummate.domain.user.dto.UserProfileUpdateResponseDto;
 import com.irummate.domain.user.entity.UserDetails;
-import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
-import com.irummate.domain.matching.service.MatchingService;
 import com.irummate.global.config.KakaoProperties;
+import com.irummate.domain.user.entity.AuthProvider;
+import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.domain.auth.repository.LoginSessionRepository;
+import com.irummate.domain.certification.entity.Certification;
+import com.irummate.domain.certification.entity.CertificationStatus;
+import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.survey.repository.UserPreferencesRepository;
+import com.irummate.domain.matching.entity.MatchRequests;
+import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.chat.repository.ChatRoomRepository;
+import com.irummate.global.s3.S3Utils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * @Service: 스프링에게 이 클래스가 비즈니스 로직을 담당하는 '서비스' 컴포넌트임을 알립니다.
@@ -36,14 +56,24 @@ import org.springframework.web.client.RestTemplate;
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
+@Slf4j
 public class UserDetailsService {
 
 
     private final UsersRepository usersRepository;
+    private final NicknameService nicknameService;
+    private final AppleCredentialService appleCredentialService;
+    private final PrivacyConsentService privacyConsentService;
     private final UserDetailsRepository userDetailsRepository;
+    private final LoginSessionRepository loginSessionRepository;
+    private final CertificationRepository certificationRepository;
+    private final UserPreferencesRepository userPreferencesRepository;
+    private final MatchRepository matchRepository;
+    private final ChatRoomRepository chatRoomRepository;
+    private final RecruitmentAccountCleanupService recruitmentAccountCleanup;
+    private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
-    private final MatchingService matchingService;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate kakaoRestTemplate;
 
     /**
      * 역할: 사용자의 추가 필수 정보(본명, 학번, 나이 등)를 최초로 저장합니다.
@@ -51,16 +81,16 @@ public class UserDetailsService {
      */
     @Transactional
     public UserDetailsResponseDto createDetails(Long userId, UserDetailsRequestDto request) {
+        validateAge(request.getAge());
         Long userPk = Long.valueOf(userId);
+        Users user = requireActiveUserForUpdate(userPk);
         // 이미 상세 정보가 등록된 유저인지 검사합니다.
         if (userDetailsRepository.existsById(userPk)) {
             // 이미 존재한다면 예외(409 Conflict)를 발생시킵니다.
             throw new BusinessException(ErrorCode.DETAILS_ALREADY_EXISTS);
         }
 
-        // 토큰에서 꺼낸 userId가 실제로 가입된 유저인지 확인합니다.
-        Users user = usersRepository.findById(userPk)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND)); // 없으면 404 에러
+        privacyConsentService.requireRequiredConsents(userPk);
 
         //입력받은 데이터(Dto)를 바탕으로 실제 DB 테이블 모양새의 객체(Entity)를 조립합니다.
         UserDetails userDetails = UserDetails.builder()
@@ -75,10 +105,6 @@ public class UserDetailsService {
 
         // [DB 저장] 조립된 객체를 데이터베이스에 저장(Insert)합니다.
         UserDetails savedDetails = userDetailsRepository.save(userDetails);
-        if(user.getRole() == UserRole.GUEST){
-            user.promoteToUser();
-        }
-
         return toResponse(savedDetails);
     }
 
@@ -87,10 +113,28 @@ public class UserDetailsService {
      */
     @Transactional
     public UserDetailsResponseDto updateDetails(Long userId, UserDetailsUpdateRequestDto request) {
+        if (request.getAge() != null) validateAge(request.getAge());
+        requireActiveUserForUpdate(userId);
+        privacyConsentService.requireRequiredConsents(userId);
         Long userPk = Long.valueOf(userId);
 
         UserDetails userDetails = userDetailsRepository.findById(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        var activeCertification = certificationRepository.findTopByUser_IdOrderByCreatedAtDesc(userPk)
+                .filter(certification -> certification.getCertificationStatus() == CertificationStatus.PENDING
+                        || certification.getCertificationStatus() == CertificationStatus.APPROVED);
+        if (request.getGender() != null && activeCertification.isPresent()) {
+            throw new BusinessException(ErrorCode.GENDER_CHANGE_NOT_ALLOWED);
+        }
+
+        boolean identityChanged = valueChanged(userDetails.getRealName(), request.getRealName())
+                || valueChanged(userDetails.getStudentId(), request.getStudentId())
+                || valueChanged(userDetails.getDepartment(), request.getDepartment());
+
+        if (identityChanged) {
+            activeCertification.ifPresent(Certification::expire);
+        }
 
         userDetails.update(
                 request.getRealName(),
@@ -133,12 +177,16 @@ public class UserDetailsService {
     public UserProfileUpdateResponseDto updateProfile(Long userId, UserProfileUpdateRequestDto request) {
         Long userPk = Long.valueOf(userId);
         // 1. 수정할 유저를 DB에서 찾습니다.
-        Users user = usersRepository.findById(userPk)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        Users user = requireActiveUserForUpdate(userPk);
 
         // 2. 더티 체킹: 엔티티 객체의 값을 바꿔줍니다.
         // 스프링은 트랜잭션 안에서 객체의 값이 바뀌면, 메서드가 끝날 때 자동으로 DB에 UPDATE 쿼리를 날려줍니다.
-        user.updateProfile(request.getNickname(), request.getProfileImageUrl());
+        if (request.getNickname() != null && user.getNickname() != null) {
+            throw new BusinessException(ErrorCode.NICKNAME_ALREADY_SET);
+        }
+        String nickname = request.getNickname() == null ? null
+                : nicknameService.validateForUpdate(request.getNickname(), userPk);
+        user.updateProfile(nickname, request.getProfileImageUrl());
 
         // 3. 수정 완료된 결과를 가방에 담아 돌려줍니다.
         return UserProfileUpdateResponseDto.builder()
@@ -151,18 +199,84 @@ public class UserDetailsService {
     public void withdraw(Long userId) {
         Long userPk = Long.valueOf(userId);
 
-        Users user = usersRepository.findById(userPk)
+        Users user = usersRepository.findByIdForUpdate(userPk)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         if (user.getStatus() == UserStatus.WITHDRAWN) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "이미 탈퇴한 계정입니다.");
         }
 
-        unlinkKakaoUser(user.getOauthId());
-        user.withdraw();
+        if (user.getStatus() == UserStatus.BANNED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
 
-        // 탈퇴한 계정과 연관된 모든 match request를 CLOSED 처리합니다.
-        matchingService.closeAllMatchRequestsByUserId(userPk);
+        String oauthId = user.getOauthId();
+        AuthProvider provider = user.getProvider();
+        List<String> imageKeys = certificationRepository.findAllByUser_IdOrderByCreatedAtDesc(userPk)
+                .stream()
+                .map(Certification::getImageKey)
+                .filter(Objects::nonNull)
+                .toList();
+
+        recruitmentAccountCleanup.withdraw(userPk);
+        // 확정 처리와 같은 설문 → 매칭 요청 순서로 잠가 최종 확정 여부를 보존한다.
+        userPreferencesRepository.findByUserIdForUpdateWaiting(userPk);
+        List<MatchRequests> matches = matchRepository.findAllForWithdrawal(userPk);
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        user.withdraw();
+        if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);
+        loginSessionRepository.revokeAllByUserId(userPk, now);
+
+        matches.forEach(match -> match.closeForWithdrawal(userPk, now));
+        chatRoomRepository.findMatchRoomsByParticipantId(userPk).forEach(room -> room.close());
+        matchRepository.flush();
+
+        if (userPreferencesRepository.existsById(userPk)) {
+            userPreferencesRepository.deleteById(userPk);
+        }
+        if (userDetailsRepository.existsById(userPk)) {
+            userDetailsRepository.deleteById(userPk);
+        }
+        certificationRepository.deleteAllByUser_Id(userPk);
+
+        runExternalCleanupAfterCommit(userPk, provider, oauthId, imageKeys);
+    }
+
+    private void validateAge(Integer age) {
+        if (age == null) throw new BusinessException(ErrorCode.INVALID_INPUT);
+        if (age < 14) throw new BusinessException(ErrorCode.AGE_REQUIREMENT_NOT_MET);
+    }
+
+    private boolean valueChanged(String current, String requested) {
+        return requested != null && !Objects.equals(current, requested);
+    }
+
+    private void runExternalCleanupAfterCommit(Long userPk, AuthProvider provider, String oauthId, List<String> imageKeys) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                imageKeys.forEach(key -> {
+                    try {
+                        s3Utils.delete(key);
+                    } catch (Exception e) {
+                        log.warn("Failed to delete certification image after withdrawal. key={}", key, e);
+                    }
+                });
+                if (provider == AuthProvider.KAKAO) {
+                    try {
+                        unlinkKakaoUser(oauthId);
+                    } catch (Exception e) {
+                        log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                    }
+                } else if (provider == AuthProvider.APPLE) {
+                    try {
+                        appleCredentialService.revokePending(userPk);
+                    } catch (Exception e) {
+                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk, e);
+                    }
+                }
+            }
+        });
     }
 
 
@@ -216,9 +330,17 @@ public class UserDetailsService {
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
 
         try {
-            restTemplate.postForObject("https://kapi.kakao.com/v1/user/unlink", request, String.class);
+            kakaoRestTemplate.postForObject("https://kapi.kakao.com/v1/user/unlink", request, String.class);
         } catch (RestClientException e) {
             throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
         }
+    }
+
+    private Users requireActiveUserForUpdate(Long userId) {
+        Users user = usersRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == UserStatus.WITHDRAWN) throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        if (user.getStatus() == UserStatus.BANNED) throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        return user;
     }
 }

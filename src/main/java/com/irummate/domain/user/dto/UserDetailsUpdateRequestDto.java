@@ -1,7 +1,8 @@
 package com.irummate.domain.user.dto;
 
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -9,13 +10,16 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class UserDetailsUpdateRequestDto {
 
+    @Size(max = 50, message = "realName은 50자를 초과할 수 없습니다.")
     private String realName;
+    @Size(max = 20, message = "studentId는 20자를 초과할 수 없습니다.")
     private String studentId;
 
-    @Min(value = 1, message = "age must be at least 1.")
     private Integer age;
 
+    @Pattern(regexp = "MALE|FEMALE", message = "gender는 MALE 또는 FEMALE이어야 합니다.")
     private String gender;
+    @Size(max = 100, message = "department는 100자를 초과할 수 없습니다.")
     private String department;
     private String phoneNumber;
 
@@ -27,11 +31,6 @@ public class UserDetailsUpdateRequestDto {
     @AssertTrue(message = "studentId cannot be blank.")
     public boolean isStudentIdValid() {
         return studentId == null || !studentId.isBlank();
-    }
-
-    @AssertTrue(message = "gender cannot be blank.")
-    public boolean isGenderValid() {
-        return gender == null || gender.equals("MALE") || gender.equals("FEMALE");
     }
 
     @AssertTrue(message = "department cannot be blank.")

@@ -1,68 +1,99 @@
 package com.irummate.domain.user.entity;
 
 import com.irummate.domain.survey.entity.UserPreferences;
-import jakarta.persistence.CascadeType;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.OneToOne;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.PreUpdate;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.UUID;
 
 @Entity
-@Table(name = "users")
+@Table(
+        name = "users",
+        indexes = @Index(
+                name = "idx_users_role_status_created_at",
+                columnList = "role, status, created_at"
+        ),
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_users_provider_oauth_id",
+                columnNames = {"provider", "oauth_id"}
+        )
+)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Users {
+
+    // 사용자 식별자
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    // 외부 공개용 식별자. 최초 저장 시 발급하고 변경하지 않음
+    @Column(name = "public_id", nullable = false, unique = true, updatable = false)
+    @ColumnDefault("gen_random_uuid()")
+    private UUID publicId;
+
+    // OAuth 제공자 (KAKAO, APPLE 등)
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private AuthProvider provider = AuthProvider.KAKAO;
+
+    // OAuth 제공자에서 발급한 사용자 식별자
+    @Column(name = "oauth_id", nullable = false)
     private String oauthId;
 
-    @Column(unique = true)
+    // 사용자 이메일
+    @Column
     private String email;
 
-    @Column(nullable = false)
+    // 서비스에서 사용하는 사용자 닉네임
+    @Column(nullable = true)
     private String nickname;
 
+    // 사용자 프로필 이미지 주소
     private String profileImageUrl;
 
+    // 사용자의 서비스 권한
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private UserRole role = UserRole.GUEST; // GUEST, USER, ADMIN
+    private UserRole role = UserRole.USER;
 
+    // 사용자의 계정 상태
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private UserStatus status = UserStatus.PENDING; // ACTIVE, PENDING, BANNED
+    private UserStatus status = UserStatus.ACTIVE;
 
-    @Column(nullable = false, updatable = false)
+    // 사용자 계정 생성 시각
+    @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    // 사용자 정보의 마지막 수정 시각
+    @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    // 사용자 회원 탈퇴 시각
+    @Column(name = "withdrawn_at")
+    private LocalDateTime withdrawnAt;
+
+    // 사용자의 추가 신원 정보
+    @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
+    @JoinColumn(name = "userDetails")
     private UserDetails userDetails;
 
-    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    // 사용자의 생활 습관 및 매칭 선호 정보
+    @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
     private UserPreferences userPreferences;
 
     @PrePersist
     protected void onCreate() {
+        if (this.publicId == null) {
+            this.publicId = UUID.randomUUID();
+        }
         this.createdAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         this.updatedAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
     }
@@ -73,16 +104,13 @@ public class Users {
     }
 
     @Builder
-    public Users(String oauthId, String email, String nickname, String profileImageUrl) {
+    public Users(AuthProvider provider, String oauthId, String email, String nickname, String profileImageUrl) {
+        this.provider = provider != null ? provider : AuthProvider.KAKAO;
         this.oauthId = oauthId;
         this.email = email;
         this.nickname = nickname;
         this.profileImageUrl = profileImageUrl;
-        this.role = UserRole.GUEST;
-        this.status = UserStatus.PENDING;
-    }
-
-    public void activate() {
+        this.role = UserRole.USER;
         this.status = UserStatus.ACTIVE;
     }
 
@@ -94,14 +122,15 @@ public class Users {
         this.status = UserStatus.ACTIVE;
     }
 
-    public void promoteToUser() {
-        this.role = UserRole.USER;
+    public boolean isWithdrawn() {
+        return status == UserStatus.WITHDRAWN;
     }
 
     public void withdraw() {
         this.status = UserStatus.WITHDRAWN;
+        this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         this.oauthId = this.oauthId + "_withdrawn_" + System.currentTimeMillis();
-        this.nickname = "\uD0C8\uD1F4\uD55C \uC0AC\uC6A9\uC790";
+        this.nickname = null;
         this.email = null;
         this.profileImageUrl = null;
     }
@@ -112,6 +141,10 @@ public class Users {
 
     public void updateProfile(String nickname, String profileImageUrl) {
         if (nickname != null) {
+            if (this.nickname != null) {
+                throw new com.irummate.global.exception.BusinessException(
+                        com.irummate.global.exception.ErrorCode.NICKNAME_ALREADY_SET);
+            }
             this.nickname = nickname;
         }
         if (profileImageUrl != null) {

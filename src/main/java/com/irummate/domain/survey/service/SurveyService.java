@@ -1,7 +1,6 @@
 package com.irummate.domain.survey.service;
 
-import com.irummate.domain.matching.entity.MatchingConfig;
-import com.irummate.domain.matching.repository.MatchingConfigRepository;
+import com.irummate.domain.matching.service.MatchingPeriodProvider;
 import com.irummate.domain.survey.dto.SurveyAnswers;
 import com.irummate.domain.survey.dto.UserPreferencesRequestDto;
 import com.irummate.domain.survey.dto.UserPreferencesResponseDto;
@@ -12,34 +11,28 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Service
+@RequiredArgsConstructor
 public class SurveyService {
 
-    final private UsersRepository usersRepository;
-    final private UserPreferencesRepository userPreferencesRepository;
-    final private MatchingConfigRepository matchingConfigRepository;
+    private final UsersRepository usersRepository;
+    private final UserPreferencesRepository userPreferencesRepository;
+    private final MatchingPeriodProvider matchingPeriodProvider;
+    private final Clock clock;
 
-    @Autowired
-    public SurveyService(UserPreferencesRepository userPreferencesRepository,
-                         UsersRepository usersRepository,
-                         MatchingConfigRepository matchingConfigRepository){
-        this.userPreferencesRepository = userPreferencesRepository;
-        this.usersRepository = usersRepository;
-        this.matchingConfigRepository = matchingConfigRepository;
-    }
 
     @Transactional(readOnly = true)
     public UserPreferencesResponseDto getSurveyStatus(Long userId){
 
-        UserPreferences userPreferences = userPreferencesRepository.findByUserId(userId)
-                .orElseThrow(()->new BusinessException(ErrorCode.SURVEY_NOT_FOUND));
+        UserPreferences userPreferences = getCompletedSurvey(userId);
 
 
         return UserPreferencesDtoMapper.toDto(userPreferences);
@@ -48,8 +41,7 @@ public class SurveyService {
     @Transactional
     public void saveSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
 
-        Users user = usersRepository.findById(userId)
-                .orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));
+        Users user = requireActiveUserForUpdate(userId);
 
         if(userPreferencesRepository.findByUserId(userId).isPresent()) {
             throw new BusinessException(ErrorCode.SURVEY_ALREADY_SUBMITTED);
@@ -72,8 +64,12 @@ public class SurveyService {
     @Transactional
     public UserPreferencesResponseDto updateSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
 
-        UserPreferences userPreferences = userPreferencesRepository.findByUserId(userId)
-                .orElseThrow(()->new BusinessException(ErrorCode.SURVEY_NOT_FOUND));
+        requireActiveUserForUpdate(userId);
+
+        // 행 잠금 후 isMatched를 검사해야 동시에 커밋된 최종 확정(is_matched=true)을 덮어쓰지 않음
+        // 잠금 대기 없이 실패(NOWAIT)하면 PessimisticLockingFailureException → 409
+        UserPreferences userPreferences = requireCompleted(
+                userPreferencesRepository.findByUserIdForUpdate(userId));
 
         validateSurveyEditable(userPreferences);
         validateVisibleProfileFields(requestDto);
@@ -84,7 +80,8 @@ public class SurveyService {
                 requestDto.getSmokingStatus(),
                 requestDto.getIntroduce(),
                 surveyAnswers,
-                requestDto.getVisibleProfileFields()
+                requestDto.getVisibleProfileFields(),
+                LocalDateTime.now(clock)
         );
 
         userPreferencesRepository.saveAndFlush(userPreferences);
@@ -92,18 +89,36 @@ public class SurveyService {
         return UserPreferencesDtoMapper.toDto(userPreferences);
     }
 
+    private Users requireActiveUserForUpdate(Long userId) {
+        Users user = usersRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (user.getStatus() == com.irummate.domain.user.entity.UserStatus.WITHDRAWN) throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+        if (user.getStatus() == com.irummate.domain.user.entity.UserStatus.BANNED) throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        return user;
+    }
+
+    // 조회한 설문으로 완료 여부까지 확인
+    private UserPreferences getCompletedSurvey(Long userId) {
+        return requireCompleted(userPreferencesRepository.findByUserId(userId));
+    }
+
+    private UserPreferences requireCompleted(Optional<UserPreferences> found) {
+        UserPreferences userPreferences = found
+                .orElseThrow(() -> new BusinessException(ErrorCode.SURVEY_REQUIRED));
+
+        if (!Boolean.TRUE.equals(userPreferences.getIsCompleted())) {
+            throw new BusinessException(ErrorCode.SURVEY_REQUIRED);
+        }
+        return userPreferences;
+    }
+
     private void validateSurveyEditable(UserPreferences userPreferences) {
         if (Boolean.TRUE.equals(userPreferences.getIsMatched())) {
             throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
         }
 
-        MatchingConfig matchingConfig = matchingConfigRepository.findById(MatchingConfig.SINGLETON_ID)
-                .orElseThrow(()->new BusinessException(ErrorCode.MATCH_DATE_NOT_FOUND));
-
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
-
-        if (!today.isBefore(matchingConfig.getMatchStartDate())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "매칭 시작일 전까지만 설문을 수정할 수 있습니다.");
+        if (!matchingPeriodProvider.getRequired().isSurveyEditable(LocalDateTime.now(clock))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "매칭 시작 시각 전까지만 설문을 수정할 수 있습니다.");
         }
     }
 

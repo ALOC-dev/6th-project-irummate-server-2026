@@ -1,23 +1,23 @@
 package com.irummate.global.config;
 
-import com.irummate.domain.chat.repository.ChatRoomRepository;
-import com.irummate.domain.user.entity.UserStatus;
-import com.irummate.domain.user.repository.UsersRepository;
-import com.irummate.global.jwt.JwtTokenProvider;
+import com.irummate.domain.chat.service.ChatSocketSessions;
+import com.irummate.domain.user.entity.UserRole;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import com.irummate.global.jwt.WebSocketPrincipal;
-import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.websocket.WebSocketStompErrorHandler;
-import io.jsonwebtoken.Claims;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.ExecutorChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
@@ -30,26 +30,19 @@ import java.security.Principal;
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final String ROOM_TOPIC_PREFIX = "/topic/room/";
-    private static final String USER_QUEUE_PREFIX = "/queue/user/";
     private static final String CHAT_ERROR_DESTINATION = "/user/queue/chat-errors";
+    private static final String CHAT_SEND_DESTINATION = "/app/chat/send";
 
-    private final JwtTokenProvider jwtTokenProvider;
-    private final ChatRoomRepository chatRoomRepository;
-    private final UsersRepository usersRepository;
-    private final HashIdsUtils hashIdsUtils;
+    private final AccessTokenAuthenticationService authenticationService;
     private final WebSocketStompErrorHandler stompErrorHandler;
+    private final ChatSocketSessions chatSockets;
 
-    public WebSocketConfig(JwtTokenProvider jwtTokenProvider,
-                            ChatRoomRepository chatRoomRepository,
-                            UsersRepository usersRepository,
-                            HashIdsUtils hashIdsUtils,
-                            WebSocketStompErrorHandler stompErrorHandler) {
-        this.jwtTokenProvider = jwtTokenProvider;
-        this.chatRoomRepository = chatRoomRepository;
-        this.usersRepository = usersRepository;
-        this.hashIdsUtils = hashIdsUtils;
+    public WebSocketConfig(AccessTokenAuthenticationService authenticationService,
+                            WebSocketStompErrorHandler stompErrorHandler,
+                            ChatSocketSessions chatSockets) {
+        this.authenticationService = authenticationService;
         this.stompErrorHandler = stompErrorHandler;
+        this.chatSockets = chatSockets;
     }
 
     @Override
@@ -58,19 +51,21 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         // 프론트에서 최초로 웹소켓 연결을 맺는 endpoint
         registry.addEndpoint("/ws/chat")
-                // 프론트 로컬 개발 서버와 백엔드 정적 테스트 페이지에서만 웹소켓 연결을 허용한다.
                 .setAllowedOriginPatterns(
+                        "https://localhost",     // Android
+                        "capacitor://localhost", // iOS
+                        "http://localhost:5173",
                         "https://www.irummate.com",
-                        "https://irummate.com"
+                        "https://irummate.com",
+                        "https://test.irummate.com"
                 )
                 .withSockJS();
     }
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        // [SUB] 프론트에서 메시지를 수신하기 위해 구독하는 주소 prefix
-        // /topic은 채팅방 단위 브로드캐스트, /queue는 개인 알림용으로 사용한다.
-        registry.enableSimpleBroker("/topic", "/queue");
+        // 사용자 목적지를 해석한 뒤 연결별 큐로 전달한다.
+        registry.enableSimpleBroker("/queue");
 
         // [PUB] 프론트에서 백엔드로 메시지를 보낼 때 사용하는 주소 prefix
         registry.setApplicationDestinationPrefixes("/app");
@@ -79,6 +74,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(createInboundInterceptor());
+    }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(new ExecutorChannelInterceptor() {
+            @Override
+            public Message<?> beforeHandle(Message<?> message, MessageChannel channel, MessageHandler handler) {
+                return chatSockets.allowsOutbound(message) ? message : null;
+            }
+        });
     }
 
     ChannelInterceptor createInboundInterceptor() {
@@ -91,30 +96,35 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     return message;
                 }
 
-                if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+                if (StompCommand.CONNECT.equals(accessor.getCommand()) || StompCommand.STOMP.equals(accessor.getCommand())) {
                     String token = resolveToken(accessor);
 
-                    if (token == null || !jwtTokenProvider.validateAccessToken(token)) {
+                    if (token == null) {
                         throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
                     }
 
-                    Long userId;
                     try {
-                        Claims claims = jwtTokenProvider.parseClaims(token);
-                        userId = hashIdsUtils.decode(claims.getSubject());
-                    } catch (RuntimeException e) {
+                        var access = authenticationService.authenticate(token);
+                        requireUserRole(access.role());
+                        accessor.setUser(new WebSocketPrincipal(access.userId(), access.sessionId(), access.expiresAt()));
+                    } catch (BusinessException e) {
                         throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
                     }
-
-                    if (!isActiveUser(userId)) {
-                        throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
-                    }
-
-                    accessor.setUser(new WebSocketPrincipal(userId));
                 }
 
                 if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    validateConnection(accessor.getUser());
                     validateSubscribe(accessor);
+                }
+
+                if (SimpMessageType.MESSAGE.equals(accessor.getMessageType())) {
+                    validateConnection(accessor.getUser());
+                    // MESSAGE is a server frame, but Spring also maps it to SimpMessageType.MESSAGE.
+                    // Require a client SEND, not just a matching destination, before reaching the broker.
+                    if (!StompCommand.SEND.equals(accessor.getCommand())
+                            || !CHAT_SEND_DESTINATION.equals(accessor.getDestination())) {
+                        throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
+                    }
                 }
 
                 return message;
@@ -122,72 +132,31 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         };
     }
 
-    private boolean isActiveUser(Long userId) {
-        return usersRepository.findById(userId)
-                .map(user -> user.getStatus() == UserStatus.ACTIVE)
-                .orElse(false);
+    private void validateConnection(Principal principal) {
+        if (!(principal instanceof WebSocketPrincipal user)) {
+            throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
+        }
+        try {
+            var access = authenticationService.validateSession(user.getUserId(), user.getSessionId(), user.getExpiresAt());
+            requireUserRole(access.role());
+        } catch (BusinessException e) {
+            throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
+        }
     }
 
     private void validateSubscribe(StompHeaderAccessor accessor) {
-        Long userId = resolveUserId(accessor.getUser());
         String destination = accessor.getDestination();
-
-        if (destination == null) {
-            throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
-        }
-
-        if (CHAT_ERROR_DESTINATION.equals(destination)) {
-            return;
-        }
-
-        if (destination.startsWith(ROOM_TOPIC_PREFIX)) {
-            Long roomId = parseDestinationId(destination, ROOM_TOPIC_PREFIX);
-
-            if (!chatRoomRepository.existsById(roomId)) {
-                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
-            }
-
-            if (!chatRoomRepository.existsByRoomIdAndParticipantId(roomId, userId)) {
-                throw new BusinessException(ErrorCode.NOT_CHAT_PARTICIPANT);
-            }
-
-            return;
-        }
-
-        if (destination.startsWith(USER_QUEUE_PREFIX)) {
-            Long destinationUserId = parseHashedDestinationUserId(destination);
-
-            if (!destinationUserId.equals(userId)) {
-                throw new BusinessException(ErrorCode.FORBIDDEN);
-            }
-
+        if (CHAT_ERROR_DESTINATION.equals(destination)
+                || ("/user" + ChatSocketSessions.EVENTS_QUEUE).equals(destination)) {
             return;
         }
 
         throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
     }
 
-    private Long resolveUserId(Principal principal) {
-        if (principal instanceof WebSocketPrincipal webSocketPrincipal) {
-            return webSocketPrincipal.getUserId();
-        }
-
-        throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
-    }
-
-    private Long parseDestinationId(String destination, String prefix) {
-        try {
-            return Long.valueOf(destination.substring(prefix.length()));
-        } catch (RuntimeException e) {
-            throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
-        }
-    }
-
-    private Long parseHashedDestinationUserId(String destination) {
-        try {
-            return hashIdsUtils.decode(destination.substring(USER_QUEUE_PREFIX.length()));
-        } catch (RuntimeException e) {
-            throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
+    private void requireUserRole(UserRole role) {
+        if (role != UserRole.USER) {
+            throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
         }
     }
 

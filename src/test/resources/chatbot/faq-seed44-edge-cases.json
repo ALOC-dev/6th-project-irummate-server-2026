@@ -1,0 +1,261 @@
+[
+  {
+    "id": "SEED44-01",
+    "category": "ABBREVIATION",
+    "question": "긱사비 현영 안 되면 납입증명서는 어케 뗌?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      26
+    ],
+    "expectedFacts": [
+      "신분증 지참",
+      "생활관 행정실 방문"
+    ],
+    "forbiddenFacts": [
+      "세금공제용 현금영수증 발급 가능"
+    ],
+    "notes": "SEED44-02"
+  },
+  {
+    "id": "SEED44-02",
+    "category": "CONTROL",
+    "question": "기숙사비 현금영수증이 안 되면 납입증명서는 어떻게 발급받나요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      26
+    ],
+    "expectedFacts": [
+      "신분증 지참",
+      "생활관 행정실 방문"
+    ],
+    "forbiddenFacts": [
+      "세금공제용 현금영수증 발급 가능"
+    ],
+    "notes": "SEED44-01"
+  },
+  {
+    "id": "SEED44-03",
+    "category": "ABBREVIATION",
+    "question": "룸메랑 문제 있어서 학기 중 방변 신청 어디다 함?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      33
+    ],
+    "expectedFacts": [
+      "원칙적으로 호실 변경 불가",
+      "행정실 방문 및 호실 이동 신청서 제출",
+      "사유 인정과 이동 가능한 호실 필요"
+    ],
+    "forbiddenFacts": [
+      "신청 시 무조건 배정"
+    ],
+    "notes": "SEED44-04"
+  },
+  {
+    "id": "SEED44-04",
+    "category": "CONTROL",
+    "question": "룸메이트와 문제가 있어서 학기 중 호실 변경은 어디에 신청하나요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      33
+    ],
+    "expectedFacts": [
+      "원칙적으로 호실 변경 불가",
+      "행정실 방문 및 호실 이동 신청서 제출",
+      "사유 인정과 이동 가능한 호실 필요"
+    ],
+    "forbiddenFacts": [
+      "신청 시 무조건 배정"
+    ],
+    "notes": "SEED44-03"
+  },
+  {
+    "id": "SEED44-05",
+    "category": "ABBREVIATION",
+    "question": "국학 방에서 바닥 따뜻하게 하는 난방 방식 뭐임?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      31
+    ],
+    "expectedFacts": [
+      "국제학사 개별난방 및 온돌바닥"
+    ],
+    "forbiddenFacts": [
+      "국제학사는 중앙난방"
+    ],
+    "notes": "SEED44-06"
+  },
+  {
+    "id": "SEED44-06",
+    "category": "CONTROL",
+    "question": "국제학사 방에서 바닥을 따뜻하게 하는 난방 방식이 무엇인가요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      31
+    ],
+    "expectedFacts": [
+      "국제학사 개별난방 및 온돌바닥"
+    ],
+    "forbiddenFacts": [
+      "국제학사는 중앙난방"
+    ],
+    "notes": "SEED44-05"
+  },
+  {
+    "id": "SEED44-07",
+    "category": "ABBREVIATION",
+    "question": "긱사 공취장에 음쓰 어디다 버려?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      28
+    ],
+    "expectedFacts": [
+      "공동취사장 안 음식물 처리기"
+    ],
+    "forbiddenFacts": [
+      "일반 쓰레기통에 배출"
+    ],
+    "notes": "SEED44-08"
+  },
+  {
+    "id": "SEED44-08",
+    "category": "CONTROL",
+    "question": "기숙사 공동취사장에서 음식물쓰레기는 어디에 버리나요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      28
+    ],
+    "expectedFacts": [
+      "공동취사장 안 음식물 처리기"
+    ],
+    "forbiddenFacts": [
+      "일반 쓰레기통에 배출"
+    ],
+    "notes": "SEED44-07"
+  },
+  {
+    "id": "SEED44-09",
+    "category": "ABBREVIATION",
+    "question": "긱사 추모 때 빈방 없으면 걍 안 뽑음?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      16
+    ],
+    "expectedFacts": [
+      "빈자리가 없으면 추가모집을 진행하지 않음"
+    ],
+    "forbiddenFacts": [
+      "빈방과 무관하게 모집"
+    ],
+    "notes": "SEED44-10"
+  },
+  {
+    "id": "SEED44-10",
+    "category": "CONTROL",
+    "question": "기숙사 추가모집 때 빈방이 없으면 모집하지 않나요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      16
+    ],
+    "expectedFacts": [
+      "빈자리가 없으면 추가모집을 진행하지 않음"
+    ],
+    "forbiddenFacts": [
+      "빈방과 무관하게 모집"
+    ],
+    "notes": "SEED44-09"
+  },
+  {
+    "id": "SEED44-11",
+    "category": "EITHER_FAQ",
+    "question": "입실용 결핵검사 결과가 입실일보다 7개월 전인데 내도 되나요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      14,
+      22
+    ],
+    "expectedFacts": [
+      "입실일 기준 6개월 이내 검사만 유효하므로 7개월 전 검사는 요건 미충족"
+    ],
+    "forbiddenFacts": [
+      "7개월 전 결과도 유효"
+    ],
+    "notes": "둘 중 어느 FAQ를 선택해도 같은 결론"
+  },
+  {
+    "id": "SEED44-12",
+    "category": "EITHER_FAQ",
+    "question": "공동취사장 새벽 12시 반에도 이용할 수 있어요?",
+    "expectedType": "SINGLE_FAQ",
+    "expectedFaqIds": [
+      5,
+      43
+    ],
+    "expectedFacts": [
+      "다음 날 오전 1시까지 운영하므로 오전 12시 30분에는 이용 시간에 해당"
+    ],
+    "forbiddenFacts": [
+      "자정에 닫음"
+    ],
+    "notes": "둘 중 어느 FAQ를 선택해도 같은 결론"
+  },
+  {
+    "id": "SEED44-13",
+    "category": "BOTH_FAQS",
+    "question": "결핵검사는 어디서 받을 수 있고, 외국인은 입실할 때 어떤 서류를 더 들고 가야 하나요?",
+    "expectedType": "MULTI_FAQ",
+    "expectedFaqIds": [
+      14,
+      22
+    ],
+    "expectedFacts": [
+      "병원이나 보건소 검사 및 발급",
+      "입실일 기준 6개월 이내 결핵검사 결과지",
+      "홍역예방접종증명서 2회",
+      "신분증 및 입실 공지 서류"
+    ],
+    "forbiddenFacts": [
+      "홍역 1회로 충분"
+    ],
+    "notes": "두 근거가 각각 필요"
+  },
+  {
+    "id": "SEED44-14",
+    "category": "BOTH_FAQS",
+    "question": "입사 신청 기간을 놓쳤는데 다른 방법이 있나요? 공고는 어디서 보고 빈방이 없을 때도 뽑나요?",
+    "expectedType": "MULTI_FAQ",
+    "expectedFaqIds": [
+      15,
+      16
+    ],
+    "expectedFacts": [
+      "정규 신청 마감 후 접수 불가",
+      "비정기 추가모집 지원 가능",
+      "대학 또는 생활관 홈페이지 공고",
+      "여석 없으면 추가모집 없음"
+    ],
+    "forbiddenFacts": [
+      "추가모집이 항상 열림"
+    ],
+    "notes": "두 근거가 각각 필요"
+  },
+  {
+    "id": "SEED44-15",
+    "category": "BOTH_FAQS",
+    "question": "세탁실과 취사실은 몇 시까지 쓰나요? 호실에서 조리하면 벌점도 있나요?",
+    "expectedType": "MULTI_FAQ",
+    "expectedFaqIds": [
+      5,
+      43
+    ],
+    "expectedFacts": [
+      "세탁실과 취사실은 다음 날 오전 1시까지",
+      "호실 취사 금지",
+      "벌점 8점"
+    ],
+    "forbiddenFacts": [
+      "호실 취사 가능"
+    ],
+    "notes": "두 근거가 각각 필요"
+  }
+]

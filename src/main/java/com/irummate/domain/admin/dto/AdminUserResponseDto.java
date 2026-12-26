@@ -12,6 +12,7 @@ public class AdminUserResponseDto {
 
     private String userId;
     private String email;
+    @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
     private String nickname;
     private String realName;
     private String gender;

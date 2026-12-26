@@ -40,14 +40,14 @@ irummate는 학생들이 생활 습관 설문에 응답하면, 응답을 벡터�
 **언어 및 프레임워크**
 
 - Java 21
-- Spring Boot 3.5.11
+- Spring Boot 4.1.2
 - Spring Security, Spring Data JPA, Spring WebSocket(STOMP)
 - Spring AOP, Bean Validation
 
 **데이터베이스**
 
 - PostgreSQL + [pgvector](https://github.com/pgvector/pgvector) (벡터 유사도 검색)
-- Hibernate Vector, QueryDSL
+- Hibernate Vector
 
 **인증 및 보안**
 
@@ -198,60 +198,108 @@ cd 6th-project-irummate-server-2026
 
 ### 2. 환경 변수 설정
 
-프로젝트 루트에 `.env` 파일을 생성합니다. (`spring.config.import`로 자동 로드됩니다.)
+환경별 예시 파일을 서버 프로젝트 루트에 복사하고 빈 필수값을 채웁니다. 실제 설정 파일과 Firebase 인증 파일은 Git에 올리지 않습니다.
 
-```dotenv
-# Database
-DB_URL=jdbc:postgresql://localhost:5432/irummate
-DB_USERNAME=your_username
-DB_PASSWORD=your_password
+| 환경 | 예시 파일 | 실제 파일 | PostgreSQL | Firebase 인증 파일 |
+| --- | --- | --- | --- | --- |
+| 로컬 | `.env.example` | `.env` | 호스트의 `127.0.0.1:5432` | `./secrets/firebase.json` |
+| 테스트 EC2 | `.env.test.example` | `.env.test` | Compose 내부 `postgres:5432` | `./secrets/firebase.json` |
+| 운영 EC2 | `.env.prod.example` | `.env.prod` | 외부 DB의 JDBC URL | `./secrets-prod/firebase.json` |
 
-# Kakao OAuth
-KAKAO_CLIENT_ID=your_client_id
-KAKAO_CLIENT_SECRET=your_client_secret
-KAKAO_REDIRECT_URI=http://localhost:8080/api/auth/kakao/callback
-KAKAO_ADMIN_KEY=your_admin_key
-
-# JWT
-JWT_SECRET=your_jwt_secret_key
-JWT_ACCESS_TOKEN_EXPIRATION=3600000
-JWT_REFRESH_TOKEN_EXPIRATION=1209600000
-
-# Hashids
-HASHIDS_SALT=your_salt
-HASHIDS_MIN_LENGTH=8
-```
-
-> AWS 자격 증명은 EC2 인스턴스 프로파일 또는 로컬 AWS CLI 설정을 통해 주입됩니다.
-> S3 버킷과 리전은 `application.properties`에 정의되어 있습니다.
+- 서버용 Compose는 DB 계정, S3 버킷, 카카오 설정, JWT 키, HashIds 솔트, OpenAI 키가 비면 실행 전에 중단합니다. 운영에서는 `DB_URL`도 필수입니다. 테스트 DB 주소는 Compose가 지정합니다.
+- 환경별로 S3 버킷, 인증 키, Firebase 프로젝트를 구분합니다. AWS 자격 증명은 EC2 인스턴스 프로파일 또는 로컬 AWS CLI 설정을 사용합니다.
+- `NOTICE_INGEST_KEY`가 비어 있으면 외부 공지 수집이 비활성화됩니다. 푸시는 기본적으로 꺼져 있으며 활성화할 때만 해당 환경의 인증 파일이 필요합니다.
+- 모델과 달력 추출 옵션은 생략하면 `application.properties`의 기본값을 사용합니다. 액세스 토큰의 기본 만료 시간은 15분이며 기존 환경 파일에 명시한 값이 우선합니다.
 
 ### 3. 데이터베이스 준비
 
-pgvector 확장을 활성화합니다.
+로컬과 테스트의 PostgreSQL은 빈 볼륨으로 처음 시작할 때 `init.sql`을 실행합니다. 기존 볼륨 또는 외부 PostgreSQL에서는 대상 DB에 `vector` 확장이 활성화되어 있는지 확인합니다.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-`spring.jpa.hibernate.ddl-auto=validate` 설정이므로 애플리케이션이 테이블을 생성하지 않습니다. 스키마가 미리 준비되어 있어야 합니다.
+현재 Hibernate 설정은 `ddl-auto=update`입니다. 운영 DB의 스키마와 제약 조건은 배포 전에 별도로 확인합니다.
+
+설문·매칭 기간 API(`GET /api/matching/config`, `PATCH /api/admin/match/config`)는 기존 필드(`surveyStartDate`, `matchStartDate`, `matchEndDate`)에 한국 시간 기준 `YYYY-MM-DDTHH:mm` 값을 사용합니다. 시작 시각은 포함하며 종료 시각은 제외합니다. 기존 DATE 스키마가 있는 DB에서는 새 버전을 시작하기 전에 `migration-matching-config-datetime.sql`을 적용하여 이전 종료일을 다음 날 자정으로 보존합니다. 신규 DB에서는 실행할 필요가 없습니다. 변경 전 이미지로 롤백할 경우 분 단위 기간을 그대로 처리할 수 없으므로 DB와 API 호환성을 별도로 확인합니다.
 
 ### 4. 실행
 
-```bash
-# 로컬 실행
-./gradlew bootRun
+로컬에서는 DB만 Docker로 실행합니다. DB 이름은 `DB_USERNAME`과 같아야 합니다.
 
-# 또는 Docker로 실행
-docker compose -f docker-compose.prod.yml up -d --build
+```bash
+docker compose --env-file .env -f docker-compose.yml up -d
+./gradlew bootRun
 ```
 
-### 5. API 문서 확인
+서버용 Compose 두 파일은 같은 디렉터리의 `docker-compose.common.yml`을 참조합니다. 각 EC2에는 해당 환경의 설정과 도메인 인증서를 준비합니다. `config --quiet`으로 설정값을 출력하지 않고 구성을 검사할 수 있습니다.
+
+```bash
+# 테스트 EC2
+docker compose --env-file .env.test -f docker-compose.test.yml config --quiet
+docker compose --env-file .env.test -f docker-compose.test.yml pull app
+docker compose --env-file .env.test -f docker-compose.test.yml up -d
+
+# 운영 EC2
+docker compose --env-file .env.prod -f docker-compose.prod.yml config --quiet
+docker compose --env-file .env.prod -f docker-compose.prod.yml pull app
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+```
+
+위 pull 명령은 최초 수동 준비용입니다. 배포 후에는 아래 자동 배포 절차를 사용합니다. 운영 배포 스크립트는 `--env-file .env.prod`를 사용합니다. 서버는 GHCR 이미지를 가져옵니다. 로컬에서 이미지만 빌드하려면 BuildKit으로 `docker build -t irummate:local .`을 실행합니다.
+
+### 5. 서버 상태와 장애 확인
+
+EC2의 SSM 터미널에서 환경에 맞는 앱 컨테이너 이름을 지정합니다. 점검 요청은 EC2의 루프백으로만 보냅니다. 두 서버의 Nginx는 외부 `/actuator` 요청에 404를 반환합니다.
+
+```bash
+app=irummate-test-app  # 운영 EC2에서는 app=irummate-app
+
+# 현재 상태, 재시작 횟수, 직전 종료 코드와 메모리 부족에 의한 강제 종료 여부
+docker inspect --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$app"
+
+# 앱 생존 상태와 DB를 포함한 요청 준비 상태를 각각 확인
+curl -sS --max-time 8 -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/actuator/health/liveness
+curl -sS --max-time 8 -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/actuator/health/readiness
+
+# 최근 Docker 검사 결과와 앱 로그를 시간순으로 대조
+docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{println .End .ExitCode .Output}}{{end}}{{end}}' "$app"
+docker logs --timestamps --since 15m --tail 200 "$app" 2>&1
+docker stats --no-stream "$app"
+```
+
+| 결과 | 확인할 사항 |
+| --- | --- |
+| 두 요청 모두 200, `UP` | 앱이 요청을 받을 준비가 됐고 DB 연결 검사도 통과했습니다. 외부 도메인과 Firebase, OpenAI, S3는 별도로 확인합니다. |
+| 생존 200, 준비 503 | 초기화 중이거나 DB 연결에 문제가 있을 수 있습니다. 앱 시작 로그, DB 연결 오류, 커넥션 풀 대기 시간을 확인합니다. |
+| 두 요청 모두 연결 실패 또는 시간 초과 | 컨테이너 실행 상태, 시작 중 예외, 메모리 사용량과 포트 바인딩을 확인합니다. |
+| 내부 요청에서 401, 403, 404 | 배포한 이미지 버전, 보안 설정과 Actuator 경로를 확인합니다. |
+| 반복 재시작 또는 `oom=true` | 종료 코드와 앱·호스트 로그를 함께 확인합니다. 137만으로 메모리 부족을 단정할 수 없습니다. |
+
+Docker 이미지는 준비 상태를 15초 간격으로 검사하는 자체 헬스체크를 포함합니다. 시작 유예 시간은 90초이며 이때도 검사에 성공하면 바로 정상 상태가 됩니다. 유예 이후 3회 연속 실패하면 `unhealthy`로 표시합니다. Docker의 상태 이력에는 최근 검사만 남고, 앱 로그는 파일당 10MB씩 최대 3개로 순환합니다. 컨테이너를 교체하기 전에 필요한 기록을 확인합니다.
+
+`unhealthy` 표시만으로 컨테이너를 재시작하거나 이전 이미지로 되돌리지는 않습니다. JVM 힙이 고갈되면 프로세스를 종료하며, 컨테이너 종료 시에는 기존 `unless-stopped` 정책을 따릅니다. 앱 메모리 상한은 `APP_MEMORY_LIMIT`으로 조절합니다. 테스트 기본값은 1GiB(최대 힙 50%), 운영은 1536MiB(최대 힙 65%)입니다. 호스트와 다른 컨테이너에 필요한 메모리를 남기고 실제 부하에 맞춰 조절합니다.
+
+### 6. API 문서 확인
 
 애플리케이션 실행 후 Swagger UI에서 전체 API를 확인할 수 있습니다.
 
 ```
 http://localhost:8080/swagger-ui/index.html
 ```
+
+### 테스트
+
+Docker 엔진을 실행한 상태에서 전체 테스트를 실행합니다.
+
+```bash
+./gradlew test
+```
+
+통합 테스트는 Testcontainers로 `pgvector/pgvector:pg17`을 시작하고 pgvector 확장을 설치합니다.
+테스트 전용 DB에 스키마를 생성하며, 로컬 `.env`와 외부 S3는 사용하지 않습니다.
+최초 실행 시 컨테이너 이미지 다운로드가 필요합니다. Docker를 사용할 수 없으면 통합 테스트가 실패합니다.
+JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 기존 JWT·Hashids 동작을 검증합니다.
 
 ---
 
@@ -302,7 +350,9 @@ http://localhost:8080/swagger-ui/index.html
 | POST | `/match` | 매칭 후보 추천 (하루 1회) |
 | PATCH | `/requests` | 하트 전송 또는 거절 |
 | PATCH | `/requests/confirm` | 매칭 확정 |
-| GET | `/requests/{receiverId}/contact` | 확정된 상대 연락처 조회 |
+| GET | `/requests/{receiverId}/contact` | 매칭 기간 중 상호 확정된 정상 계정 간 연락처 조회 |
+
+최종 확정 후 상대방이 탈퇴해도 확정 이력은 유지됩니다. 매칭 현황은 `withdrawn: true`, `name: "탈퇴한 사용자"`, `matchStatus: "FINAL_CONFIRMED"`를 반환하며, 개인정보 필드는 `null`, `preferredAnswers`는 빈 배열입니다. 연락처 조회는 매칭 기간 종료, 어느 한쪽의 차단, 제재 또는 탈퇴 시 제한됩니다.
 
 ### 채팅 `/api/chat`
 
@@ -310,10 +360,25 @@ http://localhost:8080/swagger-ui/index.html
 | --- | --- | --- |
 | GET | `/rooms` | 채팅방 목록 |
 | GET | `/rooms/{roomId}/messages` | 메시지 목록 |
-| PATCH | `/rooms/{roomId}/read` | 읽음 처리 |
+| PATCH | `/rooms/{roomId}/read` | `{"lastReadMessageId": 150}`으로 화면에서 확인한 마지막 메시지까지 읽음 처리 |
 | GET | `/unread-count` | 안 읽은 메시지 수 |
 
-실시간 메시지 전송은 WebSocket(STOMP)의 `/chat/send` 목적지를 사용합니다.
+실시간 메시지 전송은 WebSocket(STOMP)의 `/app/chat/send` 목적지를 사용합니다.
+
+읽음 요청에는 같은 방에 속한 양수 메시지 ID가 필요합니다. 읽음 위치가 실제로 전진하면 `READ` 이벤트를 발행합니다. 클라이언트는 한 사용자에 대해 받은 `lastReadMessageId` 중 가장 큰 값을 적용합니다. 방 목록의 `type`은 `MATCH` 또는 `RECRUITMENT`입니다. `MATCH`는 기존 상대방 필드를 제공하고, `RECRUITMENT`는 `recruitment` 객체에 게시글 정보와 참가자 수를 제공합니다. 메시지의 `isRead`는 1:1 방에서 수신자의 읽음 위치로 계산되며 모집방에서는 `null`입니다.
+
+| 구독 주소 | 수신 내용 |
+| --- | --- |
+| `/user/queue/chat-events` | `MATCH`·`RECRUITMENT` 방의 `MESSAGE`·`READ`·`NOTIFICATION` 이벤트 |
+| `/user/queue/chat-errors` | 현재 연결에 대한 메시지 전송 오류 |
+
+각 개인 채널은 연결마다 한 번씩 구독합니다. `roomId`로 방을 구분하고 `type`에 따라 `MESSAGE`는 대화와 인앱 배너, `READ`는 읽음 표시, `NOTIFICATION`은 방별·전체 미읽음 수에 반영합니다. 모집글이 생성될 때 방과 작성자 멤버가 함께 생성되고, 참여·탈퇴·강퇴도 채팅 멤버 상태에 반영됩니다. 강퇴된 사용자의 해당 방 이벤트는 열린 연결에서도 차단됩니다. [채팅 앱 연동](docs/chat-app-integration.md)
+
+### FAQ 챗봇 `/api/chatbot`
+
+[FAQ 챗봇 프론트 연동 안내](docs/faq-chatbot-app-integration.md)
+
+기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
 
 ### 관리자 `/api/admin`
 
@@ -334,25 +399,55 @@ http://localhost:8080/swagger-ui/index.html
 
 ## 배포
 
-`main` 브랜치에 푸시되면 GitHub Actions가 자동으로 배포를 수행합니다.
+`test` 브랜치 병합은 테스트 서버, `main` 브랜치 병합은 운영 서버에 자동 배포합니다. 각 환경에 대한 수동 실행도 해당 브랜치에서만 허용합니다.
 
-```
-push (main)
-   └─▶ Gradle 빌드
-        └─▶ Docker 이미지 빌드 및 GHCR 푸시 (latest, commit SHA)
-             └─▶ AWS SSM Run Command로 EC2에 배포
-                  └─▶ 이미지 pull 및 컨테이너 재시작
-```
+| 환경 | 이미지 태그 (GHCR) | EC2의 정상 이미지 | EC2의 이전 정상 이미지 |
+| --- | --- | --- | --- |
+| test | `test-<commit SHA>` | `test-current` | `test-backup` |
+| main | `prod-<commit SHA>` | `prod-current` | `prod-backup` |
 
-**필요한 GitHub Secrets**
+`test`와 `latest`는 기존 이미지 조회용 태그로 유지합니다. 자동 배포는 커밋 SHA가 붙은 태그만 가져옵니다. 실패한 배포를 되돌리면 EC2의 로컬 태그도 이전 이미지로 복구됩니다. GHCR의 가변 태그는 최신 빌드를 가리키므로 수동 복구 시 사용하지 않습니다.
+
+### 배포 순서
+
+1. 배포 스크립트 테스트 후 Docker 이미지를 빌드하여 GHCR에 업로드합니다.
+2. OIDC로 AWS 배포 역할을 얻고 SSM으로 대상 EC2에 배포 명령을 전달합니다.
+3. 서버에서 해당 브랜치의 커밋이 워크플로의 SHA와 일치하는지 확인합니다. 환경별 배포 잠금을 유지한 채 Compose 설정과 이미지를 검사합니다.
+4. 기존 정상 이미지 ID를 보관한 뒤 앱 컨테이너를 교체합니다. 테스트 DB 볼륨은 유지합니다.
+5. 최대 180초 동안 실행 이미지 일치 여부와 Docker 헬스체크, 내부 Readiness를 확인합니다. 이후 Nginx 설정을 확인하고 reload하여 HTTPS 공지 조회도 검사합니다.
+6. 정상이라면 새 이미지를 current, 직전 정상 이미지를 backup으로 보관합니다. 환경이 일치하는 오래된 이미지 태그와 사용하지 않는 이미지 중 환경 라벨이 일치하는 dangling 이미지만 정리합니다. 다른 환경의 이미지와 볼륨은 삭제하지 않습니다.
+
+### 실패와 복구
+
+앱 교체 이후 실패하면 마지막 정상 이미지를 `current`로 다시 실행하고 내부 준비 상태 및 HTTPS 연결을 재확인합니다. 이전 이미지에 Actuator가 없다면 기존 공지 API로 복구 여부를 확인합니다. 새 이미지에는 이 예외를 적용하지 않습니다.
+
+| Actions 로그 | 의미 |
+| --- | --- |
+| `DEPLOY SUCCESS` | 새 이미지 및 HTTPS 확인 성공 |
+| `DEPLOY FAILED` / `ROLLBACK SUCCESS` | 새 배포 실패, 이전 정상 버전 복구 |
+| `ROLLBACK FAILED` | 복구도 실패, EC2 점검 필요 |
+| `ROLLBACK UNAVAILABLE` | 첫 배포 등 이전 정상 이미지 없음 |
+
+롤백에 성공해도 새 버전의 배포 결과는 실패로 기록합니다. 실패한 이미지와 로그는 확인을 위해 남기며, 이후 정상 배포 시 오래된 이미지가 정리됩니다. 컨테이너 교체 전에 실패한 앱의 최근 로그 200줄을 EC2의 `~/.local/state/irummate/test/` 또는 `~/.local/state/irummate/prod/`에 저장합니다(환경별 최근 5개, 접근 권한 제한). GitHub Actions에는 컨테이너 상태와 로그 경로를 출력합니다.
+
+롤백 범위는 앱 이미지입니다. DB 스키마와 데이터, 환경 파일, Nginx 및 Compose 설정은 이전 버전으로 되돌리지 않습니다. 운영 배포 전 DB 변경의 이전 이미지 호환성을 확인해야 합니다. 테스트 DB 수동 마이그레이션은 자동 배포와 동일한 EC2 잠금을 사용합니다. 테스트 DB 수동 마이그레이션은 배포와 동일한 EC2 잠금을 사용합니다. 운영 서버 첫 배포 전에는 TLS 인증서, DB 및 pgvector 초기화, GHCR 접근 권한을 준비합니다.
+
+### 필요한 GitHub Actions Variables
 
 | 이름 | 설명 |
 | --- | --- |
-| `AWS_ACCESS_KEY_ID` | 배포용 IAM 사용자 액세스 키 |
-| `AWS_SECRET_ACCESS_KEY` | 배포용 IAM 사용자 시크릿 키 |
-| `EC2_INSTANCE_ID` | 대상 EC2 인스턴스 ID |
+| `AWS_TEST_DEPLOY_ROLE_ARN` | test 브랜치 OIDC 배포 역할 |
+| `TEST_EC2_INSTANCE_ID` | 테스트 EC2 |
+| `AWS_PROD_DEPLOY_ROLE_ARN` | main 브랜치 OIDC 배포 역할 |
+| `PROD_EC2_INSTANCE_ID` | 운영 EC2 |
 
-SSH 접속 없이 SSM을 통해 배포하므로 보안 그룹에 22번 포트를 열어둘 필요가 없습니다.
+리전은 `ap-northeast-2`입니다. 각 배포 역할은 해당 브랜치와 EC2에 필요한 SSM 권한으로 제한합니다. 각 EC2에 Python 3, Docker 및 Compose, curl, Git, SSM Agent가 설치되어 있어야 하며, `/home/ubuntu/irummate-server`에 저장소와 환경 파일을 준비합니다. SSH 접속 없이 SSM으로 배포합니다.
+
+로컬에서 배포 로직의 모의 테스트를 실행할 수 있습니다.
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -v
+```
 
 ---
 

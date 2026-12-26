@@ -1,5 +1,6 @@
 package com.irummate.domain.chat.dto;
 
+import com.irummate.domain.chat.entity.ChatMessage;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
@@ -16,16 +17,22 @@ public class ChatMessageEventDto {
     private final String message;
     private final LocalDateTime createdAt;
     private final Boolean isRead;
+    private final String senderName;
+    private final boolean senderWithdrawn;
+    private final String senderProfileImageUrl;
 
-    public static ChatMessageEventDto from(Long roomId, ChatMessageResponseDto message) {
+    public static ChatMessageEventDto from(Long roomId, ChatMessage message, String senderId, Boolean isRead) {
         return new ChatMessageEventDto(
                 ChatEventType.MESSAGE,
                 roomId,
-                message.getMessageId(),
-                message.getSenderId(),
+                message.getId(),
+                senderId,
                 message.getMessage(),
                 message.getCreatedAt(),
-                message.getIsRead()
+                isRead,
+                message.getSender().getNickname(),
+                message.getSender().isWithdrawn(),
+                message.getSender().getProfileImageUrl()
         );
     }
 }
