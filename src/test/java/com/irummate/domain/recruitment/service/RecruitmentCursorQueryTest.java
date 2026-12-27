@@ -6,6 +6,7 @@ import com.irummate.domain.recruitment.dto.RecruitmentSort;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.entity.RecruitmentStatus;
+import com.irummate.domain.recruitment.entity.Recruitments;
 import com.irummate.domain.recruitment.repository.RecruitmentsRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository;
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
@@ -77,6 +78,56 @@ class RecruitmentCursorQueryTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM recruitment_bookmarks");
+    }
+
+    @Test
+    void withdrawalLocksAllOwnedPostsAndOnlyUpcomingJoinedPostsInIdOrder() {
+        Long ended = insert(now.minusDays(3), "MEAL", "VISIBLE");
+        jdbc.update("""
+                UPDATE recruitments SET category = 'GROUP_BUY', status = 'ENDED', activity_at = ?, deadline_at = ?,
+                    completed_at = ?, price_type = 'FIXED', amount = 10000, place = '생활관 로비'
+                WHERE id = ?
+                """, now.minusDays(1), now.minusDays(1).minusHours(1), now.minusDays(1), ended);
+        Long other = jdbc.queryForObject("""
+                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('cleanup-other', 'cleanup-other', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                """, Long.class, now, now);
+        Long joined = insert(now.minusDays(2), "MEAL", "VISIBLE");
+        Long startedJoined = insert(now.minusDays(2), "MEAL", "VISIBLE");
+        Long unrelated = insert(now.minusDays(2), "MEAL", "VISIBLE");
+        jdbc.update("UPDATE recruitments SET author_id = ? WHERE id IN (?, ?, ?)",
+                other, joined, startedJoined, unrelated);
+        jdbc.update("UPDATE recruitments SET status = 'ENDED', activity_at = ?, deadline_at = ? WHERE id = ?",
+                now.minusHours(1), now.minusHours(2), startedJoined);
+        for (Long post : List.of(joined, startedJoined)) {
+            jdbc.update("""
+                    INSERT INTO recruitment_participants
+                        (recruitment_id, user_id, role, status, joined_at, created_at, updated_at)
+                    VALUES (?, ?, 'MEMBER', 'JOINED', ?, ?, ?)
+                    """, post, authorId, now.minusDays(2), now.minusDays(2), now.minusDays(2));
+        }
+        Long hidden = insert(now.minusDays(1), "MEAL", "HIDDEN");
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            var locked = repository.findForWithdrawal(authorId, now,
+                    List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED));
+            assertEquals(List.of(ended, joined, hidden), locked.stream().map(Recruitments::getId).toList());
+            locked.stream().filter(row -> row.getAuthor().getId().equals(authorId))
+                    .forEach(Recruitments::removeAuthorContent);
+        });
+
+        assertEquals("삭제된 모집글입니다.", jdbc.queryForObject(
+                "SELECT title FROM recruitments WHERE id = ?", String.class, ended));
+        assertEquals("HIDDEN", jdbc.queryForObject(
+                "SELECT visibility FROM recruitments WHERE id = ?", String.class, ended));
+        assertEquals("ENDED", jdbc.queryForObject(
+                "SELECT status FROM recruitments WHERE id = ?", String.class, ended));
+        assertNull(jdbc.queryForObject("SELECT amount FROM recruitments WHERE id = ?", Integer.class, ended));
+        assertEquals("cursor-test", jdbc.queryForObject(
+                "SELECT title FROM recruitments WHERE id = ?", String.class, joined));
+        assertEquals("cursor-test", jdbc.queryForObject(
+                "SELECT title FROM recruitments WHERE id = ?", String.class, startedJoined));
+        assertTrue(repository.findVisibleDetail(other, postUuid(ended), RecruitmentVisibility.VISIBLE).isEmpty());
     }
 
     @ParameterizedTest

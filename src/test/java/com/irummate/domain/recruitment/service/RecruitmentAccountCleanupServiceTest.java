@@ -3,9 +3,11 @@ package com.irummate.domain.recruitment.service;
 import com.irummate.domain.chat.service.RecruitmentChatRoomService;
 import com.irummate.domain.recruitment.entity.RecruitmentCancelReason;
 import com.irummate.domain.recruitment.entity.RecruitmentCloseReason;
+import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.entity.RecruitmentHiddenReason;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipants;
+import com.irummate.domain.recruitment.entity.RecruitmentPriceType;
 import com.irummate.domain.recruitment.entity.RecruitmentStatus;
 import com.irummate.domain.recruitment.entity.RecruitmentVisibility;
 import com.irummate.domain.recruitment.entity.Recruitments;
@@ -43,8 +45,8 @@ class RecruitmentAccountCleanupServiceTest {
         assertThat(joined.getCloseReason()).isEqualTo(RecruitmentCloseReason.FULL);
         RecruitmentParticipants participation = RecruitmentParticipants.joinAsMember(joined, withdrawing, now.minusMinutes(20));
 
-        when(recruitments.findBeforeActivityForAccountCleanup(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
-                .thenReturn(List.of(hosted, joined), List.of());
+        when(recruitments.findForWithdrawal(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
+                .thenReturn(List.of(hosted, joined), List.of(hosted));
         when(participants.findAllByUser_IdAndStatusAndRecruitment_IdIn(1L, RecruitmentParticipantStatus.JOINED, List.of(12L)))
                 .thenReturn(List.of(participation));
 
@@ -55,6 +57,10 @@ class RecruitmentAccountCleanupServiceTest {
         assertThat(hosted.getCancelReason()).isEqualTo(RecruitmentCancelReason.AUTHOR_WITHDRAWN.name());
         assertThat(hosted.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
         assertThat(hosted.isVisible()).isFalse();
+        assertContentRemoved(hosted);
+        assertThat(joined.getTitle()).isEqualTo("공동구매 모집");
+        assertThat(joined.getPlace()).isEqualTo("생활관 로비");
+        assertThat(joined.getAmount()).isEqualTo(10000);
         assertThat(participation.getStatus()).isEqualTo(RecruitmentParticipantStatus.LEFT);
         assertThat(participation.getLeftAt()).isEqualTo(now);
         assertThat(joined.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
@@ -71,7 +77,7 @@ class RecruitmentAccountCleanupServiceTest {
     void hidesAnAlreadyCancelledActivityWithoutSendingAnotherCancellation() {
         Recruitments hosted = recruitment(11L, withdrawing);
         hosted.cancel("기존 취소 사유", now.minusMinutes(10));
-        when(recruitments.findBeforeActivityForAccountCleanup(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
+        when(recruitments.findForWithdrawal(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
                 .thenReturn(List.of(hosted));
 
         service.withdraw(1L);
@@ -79,19 +85,20 @@ class RecruitmentAccountCleanupServiceTest {
         assertThat(hosted.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
         assertThat(hosted.getCancelReason()).isEqualTo("기존 취소 사유");
         assertThat(hosted.getCanceledAt()).isEqualTo(now.minusMinutes(10));
+        assertContentRemoved(hosted);
         verify(chatRooms).closeIfPresent(11L);
         verify(chatRooms).leaveStartedRooms(1L, now);
         verifyNoInteractions(participants, notifications);
     }
 
     @Test
-    void onlyLeavesChatForActivityThatStartsWhileWaitingForItsLock() {
+    void removesContentAndOnlyLeavesChatForActivityThatStartsWhileWaitingForItsLock() {
         Recruitments hosted = recruitment(11L, withdrawing);
         Clock advancingClock = mock(Clock.class);
         when(advancingClock.getZone()).thenReturn(zone);
         when(advancingClock.instant()).thenReturn(now.atZone(zone).toInstant(),
                 hosted.getActivityAt().atZone(zone).toInstant());
-        when(recruitments.findBeforeActivityForAccountCleanup(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
+        when(recruitments.findForWithdrawal(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
                 .thenReturn(List.of(hosted));
         var timedService = new RecruitmentAccountCleanupService(recruitments, participants, chatRooms, notifications,
                 advancingClock);
@@ -99,7 +106,38 @@ class RecruitmentAccountCleanupServiceTest {
         timedService.withdraw(1L);
 
         assertThat(hosted.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
+        assertThat(hosted.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
+        assertContentRemoved(hosted);
         verify(chatRooms).leaveStartedRooms(1L, hosted.getActivityAt());
+        verifyNoMoreInteractions(chatRooms);
+        verifyNoInteractions(participants, notifications);
+    }
+
+    @Test
+    void removesContentFromEndedAndPreviouslyHiddenOwnedActivitiesWithoutChangingTheirHistory() {
+        Recruitments ended = recruitment(11L, withdrawing, now.minusHours(1));
+        ended.end(ended.getActivityAt());
+        Recruitments banned = recruitment(12L, withdrawing);
+        banned.cancelForAuthorBan(now.minusMinutes(10));
+        int originalParticipants = ended.getNowParticipants();
+        var endedAt = ended.getEndedAt();
+        var cancelledAt = banned.getCanceledAt();
+        when(recruitments.findForWithdrawal(1L, now, List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED)))
+                .thenReturn(List.of(ended, banned));
+
+        service.withdraw(1L);
+
+        assertContentRemoved(ended);
+        assertContentRemoved(banned);
+        assertThat(ended.getStatus()).isEqualTo(RecruitmentStatus.ENDED);
+        assertThat(ended.getEndedAt()).isEqualTo(endedAt);
+        assertThat(ended.getNowParticipants()).isEqualTo(originalParticipants);
+        assertThat(ended.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
+        assertThat(banned.getStatus()).isEqualTo(RecruitmentStatus.CANCELLED);
+        assertThat(banned.getCancelReason()).isEqualTo(RecruitmentCancelReason.AUTHOR_BANNED.name());
+        assertThat(banned.getCanceledAt()).isEqualTo(cancelledAt);
+        assertThat(banned.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_BANNED);
+        verify(chatRooms).leaveStartedRooms(1L, now);
         verifyNoMoreInteractions(chatRooms);
         verifyNoInteractions(participants, notifications);
     }
@@ -122,6 +160,9 @@ class RecruitmentAccountCleanupServiceTest {
         assertThat(hosted.getCancelReason()).isEqualTo(RecruitmentCancelReason.AUTHOR_BANNED.name());
         assertThat(hosted.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_BANNED);
         assertThat(hosted.isVisible()).isFalse();
+        assertThat(hosted.getTitle()).isEqualTo("공동구매 모집");
+        assertThat(hosted.getPlace()).isEqualTo("생활관 로비");
+        assertThat(hosted.getAmount()).isEqualTo(10000);
         assertThat(participation.getStatus()).isEqualTo(RecruitmentParticipantStatus.REMOVED);
         assertThat(participation.getRemovalReason()).isEqualTo("관리자 조치로 참여가 취소되었습니다.");
         assertThat(joined.getNowParticipants()).isEqualTo(1);
@@ -147,6 +188,7 @@ class RecruitmentAccountCleanupServiceTest {
 
         assertThat(hosted.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
         assertThat(hosted.isVisible()).isTrue();
+        assertThat(hosted.getTitle()).isEqualTo("공동구매 모집");
         verify(chatRooms).leaveAllRecruitmentRooms(1L, hosted.getActivityAt());
         verifyNoMoreInteractions(chatRooms);
         verifyNoInteractions(participants, notifications);
@@ -159,10 +201,25 @@ class RecruitmentAccountCleanupServiceTest {
     }
 
     private Recruitments recruitment(Long id, Users author) {
+        return recruitment(id, author, now.plusHours(2));
+    }
+
+    private Recruitments recruitment(Long id, Users author, LocalDateTime activityAt) {
         return Recruitments.builder().id(id).author(author)
+                .title("공동구매 모집").place("생활관 로비")
+                .category(RecruitmentCategory.GROUP_BUY)
+                .priceType(RecruitmentPriceType.FIXED).amount(10000)
                 .status(RecruitmentStatus.OPEN).visibility(RecruitmentVisibility.VISIBLE)
-                .activityAt(now.plusHours(2)).deadlineAt(now.plusHours(1))
+                .activityAt(activityAt).deadlineAt(activityAt.minusHours(1))
                 .nowParticipants(1).maxParticipants(2)
                 .build();
+    }
+
+    private void assertContentRemoved(Recruitments recruitment) {
+        assertThat(recruitment.getTitle()).isEqualTo("삭제된 모집글입니다.");
+        assertThat(recruitment.getPlace()).isNull();
+        assertThat(recruitment.getPriceType()).isNull();
+        assertThat(recruitment.getAmount()).isNull();
+        assertThat(recruitment.isVisible()).isFalse();
     }
 }

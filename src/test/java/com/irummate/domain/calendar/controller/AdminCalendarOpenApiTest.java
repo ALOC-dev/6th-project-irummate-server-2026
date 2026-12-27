@@ -2,11 +2,11 @@ package com.irummate.domain.calendar.controller;
 
 import com.irummate.domain.calendar.service.CalendarEventService;
 import com.irummate.domain.calendar.service.CalendarExtractionResultService;
-import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.SecurityConfig;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.jwt.JwtTokenProvider;
+import com.irummate.global.security.AccessTokenAuthenticationService;
 import com.irummate.global.security.SecurityErrorResponseWriter;
 import com.irummate.global.util.HashIdsUtils;
 import org.junit.jupiter.api.Test;
@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AdminCalendarOpenApiTest {
 
     @Autowired private MockMvc mvc;
-    @MockitoBean private UsersRepository usersRepository;
+    @MockitoBean private AccessTokenAuthenticationService accessTokens;
     @MockitoBean private CalendarEventService calendar;
     @MockitoBean private CalendarExtractionResultService extractions;
 

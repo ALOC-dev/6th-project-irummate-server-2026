@@ -42,13 +42,28 @@ public class RecruitmentAccountCleanupService {
 
     // 탈퇴와 제재는 같은 순서로 모집글을 잠그되 취소·제외 사유와 채팅 정리 범위는 구분한다.
     private void cleanup(Long userId, boolean banned) {
-        List<Recruitments> locked = recruitments.findBeforeActivityForAccountCleanup(
-                userId, LocalDateTime.now(clock), List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED));
-        // 모집글 잠금을 기다리는 동안 활동이 시작된 글은 채팅 멤버십만 정리한다.
+        LocalDateTime requestedAt = LocalDateTime.now(clock);
+        List<RecruitmentStatus> activeStatuses = List.of(RecruitmentStatus.OPEN, RecruitmentStatus.CLOSED);
+        List<Recruitments> locked = banned
+                ? recruitments.findBeforeActivityForAccountCleanup(userId, requestedAt, activeStatuses)
+                : recruitments.findForWithdrawal(userId, requestedAt, activeStatuses);
+        // 잠금 획득 후 시각과 상태를 확인해 기존 취소·참여 정리 범위를 유지한다.
         LocalDateTime now = LocalDateTime.now(clock);
         List<Recruitments> affected = locked.stream()
                 .filter(recruitment -> recruitment.getActivityAt().isAfter(now))
+                .filter(recruitment -> activeStatuses.contains(recruitment.getStatus())
+                        || (recruitment.getAuthor().getId().equals(userId)
+                        && recruitment.getStatus() == RecruitmentStatus.CANCELLED
+                        && recruitment.isVisible()))
                 .toList();
+
+        // 이미 시작된 글, 종료·취소·숨김 글도 작성자 탈퇴 시 원본을 제거한다.
+        // 기존 취소 대상 확인 이후에 숨김 처리해 취소 알림과 방 정리 조건을 유지한다.
+        if (!banned) {
+            locked.stream()
+                    .filter(recruitment -> recruitment.getAuthor().getId().equals(userId))
+                    .forEach(Recruitments::removeAuthorContent);
+        }
         List<Long> joinedIds = affected.stream()
                 .filter(recruitment -> !recruitment.getAuthor().getId().equals(userId))
                 .map(Recruitments::getId)
