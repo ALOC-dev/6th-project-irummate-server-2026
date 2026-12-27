@@ -60,6 +60,27 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
             @Param("activeStatuses") List<RecruitmentStatus> activeStatuses
     );
 
+    // 탈퇴 시 작성한 모든 글과 정리할 참여 글을 한 번에 ID 순으로 잠근다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select r from Recruitments r
+        where r.author.id = :userId
+           or (r.activityAt > :now
+               and r.status in :activeStatuses
+               and exists (
+                   select p.id from RecruitmentParticipants p
+                   where p.recruitment = r and p.user.id = :userId
+                     and p.status = com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus.JOINED
+                     and p.role = com.irummate.domain.recruitment.entity.RecruitmentParticipantRole.MEMBER
+               ))
+        order by r.id
+        """)
+    List<Recruitments> findForWithdrawal(
+            @Param("userId") Long userId,
+            @Param("now") LocalDateTime now,
+            @Param("activeStatuses") List<RecruitmentStatus> activeStatuses
+    );
+
     // 마감 사유와 무관하게 시작이 임박한 공개 글을 잠가 수정·취소와 직렬화
     @Query(value = """
             SELECT *

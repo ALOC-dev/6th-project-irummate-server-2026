@@ -413,6 +413,18 @@ public class Recruitments {
         return cancelForAuthor(RecruitmentCancelReason.AUTHOR_WITHDRAWN, RecruitmentHiddenReason.AUTHOR_WITHDRAWN, now);
     }
 
+    // 탈퇴한 작성자의 콘텐츠만 제거하고 모집 상태와 참여 이력은 유지한다.
+    public void removeAuthorContent() {
+        this.title = "삭제된 모집글입니다.";
+        this.place = null;
+        this.priceType = null;
+        this.amount = null;
+        if (isVisible() || this.hiddenReason == null) {
+            this.hiddenReason = RecruitmentHiddenReason.AUTHOR_WITHDRAWN;
+        }
+        this.visibility = RecruitmentVisibility.HIDDEN;
+    }
+
     // 제재도 활동 시작 전 취소·숨김만 적용하고 기존 취소/숨김 사유는 보존한다.
     public boolean cancelForAuthorBan(LocalDateTime now) {
         return cancelForAuthor(RecruitmentCancelReason.AUTHOR_BANNED, RecruitmentHiddenReason.AUTHOR_BANNED, now);
