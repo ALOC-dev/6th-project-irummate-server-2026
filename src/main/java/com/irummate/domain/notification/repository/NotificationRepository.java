@@ -23,6 +23,24 @@ public class NotificationRepository {
     private final JdbcClient jdbc;
     public int deleteAllByRecipientId(Long userId) { return jdbc.sql("DELETE FROM notifications WHERE recipient_id = :userId").param("userId", userId).update(); }
 
+    public void lockWithdrawalNotifications(long userId, Collection<String> targetIds) {
+        jdbc.sql("""
+                SELECT id FROM notifications
+                WHERE recipient_id = :userId OR (category = 'RECRUITMENT' AND target_type = 'RECRUITMENT'
+                  AND target_id IN (:targetIds))
+                ORDER BY id FOR UPDATE
+                """).param("userId", userId).param("targetIds", targetIds).query(Long.class).list();
+    }
+
+    // 다른 사용자의 알림 이력과 읽음 상태는 유지하고 대상 모집글의 본문만 변경한다.
+    public int redactRecruitmentBodies(Collection<String> targetIds, String replacement) {
+        return jdbc.sql("""
+                UPDATE notifications SET body = :replacement
+                WHERE category = 'RECRUITMENT' AND target_type = 'RECRUITMENT'
+                  AND target_id IN (:targetIds) AND body IS DISTINCT FROM :replacement
+                """).param("targetIds", targetIds).param("replacement", replacement).update();
+    }
+
     public List<NotificationResponses.Item> list(long userId, NotificationCategory category,
                                                  LocalDateTime cursorAt, Long cursorId, int limit) {
         String categoryFilter = category == null ? "" : " AND category = :category";

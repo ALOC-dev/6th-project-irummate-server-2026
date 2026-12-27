@@ -60,9 +60,13 @@ public class RecruitmentAccountCleanupService {
         // 이미 시작된 글, 종료·취소·숨김 글도 작성자 탈퇴 시 원본을 제거한다.
         // 기존 취소 대상 확인 이후에 숨김 처리해 취소 알림과 방 정리 조건을 유지한다.
         if (!banned) {
-            locked.stream()
+            var authored = locked.stream()
                     .filter(recruitment -> recruitment.getAuthor().getId().equals(userId))
-                    .forEach(Recruitments::removeAuthorContent);
+                    .toList();
+            authored.forEach(Recruitments::removeAuthorContent);
+            if (!authored.isEmpty()) {
+                notifications.redactAuthorContent(userId, authored.stream().map(Recruitments::getPublicId).toList());
+            }
         }
         List<Long> joinedIds = affected.stream()
                 .filter(recruitment -> !recruitment.getAuthor().getId().equals(userId))

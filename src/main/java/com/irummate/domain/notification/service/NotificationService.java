@@ -11,6 +11,7 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -75,6 +76,18 @@ public class NotificationService {
     public void publish(NotificationEvent event, Collection<Long> recipients) {
         // 호출한 서비스의 트랜잭션에 함께 저장할 수 있다.
         publishToRecipients(event, Set.copyOf(recipients));
+    }
+
+    // 모집글 정리와 같은 트랜잭션에서 알림 및 푸시의 원본 제목을 제거한다.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void redactRecruitmentContent(long userId, Collection<String> targetIds, String replacement) {
+        if (targetIds.isEmpty()) {
+            return;
+        }
+        // Lock both the inbox to be deleted and the inbox entries to be redacted in ID order.
+        inbox.lockWithdrawalNotifications(userId, targetIds);
+        inbox.redactRecruitmentBodies(targetIds, replacement);
+        pushJobs.redactRecruitmentBodies(targetIds, replacement);
     }
 
     @Transactional

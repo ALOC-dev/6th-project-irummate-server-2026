@@ -34,6 +34,7 @@ public class Recruitments {
     // 작성자를 포함한 총 정원과 API에서 받는 추가 모집 인원의 상한
     public static final int MAX_TOTAL_PARTICIPANTS = 50;
     public static final int MAX_ADDITIONAL_PARTICIPANTS = MAX_TOTAL_PARTICIPANTS - 1;
+    public static final String WITHDRAWN_TITLE = "삭제된 모집글입니다.";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -415,7 +416,7 @@ public class Recruitments {
 
     // 탈퇴한 작성자의 콘텐츠만 제거하고 모집 상태와 참여 이력은 유지한다.
     public void removeAuthorContent() {
-        this.title = "삭제된 모집글입니다.";
+        this.title = WITHDRAWN_TITLE;
         this.place = null;
         this.priceType = null;
         this.amount = null;

@@ -68,6 +68,7 @@ class RecruitmentAccountCleanupServiceTest {
         verify(chatRooms).closeIfPresent(11L);
         verify(chatRooms).leaveIfPresent(12L, 1L, now);
         verify(chatRooms, times(2)).leaveStartedRooms(1L, now);
+        verify(notifications, times(2)).redactAuthorContent(1L, List.of(hosted.getPublicId()));
         verify(notifications).cancelled(hosted);
         verify(notifications).reopenedAfterLeave(joined, 1L);
         verifyNoMoreInteractions(chatRooms, notifications);
@@ -88,7 +89,9 @@ class RecruitmentAccountCleanupServiceTest {
         assertContentRemoved(hosted);
         verify(chatRooms).closeIfPresent(11L);
         verify(chatRooms).leaveStartedRooms(1L, now);
-        verifyNoInteractions(participants, notifications);
+        verifyNoInteractions(participants);
+        verify(notifications).redactAuthorContent(1L, List.of(hosted.getPublicId()));
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
@@ -110,7 +113,9 @@ class RecruitmentAccountCleanupServiceTest {
         assertContentRemoved(hosted);
         verify(chatRooms).leaveStartedRooms(1L, hosted.getActivityAt());
         verifyNoMoreInteractions(chatRooms);
-        verifyNoInteractions(participants, notifications);
+        verifyNoInteractions(participants);
+        verify(notifications).redactAuthorContent(1L, List.of(hosted.getPublicId()));
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
@@ -139,7 +144,9 @@ class RecruitmentAccountCleanupServiceTest {
         assertThat(banned.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_BANNED);
         verify(chatRooms).leaveStartedRooms(1L, now);
         verifyNoMoreInteractions(chatRooms);
-        verifyNoInteractions(participants, notifications);
+        verifyNoInteractions(participants);
+        verify(notifications).redactAuthorContent(1L, List.of(ended.getPublicId(), banned.getPublicId()));
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
