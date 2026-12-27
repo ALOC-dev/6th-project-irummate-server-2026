@@ -154,7 +154,7 @@ public class CertificationService {
     }
 
     private void deletePreviousImageAfterCommit(String previousImageKey, String currentImageKey) {
-        if (previousImageKey.equals(currentImageKey)) {
+        if (previousImageKey == null || previousImageKey.equals(currentImageKey)) {
             return;
         }
 

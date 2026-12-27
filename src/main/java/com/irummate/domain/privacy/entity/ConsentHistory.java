@@ -11,6 +11,7 @@ import java.time.Instant;
         name = "idx_privacy_consent_history_latest", columnList = "user_id, consent_type, id DESC"))
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ConsentHistory {
+    public ConsentType getConsentType() { return consentType; }
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

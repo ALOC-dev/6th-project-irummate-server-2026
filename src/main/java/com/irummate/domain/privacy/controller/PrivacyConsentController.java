@@ -33,7 +33,8 @@ public class PrivacyConsentController {
                                        @Valid @RequestBody OnboardingRequest request) {
         var profile = request.profileCollection();
         var ai = request.aiCertTraining();
-        service.submitOnboarding(userId, request.termsOfService().agreed(), request.termsOfService().documentVersion(), profile.agreed(), profile.documentVersion(), ai.agreed(), ai.documentVersion());
+        Boolean aiAgreed = ai == null ? null : ai.agreed(); String aiVersion = ai == null ? null : ai.documentVersion();
+        service.submitOnboarding(userId, request.termsOfService().agreed(), request.termsOfService().documentVersion(), profile.agreed(), profile.documentVersion(), aiAgreed, aiVersion);
         return ResponseEntity.noContent().build();
     }
 
@@ -49,6 +50,8 @@ public class PrivacyConsentController {
             if (request.action() == ConsentChoice.Action.DECLINE)
                 throw new BusinessException(ErrorCode.INVALID_INPUT);
             service.changeAiConsent(userId, request.action(), request.documentVersion());
+        } else if (consentType.ordinal() >= ConsentType.CERTIFICATION_COLLECTION.ordinal()) {
+            service.changeHistoryConsent(userId, consentType, request.action(), request.documentVersion());
         } else {
             service.agreeRequiredConsent(userId, consentType, request.action(), request.documentVersion());
         }

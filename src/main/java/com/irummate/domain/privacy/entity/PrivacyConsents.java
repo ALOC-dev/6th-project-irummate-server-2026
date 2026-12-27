@@ -45,7 +45,7 @@ public class PrivacyConsents {
             case TERMS_OF_SERVICE -> termsOfService;
             case PROFILE_COLLECTION -> profileCollection;
             case AI_CERT_TRAINING -> aiCertTraining;
-            case FAQ_OPENAI_TRANSFER -> throw new IllegalArgumentException("FAQ consent is stored in consent history");
+            default -> throw new IllegalArgumentException("Consent is stored in consent history: " + type);
         };
     }
 
@@ -54,7 +54,7 @@ public class PrivacyConsents {
             case TERMS_OF_SERVICE -> termsOfService = choice;
             case PROFILE_COLLECTION -> profileCollection = choice;
             case AI_CERT_TRAINING -> aiCertTraining = choice;
-            case FAQ_OPENAI_TRANSFER -> throw new IllegalArgumentException("FAQ consent is stored in consent history");
+            default -> throw new IllegalArgumentException("Consent is stored in consent history: " + type);
         }
     }
 }

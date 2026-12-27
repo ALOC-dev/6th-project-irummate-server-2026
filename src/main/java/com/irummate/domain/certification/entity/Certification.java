@@ -58,8 +58,11 @@ public class Certification {
     @Column(nullable = false, length = 32)
     private String semester;
 
-    @Column(name = "image_key", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "image_key", nullable = true, columnDefinition = "TEXT")
     private String imageKey;
+
+    @Column(name = "image_deleted_at")
+    private LocalDateTime imageDeletedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "certification_status", nullable = false, length = 20)
@@ -86,6 +89,7 @@ public class Certification {
         this.user = user;
         this.semester = semester;
         this.imageKey = imageKey;
+        this.imageDeletedAt = null;
         this.certificationStatus = certificationStatus == null
                 ? CertificationStatus.PENDING
                 : certificationStatus;

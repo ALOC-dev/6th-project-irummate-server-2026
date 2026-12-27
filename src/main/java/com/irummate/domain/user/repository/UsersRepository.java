@@ -13,9 +13,13 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.LocalDateTime;
+import org.springframework.data.domain.Pageable;
 
 @Repository
 public interface UsersRepository extends JpaRepository<Users, Long> {
+    @Query("select u.id from Users u where u.status = com.irummate.domain.user.entity.UserStatus.ACTIVE and u.role = com.irummate.domain.user.entity.UserRole.USER and u.createdAt <= :cutoff and not exists (select 1 from UserDetails d where d.userId = u.id) order by u.id asc")
+    List<Long> findIncompleteAccountIds(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
     @Query(value = """
             SELECT EXISTS (SELECT 1 FROM users
                 WHERE status <> 'WITHDRAWN'

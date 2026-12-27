@@ -10,7 +10,7 @@ public final class ConsentRequests {
 
     public record OnboardingRequest(@Valid @NotNull Agreement termsOfService,
                                     @Valid @NotNull Agreement profileCollection,
-                                    @Valid @NotNull Agreement aiCertTraining) {
+                                    @Valid Agreement aiCertTraining) {
     }
 
     public record Agreement(@NotNull Boolean agreed, String documentVersion) {

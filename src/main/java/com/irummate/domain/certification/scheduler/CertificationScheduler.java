@@ -31,4 +31,7 @@ public class CertificationScheduler {
 
 
     }
+
+    @Scheduled(cron = "0 0 4 * * *", zone = "Asia/Seoul")
+    public void purgeExpiredImages() { try { log.info("Purged certification images: {}", certificationLifecycleService.purgeExpiredImages()); } catch (Exception e) { log.error("Certification image purge failed", e); } }
 }
