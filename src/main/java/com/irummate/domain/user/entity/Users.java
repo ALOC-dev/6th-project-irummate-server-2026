@@ -129,7 +129,7 @@ public class Users {
     public void withdraw() {
         this.status = UserStatus.WITHDRAWN;
         this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
-        this.oauthId = this.oauthId + "_withdrawn_" + System.currentTimeMillis();
+        this.oauthId = "withdrawn_" + UUID.randomUUID();
         this.nickname = null;
         this.email = null;
         this.profileImageUrl = null;

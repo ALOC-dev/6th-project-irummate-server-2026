@@ -21,6 +21,7 @@ public class NotificationRepository {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     private final JdbcClient jdbc;
+    public int deleteAllByRecipientId(Long userId) { return jdbc.sql("DELETE FROM notifications WHERE recipient_id = :userId").param("userId", userId).update(); }
 
     public List<NotificationResponses.Item> list(long userId, NotificationCategory category,
                                                  LocalDateTime cursorAt, Long cursorId, int limit) {

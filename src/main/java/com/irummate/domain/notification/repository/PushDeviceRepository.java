@@ -12,6 +12,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PushDeviceRepository {
     private final JdbcClient jdbc;
+    public int disableAllByUserId(Long userId) { return jdbc.sql("UPDATE push_devices SET disabled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, fcm_token = NULL WHERE login_session_id IN (SELECT id FROM login_sessions WHERE user_id = :userId) AND (disabled_at IS NULL OR fcm_token IS NOT NULL)").param("userId", userId).update(); }
 
     public boolean register(AuthenticatedAccessToken session, UUID installationId, PushDeviceRequest request, long shardId) {
         // 다른 계정의 유효한 기기 등록은 기존 토큰과 일치할 때만 교체한다.

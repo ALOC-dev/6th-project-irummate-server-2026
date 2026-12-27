@@ -40,14 +40,17 @@ public class PrivacyConsentService {
     public List<ConsentView> findMyConsents(Long userId) {
         var current = consents.findById(userId).orElseGet(() -> new PrivacyConsents(userId));
         return Arrays.stream(ConsentType.values()).map(type -> {
-            var choice = type == FAQ_OPENAI_TRANSFER ? faqTransferChoice(userId) : current.choice(type);
+            var choice = isHistoryBacked(type) ? historyChoice(userId, type) : current.choice(type);
             return new ConsentView(type, type == TERMS_OF_SERVICE || type == PROFILE_COLLECTION, choice.status().name(),
                     choice.documentVersion(), currentVersion(type), choice.updatedAt());
         }).toList();
     }
 
     private ConsentChoice faqTransferChoice(Long userId) {
-        return history.findFirstByUserIdAndConsentTypeOrderByIdDesc(userId, FAQ_OPENAI_TRANSFER)
+        return historyChoice(userId, FAQ_OPENAI_TRANSFER);
+    }
+    private ConsentChoice historyChoice(Long userId, ConsentType type) {
+        return history.findFirstByUserIdAndConsentTypeOrderByIdDesc(userId, type)
                 .map(ConsentHistory::choice).orElse(ConsentChoice.UNDECIDED);
     }
 
@@ -60,35 +63,39 @@ public class PrivacyConsentService {
 
     @Transactional
     public void changeFaqTransferConsent(Long userId, ConsentChoice.Action action, String version) {
+        changeHistoryConsent(userId, FAQ_OPENAI_TRANSFER, action, version);
+    }
+    @Transactional
+    public void changeHistoryConsent(Long userId, ConsentType type, ConsentChoice.Action action, String version) {
         lockMember(userId);
-        var previous = faqTransferChoice(userId);
+        var previous = historyChoice(userId, type);
         if (action == WITHDRAW) {
             if (previous.status() != AGREED) return;
             version = previous.documentVersion();
         } else if (action == AGREE) {
-            validateVersion(FAQ_OPENAI_TRANSFER, version);
+            validateVersion(type, version);
             if (previous.status() == AGREED && version.equals(previous.documentVersion())) return;
         } else {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
-        history.save(new ConsentHistory(userId, FAQ_OPENAI_TRANSFER, action, version, clock.instant()));
+        history.save(new ConsentHistory(userId, type, action, version, clock.instant()));
     }
 
     @Transactional
     public void submitOnboarding(Long userId, boolean termsAgreed, String termsVersion,
                                  boolean profileAgreed, String profileVersion,
-                                 boolean aiAgreed, String aiVersion) {
+                                 Boolean aiAgreed, String aiVersion) {
         if (!profileAgreed) {
             throw new BusinessException(ErrorCode.PROFILE_CONSENT_REQUIRED);
         }
         if (!termsAgreed) throw new BusinessException(ErrorCode.TERMS_CONSENT_REQUIRED);
         lockMember(userId);
-        var aiAction = aiAgreed ? AGREE : DECLINE;
+        ConsentChoice.Action aiAction = aiAgreed == null ? null : (aiAgreed ? AGREE : DECLINE);
         var existing = consents.findById(userId);
         if (existing.isPresent()) {
             if (matchesFirstChoice(userId, TERMS_OF_SERVICE, AGREE, termsVersion)
                     && matchesFirstChoice(userId, PROFILE_COLLECTION, AGREE, profileVersion)
-                    && matchesFirstChoice(userId, AI_CERT_TRAINING, aiAction, aiVersion)) {
+                    && (aiAction == null || matchesFirstChoice(userId, AI_CERT_TRAINING, aiAction, aiVersion))) {
                 return;
             }
             throw new BusinessException(ErrorCode.ONBOARDING_CONSENT_ALREADY_SUBMITTED);
@@ -96,12 +103,12 @@ public class PrivacyConsentService {
 
         validateVersion(TERMS_OF_SERVICE, termsVersion);
         validateVersion(PROFILE_COLLECTION, profileVersion);
-        validateVersion(AI_CERT_TRAINING, aiVersion);
+        if (aiAgreed != null) validateVersion(AI_CERT_TRAINING, aiVersion);
         var current = new PrivacyConsents(userId);
         Instant now = clock.instant();
         record(current, userId, TERMS_OF_SERVICE, AGREE, termsVersion, now);
         record(current, userId, PROFILE_COLLECTION, AGREE, profileVersion, now);
-        record(current, userId, AI_CERT_TRAINING, aiAction, aiVersion, now);
+        if (aiAgreed != null) record(current, userId, AI_CERT_TRAINING, aiAction, aiVersion, now);
         consents.save(current);
     }
 
@@ -208,7 +215,8 @@ public class PrivacyConsentService {
             case TERMS_OF_SERVICE -> "1.0";
             case PROFILE_COLLECTION -> PROFILE_DOCUMENT_VERSION;
             case AI_CERT_TRAINING -> AI_DOCUMENT_VERSION;
-            case FAQ_OPENAI_TRANSFER -> FAQ_TRANSFER_DOCUMENT_VERSION;
+            case FAQ_OPENAI_TRANSFER, CERTIFICATION_COLLECTION, SURVEY_COLLECTION, MATCH_PROFILE_PROVISION, APPLE_LOGIN_TRANSFER, PUSH_TRANSFER -> "1.0";
         };
     }
+    private boolean isHistoryBacked(ConsentType type) { return type == FAQ_OPENAI_TRANSFER || type.ordinal() >= CERTIFICATION_COLLECTION.ordinal(); }
 }

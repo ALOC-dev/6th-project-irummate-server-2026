@@ -27,6 +27,10 @@ import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
+import com.irummate.domain.notification.repository.PushDeviceRepository;
+import com.irummate.domain.notification.repository.NotificationRepository;
+import com.irummate.domain.privacy.repository.ConsentHistoryRepository;
+import com.irummate.domain.privacy.repository.PrivacyConsentsRepository;
 import com.irummate.global.s3.S3Utils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +38,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -54,10 +59,14 @@ import java.util.Objects;
  * 단순 조회 시 성능이 더 빨라지는 효과가 있습니다. (값을 바꿀 때만 메서드 위에 따로 @Transactional을 붙임)
  */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 @Transactional(readOnly = true)
 @Slf4j
 public class UserDetailsService {
+
+    public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
+        this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
+    }
 
 
     private final UsersRepository usersRepository;
@@ -74,6 +83,10 @@ public class UserDetailsService {
     private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
     private final RestTemplate kakaoRestTemplate;
+    private final PushDeviceRepository pushDeviceRepository;
+    private final NotificationRepository notificationRepository;
+    private final PrivacyConsentsRepository privacyConsentsRepository;
+    private final ConsentHistoryRepository consentHistoryRepository;
 
     /**
      * 역할: 사용자의 추가 필수 정보(본명, 학번, 나이 등)를 최초로 저장합니다.
@@ -219,6 +232,10 @@ public class UserDetailsService {
                 .toList();
 
         recruitmentAccountCleanup.withdraw(userPk);
+        pushDeviceRepository.disableAllByUserId(userPk);
+        notificationRepository.deleteAllByRecipientId(userPk);
+        consentHistoryRepository.deleteAllByUserId(userPk);
+        if (privacyConsentsRepository.existsById(userPk)) privacyConsentsRepository.deleteById(userPk);
         // 확정 처리와 같은 설문 → 매칭 요청 순서로 잠가 최종 확정 여부를 보존한다.
         userPreferencesRepository.findByUserIdForUpdateWaiting(userPk);
         List<MatchRequests> matches = matchRepository.findAllForWithdrawal(userPk);
