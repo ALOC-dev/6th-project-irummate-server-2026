@@ -202,7 +202,8 @@ class ChatServiceTest {
         ChatRoom room = ChatRoom.forMatch(matchRequest);
         room.close();
         when(chatRoomRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(room));
-        givenActiveUser(2L);
+        Users sender = Users.builder().oauthId("sender").build();
+        when(usersRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(sender));
         givenTime(LocalDateTime.of(2026, 9, 24, 10, 0));
 
         assertThatThrownBy(() -> chatService.sendMessage(7L, 2L, "hello"))

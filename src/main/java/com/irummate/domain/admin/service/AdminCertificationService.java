@@ -7,6 +7,7 @@ import com.irummate.domain.admin.dto.AdminCertificationResponseDto;
 import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.certification.service.CertificationLifecycleService;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
@@ -15,11 +16,15 @@ import com.irummate.global.s3.S3Utils;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,8 +33,9 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 @Transactional(readOnly = true)
+@Slf4j
 public class AdminCertificationService {
 
     private static final Pattern SEMESTER_FORMAT = Pattern.compile("[0-9]{4}-[12]");
@@ -38,6 +44,11 @@ public class AdminCertificationService {
     private final HashIdsUtils hashIdsUtils;
     private final S3Utils s3Utils;
     private final UsersRepository usersRepository;
+    private final CertificationLifecycleService certificationLifecycleService;
+
+    public AdminCertificationService(CertificationRepository a, HashIdsUtils b, S3Utils c, UsersRepository d) {
+        this(a, b, c, d, null);
+    }
 
     public AdminCertificationPageResponseDto getCertifications(
             CertificationStatus status, String semester, int page, int size
@@ -64,7 +75,8 @@ public class AdminCertificationService {
 
     public AdminCertificationResponseDto getCertification(UUID certificationId) {
         Certification certification = getCertificationEntity(certificationId);
-        return toResponse(certification, s3Utils.createDownloadUrl(certification.getImageKey()));
+        String imageUrl = certification.getImageKey() == null ? null : s3Utils.createDownloadUrl(certification.getImageKey());
+        return toResponse(certification, imageUrl);
     }
 
     @Transactional
@@ -78,6 +90,7 @@ public class AdminCertificationService {
         certification.approve(admin, null, semesterExpiresAt(certification.getSemester()));
         // 갱신된 버전을 응답에 반영하고 낙관적 잠금 충돌 확인
         certificationRepository.flush();
+        purgeImageAfterCommit(certification.getId(), certification.getImageKey());
 
         return toResponse(certification, null);
     }
@@ -91,8 +104,20 @@ public class AdminCertificationService {
 
         certification.reject(admin, requestDto.getAdminComment());
         certificationRepository.flush();
+        purgeImageAfterCommit(certification.getId(), certification.getImageKey());
 
         return toResponse(certification, null);
+    }
+
+    private void purgeImageAfterCommit(Long certificationId, String imageKey) {
+        if (certificationLifecycleService == null || imageKey == null || imageKey.isBlank()
+                || !TransactionSynchronizationManager.isSynchronizationActive()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                try { certificationLifecycleService.purgeSingleImage(certificationId, imageKey); }
+                catch (Exception e) { log.warn("Failed to purge certification image after review. id={}", certificationId, e); }
+            }
+        });
     }
 
     // 공개 UUID로 인증 요청 조회

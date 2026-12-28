@@ -20,6 +20,12 @@ public class RecruitmentNotificationService {
     private final RecruitmentParticipantsRepository participants;
     private final NotificationService notifications;
 
+    // 작성자 탈퇴 시 기존 알림함과 저장된 푸시의 모집글 제목만 제거한다.
+    public void redactAuthorContent(long userId, List<UUID> recruitmentIds) {
+        notifications.redactRecruitmentContent(userId, recruitmentIds.stream().map(UUID::toString).toList(),
+                Recruitments.WITHDRAWN_TITLE);
+    }
+
     // 정원이 찬 경우에도 새 참여와 정원 충족을 알림 한 건으로 전달
     public void participantJoined(Recruitments recruitment, long participantId, boolean full) {
         String title = full ? "모집 정원이 찼어요" : "새 참가자가 들어왔어요";

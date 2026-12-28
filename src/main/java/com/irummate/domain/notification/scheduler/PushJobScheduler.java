@@ -159,16 +159,17 @@ public class PushJobScheduler {
         if (batch.isEmpty()) {
             return;
         }
-        var tokens = jobs.eligibleDevices(batch.stream().map(ClaimedJob::id).toList(), lease);
+        var eligibleDevices = jobs.eligibleDevices(batch.stream().map(ClaimedJob::id).toList(), lease);
         var eligible = new ArrayList<DeviceDelivery>();
         for (var job : batch) {
-            String token = tokens.get(job.id());
-            if (token == null) {
+            var device = eligibleDevices.get(job.id());
+            if (device == null) {
                 jobs.finish(job.id(), lease, PushJobStatus.SKIPPED, "DEVICE_NOT_ELIGIBLE", 0);
                 continue;
             }
             try {
-                eligible.add(new DeviceDelivery(job, token, parse(job)));
+                // 선점 이후 회원탈퇴 등으로 본문이 정리될 수 있으므로 발송 직전 조회한 값 사용.
+                eligible.add(new DeviceDelivery(job, device.token(), json.readValue(device.payload(), Payload.class)));
             } catch (JacksonException e) {
                 jobs.finish(job.id(), lease, PushJobStatus.FAILED, "INVALID_PAYLOAD", 0);
             }

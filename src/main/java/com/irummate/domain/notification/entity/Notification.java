@@ -19,7 +19,7 @@ import java.util.Objects;
 }, indexes = {
         @Index(name = "idx_notifications_recipient_latest", columnList = "recipient_id, created_at DESC, id DESC"),
         @Index(name = "idx_notifications_recipient_category_latest", columnList = "recipient_id, category, created_at DESC, id DESC")
-}, check = @CheckConstraint(name = "notifications_category_check",
+}, check = @CheckConstraint(name = "notifications_inbox_category_check",
         constraint = "category IN ('MATCHING', 'MATE', 'DORM_NOTICE', 'CERTIFICATION', 'RECRUITMENT', 'ADMIN_NOTICE')"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -90,6 +91,52 @@ class PushShardIntegrationTest extends SecurityIntegrationSupport {
         assertThat(jdbc.queryForList("SELECT installation_id FROM push_jobs WHERE event_key = ? AND topic IS NULL",
                 UUID.class, event.key())).containsExactlyInAnyOrder(first, second);
         assertThat(jobs.fallbackTopic(job.id(), lease)).isFalse();
+    }
+
+    @Test
+    void withdrawalRedactsInboxAndClaimedPushWithoutChangingOtherTargetsOrDeliveryState() {
+        register(UUID.randomUUID(), "withdrawal-redaction-device");
+        String target = UUID.randomUUID().toString();
+        String otherTarget = UUID.randomUUID().toString();
+        var event = new NotificationEvent(NotificationCategory.RECRUITMENT,
+                "RECRUITMENT_ACTIVITY_UPDATED", "withdrawal-test", "event title", "original body", "RECRUITMENT", target);
+        var other = new NotificationEvent(NotificationCategory.RECRUITMENT,
+                "RECRUITMENT_ACTIVITY_UPDATED", "other-test", "event title", "original body", "RECRUITMENT", otherTarget);
+        for (var item : List.of(event, other)) {
+            notifications.publish(item, List.of(ALICE));
+            long id = jdbc.queryForObject("SELECT id FROM notifications WHERE event_key = ?", Long.class, item.key());
+            jobs.enqueueDevices(item, List.of(ALICE), List.of(id));
+        }
+        jdbc.update("UPDATE notifications SET read_at = CURRENT_TIMESTAMP WHERE event_key = ?", event.key());
+        UUID lease = UUID.randomUUID();
+        long jobId = jdbc.queryForObject("SELECT id FROM push_jobs WHERE event_key = ?", Long.class, event.key());
+        var claimed = jobs.claim(lease, 50).stream().filter(job -> job.id() == jobId).findFirst().orElseThrow();
+        assertThat(claimed.payload()).contains("original body");
+
+        tx.executeWithoutResult(status -> {
+            notifications.redactRecruitmentContent(BOB, List.of(target), "removed");
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("SELECT body FROM notifications WHERE event_key = ?", String.class, event.key()))
+                .isEqualTo("original body");
+        assertThat(jdbc.queryForObject("SELECT payload ->> 'body' FROM push_jobs WHERE id = ?", String.class, jobId))
+                .isEqualTo("original body");
+
+        tx.executeWithoutResult(status -> notifications.redactRecruitmentContent(BOB, List.of(target), "removed"));
+
+        assertThat(jdbc.queryForObject("SELECT body FROM notifications WHERE event_key = ?", String.class, event.key()))
+                .isEqualTo("removed");
+        assertThat(jdbc.queryForObject("SELECT read_at IS NOT NULL FROM notifications WHERE event_key = ?", Boolean.class, event.key()))
+                .isTrue();
+        assertThat(jdbc.queryForObject("SELECT title FROM notifications WHERE event_key = ?", String.class, event.key()))
+                .isEqualTo("event title");
+        assertThat(jdbc.queryForObject("SELECT status FROM push_jobs WHERE id = ?", String.class, jobId))
+                .isEqualTo("PROCESSING");
+        assertThat(jobs.eligibleDevices(List.of(jobId), lease).get(jobId).payload()).contains("removed").doesNotContain("original body");
+        assertThat(jdbc.queryForObject("SELECT body FROM notifications WHERE event_key = ?", String.class, other.key()))
+                .isEqualTo("original body");
+        assertThat(jdbc.queryForObject("SELECT payload ->> 'body' FROM push_jobs WHERE event_key = ?", String.class, other.key()))
+                .isEqualTo("original body");
     }
 
     private long register(UUID id, String token) {

@@ -32,6 +32,18 @@ public class PushJobRepository {
 
     private final JdbcClient jdbc;
 
+    // 이미 발송된 작업을 포함해 저장된 본문만 변경하고 발송 이력과 lease는 보존한다.
+    public int redactRecruitmentBodies(Collection<String> targetIds, String replacement) {
+        return jdbc.sql("""
+                UPDATE push_jobs j
+                SET payload = jsonb_set(j.payload, '{body}', to_jsonb(CAST(:replacement AS text)))
+                FROM notifications n
+                WHERE j.notification_id = n.id AND j.category = 'RECRUITMENT'
+                  AND n.category = 'RECRUITMENT' AND n.target_type = 'RECRUITMENT'
+                  AND n.target_id IN (:targetIds) AND j.payload ->> 'body' IS DISTINCT FROM :replacement
+                """).param("targetIds", targetIds).param("replacement", replacement).update();
+    }
+
     public void enqueueDevices(NotificationEvent event, Collection<Long> recipients, List<Long> inboxIds) {
         boolean chat = event.category() == NotificationCategory.CHAT;
         String inboxId = chat ? "NULL" : "n.id";
@@ -144,11 +156,11 @@ public class PushJobRepository {
                         row.getString("payload"), row.getInt("attempt_count"), row.getBoolean("expired"))).list();
     }
 
-    public Map<Long, String> eligibleDevices(Collection<Long> ids, UUID lease) {
+    public Map<Long, EligibleDevice> eligibleDevices(Collection<Long> ids, UUID lease) {
         // 발송 직전에 세션, 푸시 설정 및 채팅방 멤버십을 다시 확인한다.
         // 모집 리마인드는 등록 이후 일정·공개 상태·참여 상태가 바뀌었는지도 확인한다.
         return jdbc.sql("""
-                SELECT j.id, d.fcm_token FROM push_jobs j
+                SELECT j.id, d.fcm_token, j.payload::text AS payload FROM push_jobs j
                 JOIN push_devices d ON d.installation_id = j.installation_id AND d.login_session_id = j.login_session_id
                 JOIN login_sessions s ON s.id = j.login_session_id AND s.user_id = j.recipient_id
                 JOIN users u ON u.id = s.user_id
@@ -172,7 +184,8 @@ public class PushJobRepository {
                         AND m.room_id::text = j.payload #>> '{data,targetId}'
                   ))
                 """.formatted(ALLOWS_PUSH.formatted("j.category"))).param("ids", ids).param("lease", lease)
-                .query((row, index) -> Map.entry(row.getLong("id"), row.getString("fcm_token"))).list()
+                .query((row, index) -> Map.entry(row.getLong("id"),
+                        new EligibleDevice(row.getString("fcm_token"), row.getString("payload")))).list()
                 .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
@@ -204,4 +217,5 @@ public class PushJobRepository {
     }
 
     public record ClaimedJob(long id, String topic, String payload, int attempts, boolean expired) {}
+    public record EligibleDevice(String token, String payload) {}
 }

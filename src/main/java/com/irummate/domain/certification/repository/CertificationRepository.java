@@ -66,6 +66,13 @@ public interface CertificationRepository extends JpaRepository<Certification, Lo
 
     void deleteAllByUser_Id(Long userId);
 
+    @Query("select c from Certification c where c.imageKey is not null and coalesce(c.reviewedAt, c.createdAt) <= :cutoff order by c.id asc")
+    List<Certification> findExpiredImageCandidates(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Certification c set c.imageKey = null, c.imageDeletedAt = :deletedAt, c.version = c.version + 1 where c.id = :id and c.imageKey = :expectedImageKey")
+    int clearImageKeyIfMatches(@Param("id") Long id, @Param("expectedImageKey") String expectedImageKey, @Param("deletedAt") LocalDateTime deletedAt);
+
 
 
     // 지난 학기의 대기·승인 기록만 일괄 만료

@@ -103,6 +103,15 @@ dependencies {
 	implementation 'com.github.ben-manes.caffeine:caffeine'
 }
 
+// Docker 빌드에서 소스 변경과 별개로 운영 의존성 캐시 레이어를 재사용한다.
+tasks.register('resolveProductionDependencies') {
+    doLast {
+        configurations.compileClasspath.resolve()
+        configurations.runtimeClasspath.resolve()
+        configurations.annotationProcessor.resolve()
+    }
+}
+
 tasks.named('test') {
 	useJUnitPlatform()
 }

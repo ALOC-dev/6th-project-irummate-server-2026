@@ -5,6 +5,7 @@ import com.irummate.domain.chat.dto.ChatRoomUnreadCountDto;
 import com.irummate.domain.chat.entity.ChatMessage;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -14,6 +15,10 @@ import java.util.UUID;
 
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
     Optional<ChatMessage> findByRoom_IdAndSender_IdAndClientMessageId(Long roomId, Long senderId, UUID clientMessageId);
+
+    @Modifying
+    @Query("UPDATE ChatMessage message SET message.message = :replacement WHERE message.sender.id = :senderId")
+    void redactBySenderId(@Param("senderId") Long senderId, @Param("replacement") String replacement);
 
     long countByCreatedAtGreaterThanEqual(java.time.LocalDateTime createdAt);
 

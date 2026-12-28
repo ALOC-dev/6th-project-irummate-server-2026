@@ -261,7 +261,10 @@ public class ChatService {
     public SendResult sendMessage(Long roomId, Long senderId, String message, UUID clientMessageId) {
         validateSendRequest(roomId, senderId, message);
         contentModerationService.validateClean(message);
-        Users sender = requireActiveUser(senderId);
+        // Withdrawal takes this same lock before changing the account or redacting its messages.
+        Users sender = usersRepository.findByIdForUpdate(senderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        validateActiveUser(sender);
         // Serialize inserts in the same room so a later ID cannot become visible before an earlier one.
         ChatRoom chatRoom = chatRoomRepository.findByIdForUpdate(roomId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
@@ -381,9 +384,13 @@ public class ChatService {
 
     private Users requireActiveUser(Long userId) {
         Users user = getUser(userId);
+        validateActiveUser(user);
+        return user;
+    }
+
+    private void validateActiveUser(Users user) {
         if (user.getStatus() != UserStatus.ACTIVE || user.getRole() != UserRole.USER) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        return user;
     }
 }

@@ -249,6 +249,7 @@ public class RecruitmentParticipationService {
                         if (recruitment.getHiddenReason() == RecruitmentHiddenReason.AUTHOR_WITHDRAWN) {
                             masked.title(recruitment.getTitle())
                                     .authorNickname("탈퇴한 사용자")
+                                    .authorWithdrawn(true)
                                     .status(recruitment.getStatus())
                                     .hiddenReason(recruitment.getHiddenReason());
                         } else if (recruitment.getHiddenReason() == RecruitmentHiddenReason.AUTHOR_BANNED) {

@@ -6,10 +6,12 @@ WORKDIR /workspace
 COPY --chmod=0755 gradlew ./
 COPY gradle/wrapper/ gradle/wrapper/
 COPY build.gradle settings.gradle ./
-COPY src/main/ src/main/
 
-RUN --mount=type=cache,id=irummate-gradle,target=/root/.gradle,sharing=locked \
-    ./gradlew --no-daemon --build-cache bootJar
+# Gradle 의존성을 이미지 중간 레이어에 저장해 GitHub Actions 캐시로 재사용한다.
+RUN ./gradlew --no-daemon resolveProductionDependencies
+
+COPY src/main/ src/main/
+RUN ./gradlew --no-daemon --build-cache bootJar
 
 # 의존성과 애플리케이션을 분리해 코드 변경 시에도 라이브러리 레이어를 재사용한다.
 RUN mv build/libs/*.jar app.jar && \

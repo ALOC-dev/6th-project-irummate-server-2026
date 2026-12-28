@@ -7,6 +7,8 @@ import com.irummate.domain.chat.dto.ChatReadEventDto;
 import com.irummate.domain.chat.dto.ChatSendAckDto;
 import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
+import com.irummate.domain.user.entity.Users;
+import com.irummate.domain.user.repository.UsersRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
@@ -29,10 +31,15 @@ public class ChatDelivery {
     private final LoginSessionRepository loginSessions;
     private final ChatSocketSessions sockets;
     private final ChatMessageRepository messages;
+    private final UsersRepository users;
     private final SimpMessagingTemplate messaging;
 
     @Transactional
     public void publishMessage(Long senderId, ChatMessageEventDto message) {
+        // The in-memory event was built before commit and can still carry the original body.
+        if (users.findByIdForUpdate(senderId).map(Users::isWithdrawn).orElse(true)) {
+            return;
+        }
         Long roomId = message.getRoomId();
         List<ChatSocketSessions.Socket> recipients = lockRoomAndFindRecipients(roomId);
         for (var socket : recipients) {
