@@ -84,7 +84,7 @@ class RecruitmentAccountCleanupServiceTest {
         service.withdraw(1L);
 
         assertThat(hosted.getHiddenReason()).isEqualTo(RecruitmentHiddenReason.AUTHOR_WITHDRAWN);
-        assertThat(hosted.getCancelReason()).isEqualTo("기존 취소 사유");
+        assertThat(hosted.getCancelReason()).isEqualTo("탈퇴한 사용자가 취소한 활동입니다.");
         assertThat(hosted.getCanceledAt()).isEqualTo(now.minusMinutes(10));
         assertContentRemoved(hosted);
         verify(chatRooms).closeIfPresent(11L);

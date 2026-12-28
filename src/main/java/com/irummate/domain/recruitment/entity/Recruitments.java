@@ -11,6 +11,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.UUID;
 
 @Entity
@@ -35,6 +36,7 @@ public class Recruitments {
     public static final int MAX_TOTAL_PARTICIPANTS = 50;
     public static final int MAX_ADDITIONAL_PARTICIPANTS = MAX_TOTAL_PARTICIPANTS - 1;
     public static final String WITHDRAWN_TITLE = "삭제된 모집글입니다.";
+    private static final String WITHDRAWN_CANCEL_REASON = "탈퇴한 사용자가 취소한 활동입니다.";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -417,6 +419,12 @@ public class Recruitments {
     // 탈퇴한 작성자의 콘텐츠만 제거하고 모집 상태와 참여 이력은 유지한다.
     public void removeAuthorContent() {
         this.title = WITHDRAWN_TITLE;
+        // 사용자 입력 취소 사유만 정리하고 시스템 취소 사유와 이력은 유지한다.
+        if (this.cancelReason != null && !this.cancelReason.isBlank()
+                && Arrays.stream(RecruitmentCancelReason.values())
+                .noneMatch(reason -> reason.name().equals(this.cancelReason))) {
+            this.cancelReason = WITHDRAWN_CANCEL_REASON;
+        }
         this.place = null;
         this.priceType = null;
         this.amount = null;
