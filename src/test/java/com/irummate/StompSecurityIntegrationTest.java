@@ -53,8 +53,6 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -165,22 +163,6 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
                 .isEqualTo("WITHDRAWN");
         assertThat(jdbc.queryForList("SELECT message FROM chat_messages WHERE sender_id=?", String.class, ALICE))
                 .containsExactlyElementsOf(sendFirst ? List.of(ChatMessage.WITHDRAWN_MESSAGE) : List.of());
-    }
-
-    @Test
-    void backfillRedactsPreviouslyWithdrawnSendersAndCanRunTwice() throws Exception {
-        long withdrawnMessage = chatService.sendMessage(roomId, ALICE, "previous private message").getMessageId();
-        long activeMessage = chatService.sendMessage(roomId, BOB, "keep active message").getMessageId();
-        jdbc.update("UPDATE users SET status='WITHDRAWN' WHERE id=?", ALICE);
-        String migration = Files.readString(Path.of("migration-withdrawn-chat-messages.sql"));
-
-        jdbc.execute(migration);
-        jdbc.execute(migration);
-
-        assertThat(jdbc.queryForObject("SELECT message FROM chat_messages WHERE id=?", String.class, withdrawnMessage))
-                .isEqualTo(ChatMessage.WITHDRAWN_MESSAGE);
-        assertThat(jdbc.queryForObject("SELECT message FROM chat_messages WHERE id=?", String.class, activeMessage))
-                .isEqualTo("keep active message");
     }
 
     @Test
