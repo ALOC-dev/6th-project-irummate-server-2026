@@ -82,7 +82,7 @@ public class CertificationPresignService {
 
         String dirName = "certifications/" + semester + "/" + userId;
 
-        PresignedUrlResponse presignedUrlResponse = s3Utils.createUploadUrl(requestDto.getFileName(), requestDto.getContentType(), dirName);
+        PresignedUrlResponse presignedUrlResponse = s3Utils.createUploadUrl(requestDto.getFileName(), requestDto.getContentType(), dirName, requestDto.getFileSize());
 
         return CertificationPresignResponseDto.builder()
                 .uploadUrl(presignedUrlResponse.presignedUrl())
