@@ -15,6 +15,7 @@ import com.irummate.domain.recruitment.repository.RecruitmentBookmarksRepository
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.util.HashIdsUtils;
+import com.irummate.global.moderation.ContentModerationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -46,7 +47,7 @@ class RecruitmentParticipationResponseTest {
     private final HashIdsUtils hashIdsUtils = new HashIdsUtils("test-salt", "8");
     private final RecruitmentService service = new RecruitmentService(recruitments, participants, users, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), hashIdsUtils);
     private final RecruitmentParticipationService participationService =
-            new RecruitmentParticipationService(recruitments, participants, users, hashIdsUtils, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService);
+            new RecruitmentParticipationService(recruitments, participants, users, hashIdsUtils, bookmarks, Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService, new ContentModerationService());
     private final Users viewer = user(2L);
 
     @ParameterizedTest

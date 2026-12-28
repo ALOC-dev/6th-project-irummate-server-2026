@@ -404,6 +404,7 @@ public class RecruitmentService {
         LocalDateTime now = LocalDateTime.now(clock);
 
         // 취소
+        contentModerationService.validateClean(request.getCancelReason());
         recruitment.cancel(request.getCancelReason(), now);
         recruitmentChatRooms.close(recruitment.getId());
 

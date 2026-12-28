@@ -11,6 +11,7 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.moderation.ContentModerationService;
 import com.irummate.global.util.HashIdsUtils;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
@@ -38,7 +39,7 @@ class RecruitmentJoinValidationTest {
     private final UsersRepository users = mock(UsersRepository.class);
     private final EntityManager entityManager = mock(EntityManager.class);
     private final RecruitmentParticipationService service =
-            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService);
+            new RecruitmentParticipationService(recruitments, participants, users, mock(HashIdsUtils.class), mock(RecruitmentBookmarksRepository.class), Clock.system(ZoneId.of("Asia/Seoul")), mock(RecruitmentChatRoomService.class), mock(RecruitmentNotificationService.class), userBlockService, new ContentModerationService());
     private final LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
     private final Users viewer = user(2L);
 
