@@ -21,6 +21,8 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ChatMessage {
 
+    public static final String WITHDRAWN_MESSAGE = "탈퇴한 사용자의 메시지입니다.";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

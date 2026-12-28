@@ -26,6 +26,8 @@ import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.chat.entity.ChatMessage;
+import com.irummate.domain.chat.repository.ChatMessageRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.notification.repository.PushDeviceRepository;
 import com.irummate.domain.notification.repository.NotificationRepository;
@@ -64,8 +66,8 @@ import java.util.Objects;
 @Slf4j
 public class UserDetailsService {
 
-    public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
-        this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
+    public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, ChatMessageRepository chatMessageRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
+        this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, chatMessageRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
     }
 
 
@@ -79,6 +81,7 @@ public class UserDetailsService {
     private final UserPreferencesRepository userPreferencesRepository;
     private final MatchRepository matchRepository;
     private final ChatRoomRepository chatRoomRepository;
+    private final ChatMessageRepository chatMessageRepository;
     private final RecruitmentAccountCleanupService recruitmentAccountCleanup;
     private final S3Utils s3Utils;
     private final KakaoProperties kakaoProperties;
@@ -247,6 +250,7 @@ public class UserDetailsService {
         matches.forEach(match -> match.closeForWithdrawal(userPk, now));
         chatRoomRepository.findMatchRoomsByParticipantId(userPk).forEach(room -> room.close());
         matchRepository.flush();
+        chatMessageRepository.redactBySenderId(userPk, ChatMessage.WITHDRAWN_MESSAGE);
 
         if (userPreferencesRepository.existsById(userPk)) {
             userPreferencesRepository.deleteById(userPk);

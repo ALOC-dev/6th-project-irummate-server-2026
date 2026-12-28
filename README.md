@@ -329,6 +329,8 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | PATCH | `/details` | 상세 정보 수정 |
 | DELETE | `/me` | 회원 탈퇴 |
 
+회원이 탈퇴하면 작성한 채팅 메시지 본문을 `탈퇴한 사용자의 메시지입니다.`로 바꿉니다. 채팅방 이력과 다른 회원의 메시지는 유지합니다. 모든 서버 인스턴스에 배포한 뒤 기존 DB에 `migration-withdrawn-chat-messages.sql`을 적용해 이전 탈퇴 회원의 메시지도 정리합니다.
+
 ### 기숙사 인증 `/api/certifications`
 
 | 메서드 | 경로 | 설명 |

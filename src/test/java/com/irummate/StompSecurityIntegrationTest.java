@@ -1,6 +1,8 @@
 package com.irummate;
 
 import com.irummate.domain.block.service.UserBlockService;
+import com.irummate.domain.chat.dto.ChatMessageResponseDto;
+import com.irummate.domain.chat.entity.ChatMessage;
 import com.irummate.domain.chat.entity.ChatRoomStatus;
 import com.irummate.domain.chat.entity.ChatRoomType;
 import com.irummate.domain.chat.controller.ChatWebSocketController;
@@ -15,6 +17,7 @@ import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.service.RecruitmentNotificationService;
 import com.irummate.domain.recruitment.service.RecruitmentParticipationService;
 import com.irummate.domain.recruitment.service.RecruitmentService;
+import com.irummate.domain.user.service.UserDetailsService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.WebSocketPrincipal;
@@ -50,6 +53,8 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -57,6 +62,8 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutionException;
@@ -80,9 +87,101 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @Autowired NotificationService notifications;
     @Autowired TransactionTemplate transactions;
     @Autowired UserBlockService userBlocks;
+    @Autowired UserDetailsService userDetails;
+    @Autowired ChatDelivery chatDelivery;
     @MockitoBean RecruitmentNotificationService recruitmentNotifications;
     private final List<WebSocketStompClient> clients = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
+
+    @Test
+    void withdrawalRedactsStoredHistoryAndPreviewsInBothRoomTypes() throws Exception {
+        // There is no external credential for this test user, so withdrawal makes no provider call.
+        jdbc.update("UPDATE users SET provider='APPLE' WHERE id=?", ALICE);
+        var recruitmentId = recruitmentService.createRecruitment(BOB, RecruitmentCreateRequestDto.builder()
+                .category(RecruitmentCategory.MEAL).title("Withdrawal chat").maxParticipants(3)
+                .activityAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1)).build()).getRecruitmentId();
+        recruitmentParticipation.joinRecruitment(ALICE, recruitmentId);
+        long groupRoom = chatService.getChatRooms(BOB).getRooms().stream()
+                .filter(room -> room.getType() == ChatRoomType.RECRUITMENT).findFirst().orElseThrow().getRoomId();
+        for (long id : List.of(roomId, groupRoom)) {
+            chatService.sendMessage(id, BOB, "keep this message");
+        }
+        var direct = chatService.sendMessage(roomId, ALICE, "private detail in direct chat");
+        var group = chatService.sendMessage(groupRoom, ALICE, "private detail in group chat");
+        var previewTimes = chatService.getChatRooms(BOB).getRooms().stream().collect(
+                java.util.stream.Collectors.toMap(room -> room.getRoomId(), room -> room.getLastMessageTime()));
+        var bob = connect(access(BOB, bobSession));
+        var events = subscribe(bob, BOB, "/user/queue/chat-events");
+
+        userDetails.withdraw(ALICE);
+
+        assertThat(jdbc.queryForList("SELECT message FROM chat_messages WHERE sender_id=? ORDER BY id",
+                String.class, ALICE)).containsExactly(ChatMessage.WITHDRAWN_MESSAGE, ChatMessage.WITHDRAWN_MESSAGE);
+        for (var event : List.of(direct, group)) {
+            assertThat(chatService.getMessages(event.getRoomId(), BOB, null, 10).getMessages())
+                    .extracting(ChatMessageResponseDto::getMessage)
+                    .containsExactlyInAnyOrder("keep this message", ChatMessage.WITHDRAWN_MESSAGE);
+            assertThat(chatService.getChatRooms(BOB).getRooms()).anySatisfy(room -> {
+                assertThat(room.getRoomId()).isEqualTo(event.getRoomId());
+                assertThat(room.getLastMessage()).isEqualTo(ChatMessage.WITHDRAWN_MESSAGE);
+                assertThat(room.getLastMessageTime()).isEqualTo(previewTimes.get(event.getRoomId()));
+            });
+        }
+        chatDelivery.publishMessage(ALICE, direct);
+        chatDelivery.publishMessage(ALICE, group);
+        assertThat(events.poll(250, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void withdrawalAndSendFollowTheSameUserLock(boolean sendFirst) throws Exception {
+        jdbc.update("UPDATE users SET provider='APPLE' WHERE id=?", ALICE);
+        Runnable send = () -> chatService.sendMessage(roomId, ALICE, "racing private message", UUID.randomUUID());
+        Runnable withdraw = () -> userDetails.withdraw(ALICE);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var second = transactions.execute(status -> {
+                int firstPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                (sendFirst ? send : withdraw).run();
+                var secondPid = new CompletableFuture<Integer>();
+                var task = executor.submit(() -> transactions.executeWithoutResult(otherStatus -> {
+                    secondPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    (sendFirst ? withdraw : send).run();
+                }));
+                int pid = secondPid.orTimeout(5, TimeUnit.SECONDS).join();
+                await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+                        "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, firstPid, pid));
+                return task;
+            });
+            if (sendFirst) {
+                second.get(5, TimeUnit.SECONDS);
+            } else {
+                assertThatThrownBy(() -> second.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .cause().isInstanceOfSatisfying(BusinessException.class, failure ->
+                                assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM users WHERE id=?", String.class, ALICE))
+                .isEqualTo("WITHDRAWN");
+        assertThat(jdbc.queryForList("SELECT message FROM chat_messages WHERE sender_id=?", String.class, ALICE))
+                .containsExactlyElementsOf(sendFirst ? List.of(ChatMessage.WITHDRAWN_MESSAGE) : List.of());
+    }
+
+    @Test
+    void backfillRedactsPreviouslyWithdrawnSendersAndCanRunTwice() throws Exception {
+        long withdrawnMessage = chatService.sendMessage(roomId, ALICE, "previous private message").getMessageId();
+        long activeMessage = chatService.sendMessage(roomId, BOB, "keep active message").getMessageId();
+        jdbc.update("UPDATE users SET status='WITHDRAWN' WHERE id=?", ALICE);
+        String migration = Files.readString(Path.of("migration-withdrawn-chat-messages.sql"));
+
+        jdbc.execute(migration);
+        jdbc.execute(migration);
+
+        assertThat(jdbc.queryForObject("SELECT message FROM chat_messages WHERE id=?", String.class, withdrawnMessage))
+                .isEqualTo(ChatMessage.WITHDRAWN_MESSAGE);
+        assertThat(jdbc.queryForObject("SELECT message FROM chat_messages WHERE id=?", String.class, activeMessage))
+                .isEqualTo("keep active message");
+    }
 
     @Test
     void chatPushUsesCurrentMembersAndRollsBackWithMessage() {
