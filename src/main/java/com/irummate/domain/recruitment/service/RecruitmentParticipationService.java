@@ -12,6 +12,7 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.moderation.ContentModerationService;
 import com.irummate.global.util.HashIdsUtils;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -42,6 +43,7 @@ public class RecruitmentParticipationService {
     private final RecruitmentChatRoomService recruitmentChatRooms;
     private final RecruitmentNotificationService recruitmentNotifications;
     private final UserBlockService userBlockService;
+    private final ContentModerationService contentModerationService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -331,6 +333,7 @@ public class RecruitmentParticipationService {
 
 
         // 사용자 참여 취소
+        contentModerationService.validateClean(request.getRemovalReason());
         participant.remove(request.getRemovalReason(), now);
         recruitmentChatRooms.leave(recruitment.getId(), targetUserId, now);
 
