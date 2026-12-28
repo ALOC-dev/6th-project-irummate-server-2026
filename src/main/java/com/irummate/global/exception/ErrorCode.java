@@ -34,6 +34,7 @@ public enum ErrorCode {
 
     // ── 403 ──
     FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
+    NICKNAME_REQUIRED(HttpStatus.FORBIDDEN, "닉네임을 설정한 후 이용할 수 있습니다."),
     TERMS_CONSENT_REQUIRED(HttpStatus.FORBIDDEN, "서비스 이용약관 동의가 필요합니다."),
     CONSENT_REQUIRES_SUPPORT(HttpStatus.FORBIDDEN, "철회 처리된 필수 동의는 운영팀에 문의해 주세요."),
     GENDER_CHANGE_NOT_ALLOWED(HttpStatus.CONFLICT, "인증 대기 또는 승인 상태에서는 성별을 변경할 수 없습니다."),

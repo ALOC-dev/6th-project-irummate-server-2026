@@ -7,6 +7,7 @@ import com.irummate.domain.certification.dto.CertificationResponseDto;
 import com.irummate.domain.certification.dto.CertificationStatusResponseDto;
 import com.irummate.domain.certification.service.CertificationPresignService;
 import com.irummate.domain.certification.service.CertificationService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class CertificationController {
         );
     }
 
+    @RequiresOnboarding(allowMissingNickname = true)
     @PostMapping("/presigned-url")
     public ResponseEntity<GlobalApiResponse<CertificationPresignResponseDto>> createUploadUrl(
             @AuthenticationPrincipal Long userId,
@@ -59,6 +61,7 @@ public class CertificationController {
         );
     }
 
+    @RequiresOnboarding(allowMissingNickname = true)
     @PostMapping
     public ResponseEntity<GlobalApiResponse<CertificationResponseDto>> createCertification(
             @AuthenticationPrincipal Long userId,

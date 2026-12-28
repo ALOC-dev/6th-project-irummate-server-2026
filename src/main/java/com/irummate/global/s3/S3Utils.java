@@ -29,7 +29,7 @@ import java.util.Set;
 public class S3Utils {
 
     private static final Duration PRESIGNED_URL_DURATION = Duration.ofMinutes(5);
-    private static final long MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+    public static final long MAX_IMAGE_SIZE_BYTES = 5L * 1024 * 1024;
 
     @Value("${cloud.aws.s3.bucket}")
     private String bucket;
@@ -63,7 +63,14 @@ public class S3Utils {
     /**
      * 업로드용 Presigned URL 발급
      */
-    public PresignedUrlResponse createUploadUrl(String fileName, String contentType, String dirName) {
+    public PresignedUrlResponse createUploadUrl(String fileName, String contentType, String dirName, Long fileSize) {
+
+        if (fileSize == null || fileSize <= 0) {
+            throw new BusinessException(ErrorCode.INVALID_IMAGE_FORMAT);
+        }
+        if (fileSize > MAX_IMAGE_SIZE_BYTES) {
+            throw new BusinessException(ErrorCode.IMAGE_SIZE_EXCEEDED);
+        }
 
         String extension = validateAndExtractExtension(fileName, contentType);
 
@@ -73,6 +80,7 @@ public class S3Utils {
                 .bucket(bucket)
                 .key(key)
                 .contentType(contentType)
+                .contentLength(fileSize)
                 .ifNoneMatch("*")
                 .build();
 

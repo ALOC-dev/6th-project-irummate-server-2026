@@ -1,5 +1,6 @@
 package com.irummate.domain.chatbot.service;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.chatbot.controller.FaqChatController;
 import com.irummate.domain.chatbot.repository.DormitoryFaqRepository;
 import com.irummate.domain.chatbot.repository.FaqSearchResult;
@@ -194,7 +195,7 @@ class FaqChatControllerTest {
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(users.findById(userId)).thenReturn(Optional.of(user));
         String token = tokens.createAccessToken(hashIds.encode(userId), role.name(), "faq-test-session");
-        when(accessTokens.authenticate(token)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(userId, role, UUID.randomUUID(), Instant.now().plusSeconds(60)));
+        when(accessTokens.authenticate(token)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(userId, role, UUID.randomUUID(), Instant.now().plusSeconds(60), OnboardingStage.COMPLETE));
         return "Bearer " + token;
     }
 

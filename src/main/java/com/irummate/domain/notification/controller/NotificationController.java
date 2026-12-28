@@ -4,6 +4,7 @@ import com.irummate.domain.notification.dto.NotificationResponses;
 import com.irummate.domain.notification.dto.PushPreferences;
 import com.irummate.domain.notification.entity.NotificationCategory;
 import com.irummate.domain.notification.service.NotificationService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/notifications")
 @RequiredArgsConstructor
 public class NotificationController {

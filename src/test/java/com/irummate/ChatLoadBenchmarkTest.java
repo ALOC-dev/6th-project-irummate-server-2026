@@ -76,7 +76,7 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
                          int seconds, int repeats) throws Exception {
         var reportDirectory = Path.of("build", "chat-load", label);
         Files.createDirectories(reportDirectory);
-        jdbc.execute("TRUNCATE users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE users, privacy_consents, privacy_consent_history RESTART IDENTITY CASCADE");
         Path fixture = output.resolve("fixture.json");
         Files.writeString(fixture, json.writeValueAsString(Map.of("port", port, "users", fixture(users, roomSize))));
         var name = scenario + "-" + rate;
@@ -125,9 +125,10 @@ class ChatLoadBenchmarkTest extends SecurityIntegrationSupport {
         var sessions = new ArrayList<UUID>(count);
         for (int id = 1; id <= count; id++) {
             jdbc.update("""
-                    INSERT INTO users(id, oauth_id, nickname, role, status, created_at, updated_at)
-                    VALUES (?, ?, ?, 'USER', 'ACTIVE', now(), now())
+                    INSERT INTO users(id, oauth_id, nickname, role, status, created_at, updated_at, provider)
+                    VALUES (?, ?, ?, 'USER', 'ACTIVE', now(), now(), 'KAKAO')
                     """, id, "load-" + id, "load-" + id);
+            completeOnboarding(id);
             var session = UUID.randomUUID();
             jdbc.update("""
                     INSERT INTO login_sessions(id, user_id, refresh_token_hash, expires_at, created_at)

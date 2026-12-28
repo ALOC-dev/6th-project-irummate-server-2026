@@ -2,6 +2,7 @@ package com.irummate.domain.calendar.controller;
 
 import com.irummate.domain.calendar.dto.CalendarEventDto.Item;
 import com.irummate.domain.calendar.service.CalendarEventService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/dormitory-schedules")
 @RequiredArgsConstructor
 public class CalendarController {

@@ -1,5 +1,6 @@
 package com.irummate.domain.chat.service;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatNotificationEventDto;
@@ -77,8 +78,9 @@ public class ChatDelivery {
         if (candidates.isEmpty()) return List.of();
         List<UUID> loginIds = candidates.stream().map(socket -> socket.principal().getSessionId()).distinct().toList();
         var authorized = loginSessions.findActiveChatSessions(roomId, loginIds, LocalDateTime.now(ZoneId.of("Asia/Seoul")))
-                .stream().collect(Collectors.toMap(LoginSessionRepository.ChatSession::sessionId,
-                        LoginSessionRepository.ChatSession::userId));
+                .stream().filter(session -> session.onboardingStage() == OnboardingStage.COMPLETE)
+                .collect(Collectors.toMap(LoginSessionRepository.ChatSession::getSessionId,
+                        LoginSessionRepository.ChatSession::getUserId));
         return candidates.stream().filter(socket -> socket.principal().getUserId()
                 .equals(authorized.get(socket.principal().getSessionId()))).toList();
     }

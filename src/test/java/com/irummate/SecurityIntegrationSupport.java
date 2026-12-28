@@ -33,6 +33,8 @@ import java.util.Date;
 import java.util.HexFormat;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 @Import(IrummateApplicationTests.PostgresConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.import=", "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -72,7 +74,7 @@ abstract class SecurityIntegrationSupport {
     @BeforeEach
     void createSecurityFixtures() throws Exception {
         // This context uses its own disposable Testcontainers database, never a local .env database.
-        jdbc.execute("TRUNCATE users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE users, privacy_consents, privacy_consent_history RESTART IDENTITY CASCADE");
         for (long id : new long[]{ALICE, BOB, OUTSIDER}) {
             jdbc.update("""
                     INSERT INTO users(id, provider, oauth_id, nickname, role, status, created_at, updated_at)
@@ -88,6 +90,23 @@ abstract class SecurityIntegrationSupport {
                 VALUES (?, ?, 'HEART', 'HEART', 90, now()) RETURNING match_request_id
                 """, Long.class, ALICE, BOB);
         roomId = chatService.createChatRoomIfNotExists(matchId).getId();
+    }
+
+    // 가입 과정 자체를 시험할 때는 호출하지 않는다.
+    void completeOnboarding(long userId) {
+        jdbc.update("""
+                INSERT INTO privacy_consents(user_id, profile_collection_status, profile_collection_document_version,
+                                             terms_of_service_status, terms_of_service_document_version, ai_cert_training_status)
+                VALUES (?, 'AGREED', '1.0', 'AGREED', '1.0', 'NOT_DECIDED')
+                """, userId);
+        addDetails(userId);
+    }
+
+    void addDetails(long userId) {
+        jdbc.update("""
+                INSERT INTO user_details(user_id, real_name, student_id, age, gender, department, phone_number)
+                VALUES (?, 'Test', ?, 21, 'FEMALE', 'Test', '010-1111-2222')
+                """, userId, Long.toString(userId));
     }
 
     private UUID session(long userId, String refreshToken) throws Exception {
@@ -118,5 +137,23 @@ abstract class SecurityIntegrationSupport {
         if (token != null) request.header("Authorization", "Bearer " + token);
         if (cookie != null) request.header("Cookie", cookie);
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    void assertCode(int status, String code, HttpResponse<String> response) throws Exception {
+        assertEquals(status, response.statusCode(), response.body());
+        assertEquals(code, json.readTree(response.body()).path("code").asText());
+    }
+
+    HttpResponse<String> jsonRequest(String method, String path, String token, String body) throws Exception {
+        return http.send(buildRequest(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    HttpRequest buildRequest(String method, String path, String token, String body) {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .timeout(Duration.ofSeconds(15));
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        if (body == null) return request.method(method, HttpRequest.BodyPublishers.noBody()).build();
+        return request.header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(body)).build();
     }
 }
