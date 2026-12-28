@@ -52,7 +52,7 @@ public class AppleTokenVerifier {
             String email = jwt.getClaimAsString("email");
             return new AppleClaims(subject, email);
         } catch (JwtException e) {
-            log.warn("Apple identityToken 검증 실패: {}", e.getMessage());
+            log.warn("Apple identityToken 검증 실패: {}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "유효하지 않은 Apple identityToken입니다.");
         }
     }

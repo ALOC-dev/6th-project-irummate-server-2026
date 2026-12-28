@@ -19,7 +19,7 @@ public class AppleRevocationScheduler {
     public void retryPendingRevocations() {
         for (Long userId : appleCredentialRepository.findPendingIds(PageRequest.of(0, 20))) {
             try { appleCredentialService.revokePending(userId); }
-            catch (Exception e) { log.warn("Failed to retry Apple token revocation. userId={}", userId, e); }
+            catch (Exception e) { log.warn("Failed to retry Apple token revocation. userId={}, type={}", userId, e.getClass().getSimpleName()); }
         }
     }
 }
