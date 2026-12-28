@@ -115,8 +115,8 @@ class RecruitmentLifecycleBatchTest {
         jdbc.update("DELETE FROM recruitments");
         jdbc.update("DELETE FROM users");
         authorId = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('batch-test', 'batch-test', 'USER', 'ACTIVE', ?, ?)
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'batch-test', 'batch-test', 'USER', 'ACTIVE', ?, ?)
                 RETURNING id
                 """, Long.class, OLD, OLD);
     }
@@ -127,8 +127,8 @@ class RecruitmentLifecycleBatchTest {
         long future = insertRecruitmentRoom("OPEN", NOW.plusSeconds(1));
         long cancelled = insertRecruitmentRoom("CLOSED", NOW.plusHours(1));
         long otherUser = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('batch-match', 'batch-match', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'batch-match', 'batch-match', 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, OLD, OLD);
         long match = jdbc.queryForObject("""
                 WITH matching AS (
@@ -302,8 +302,8 @@ class RecruitmentLifecycleBatchTest {
     @Test
     void listProjectionPreservesViewerParticipationAndAuthorRelationship() {
         Long otherAuthor = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('other-author', 'other-author', 'USER', 'ACTIVE', ?, ?)
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'other-author', 'other-author', 'USER', 'ACTIVE', ?, ?)
                 RETURNING id
                 """, Long.class, OLD, OLD);
         Long mine = insertTarget(false, NOW.minusHours(1));

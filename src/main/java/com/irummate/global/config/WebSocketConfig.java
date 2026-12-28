@@ -1,5 +1,6 @@
 package com.irummate.global.config;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.chat.service.ChatSocketSessions;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.global.security.AccessTokenAuthenticationService;
@@ -101,7 +102,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
                     try {
                         var access = authenticationService.authenticate(token);
-                        requireUserRole(access.role());
+                        requireChatAccess(access);
                         accessor.setUser(new WebSocketPrincipal(access.userId(), access.sessionId(), access.expiresAt()));
                     } catch (BusinessException e) {
                         throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
@@ -134,7 +135,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
         try {
             var access = authenticationService.validateSession(user.getUserId(), user.getSessionId(), user.getExpiresAt());
-            requireUserRole(access.role());
+            requireChatAccess(access);
         } catch (BusinessException e) {
             throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
         }
@@ -150,8 +151,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         throw new BusinessException(ErrorCode.INVALID_WEBSOCKET_DESTINATION);
     }
 
-    private void requireUserRole(UserRole role) {
-        if (role != UserRole.USER) {
+    // STOMP 핸들러는 HTTP SecurityContext를 사용하지 않으므로 CONNECT/SUBSCRIBE/SEND에서 재검사한다.
+    private void requireChatAccess(AccessTokenAuthenticationService.AuthenticatedAccessToken access) {
+        if (access.role() != UserRole.USER || access.onboardingStage() != OnboardingStage.COMPLETE) {
             throw new BusinessException(ErrorCode.WEBSOCKET_UNAUTHORIZED);
         }
     }

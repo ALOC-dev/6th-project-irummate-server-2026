@@ -1,5 +1,6 @@
 package com.irummate.block;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.block.controller.UserBlockController;
 import com.irummate.domain.block.dto.BlockedUserResponseDto;
 import com.irummate.domain.block.dto.UserBlocksResponseDto;
@@ -53,7 +54,7 @@ class UserBlockApiTest {
         when(hashIds.decode("me")).thenReturn(1L);
         when(hashIds.decode("target")).thenReturn(2L);
         when(users.findById(1L)).thenReturn(Optional.of(Users.builder().oauthId("test").nickname("me").build()));
-        when(accessTokens.authenticate("token")).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(1L, UserRole.USER, UUID.randomUUID(), Instant.now().plusSeconds(60)));
+        when(accessTokens.authenticate("token")).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(1L, UserRole.USER, UUID.randomUUID(), Instant.now().plusSeconds(60), OnboardingStage.COMPLETE));
     }
 
     @Test void allEndpointsRequireAuthentication() throws Exception {

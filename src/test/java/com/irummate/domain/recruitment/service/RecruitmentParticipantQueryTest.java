@@ -8,6 +8,7 @@ import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
                 "spring.sql.init.mode=never"
         }
 )
+@MockitoBean(types = RecruitmentNotificationService.class)
 class RecruitmentParticipantQueryTest {
     @Autowired
     private RecruitmentParticipantsRepository repository;
@@ -85,8 +87,8 @@ class RecruitmentParticipantQueryTest {
 
     private Long insertUser(String name) {
         return jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, profile_image_url, role, status, created_at, updated_at)
-                VALUES (?, ?, ?, 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, profile_image_url, role, status, created_at, updated_at)
+                VALUES ('KAKAO', ?, ?, ?, 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, name, name, "https://example.com/" + name + ".png", now, now);
     }
 

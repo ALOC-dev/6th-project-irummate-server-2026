@@ -7,6 +7,7 @@ import com.irummate.domain.user.dto.UserProfileResponseDto;
 import com.irummate.domain.user.dto.UserProfileUpdateRequestDto;
 import com.irummate.domain.user.dto.UserProfileUpdateResponseDto;
 import com.irummate.domain.user.service.UserDetailsService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -53,6 +54,7 @@ public class UserDetailsController {
      * 역할: 현재 로그인한 유저의 프로필(닉네임, 프로필이미지)을 수정합니다.
      * @RequestBody: 클라이언트가 보낸 JSON 데이터를 자바 객체(Dto)로 변환해줍니다.
      */
+    @RequiresOnboarding(allowMissingNickname = true)
     @PatchMapping("/me")
     public ResponseEntity<GlobalApiResponse<UserProfileUpdateResponseDto>> updateProfile(
             @AuthenticationPrincipal Long userId,

@@ -1,5 +1,6 @@
 package com.irummate.global;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
@@ -30,7 +31,7 @@ class JwtAuthenticationFilterTest {
     private MockHttpServletRequest request() { var r = new MockHttpServletRequest(); r.addHeader("Authorization", "Bearer token"); return r; }
     @Test void activeTokenAuthenticates() throws Exception {
         var service = mock(AccessTokenAuthenticationService.class);
-        when(service.authenticate("token")).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(7L, UserRole.USER, UUID.randomUUID(), Instant.now().plusSeconds(60)));
+        when(service.authenticate("token")).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(7L, UserRole.USER, UUID.randomUUID(), Instant.now().plusSeconds(60), OnboardingStage.COMPLETE));
         var chain = new MockFilterChain(); filter(service).doFilter(request(), new MockHttpServletResponse(), chain);
         assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal()).isEqualTo(7L);
         assertThat(SecurityContextHolder.getContext().getAuthentication().getAuthorities()).extracting("authority").containsExactly("ROLE_USER");

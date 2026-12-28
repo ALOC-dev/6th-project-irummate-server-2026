@@ -1,5 +1,6 @@
 package com.irummate.global;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.chat.service.ChatSocketSessions;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.global.security.AccessTokenAuthenticationService;
@@ -95,7 +96,7 @@ class WebSocketConfigTest {
     @Test
     void alternativeStompHandshakeAuthenticatesSameAsConnect() {
         when(authenticationService.authenticate("token")).thenReturn(
-                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.USER, SESSION_ID, EXPIRY));
+                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.USER, SESSION_ID, EXPIRY, OnboardingStage.COMPLETE));
         var accessor = StompHeaderAccessor.create(StompCommand.STOMP);
         accessor.setNativeHeader("Authorization", "Bearer token");
         accessor.setLeaveMutable(true);
@@ -138,7 +139,7 @@ class WebSocketConfigTest {
     @Test
     void rejectsConnectForAnAdminAccount() {
         when(authenticationService.authenticate("token")).thenReturn(
-                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.ADMIN, SESSION_ID, EXPIRY));
+                new AccessTokenAuthenticationService.AuthenticatedAccessToken(2L, UserRole.ADMIN, SESSION_ID, EXPIRY, OnboardingStage.COMPLETE));
         var accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
         accessor.setNativeHeader("Authorization", "Bearer token");
         accessor.setLeaveMutable(true);
@@ -190,7 +191,7 @@ class WebSocketConfigTest {
     private void givenActiveUser(Long userId) {
         when(authenticationService.validateSession(userId, SESSION_ID, EXPIRY))
                 .thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(
-                        userId, UserRole.USER, SESSION_ID, EXPIRY));
+                        userId, UserRole.USER, SESSION_ID, EXPIRY, OnboardingStage.COMPLETE));
     }
 
     private static final UUID SESSION_ID = UUID.randomUUID();

@@ -1,22 +1,19 @@
 package com.irummate;
 
-import com.irummate.domain.chatbot.service.FaqSearchService;
+import com.irummate.domain.chatbot.service.FaqQuestionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-import java.net.URI;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
-    @MockitoBean FaqSearchService faqSearch;
+    @MockitoBean FaqQuestionService questions;
     private static final String CONSENTS = "/api/privacy/consents";
     private static final String DETAILS = """
             {"realName":"Test Member","studentId":"20260001","age":20,
@@ -108,13 +105,17 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         String agree = "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}";
         String error = "FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED";
 
+        assertCode(403, "PROFILE_CONSENT_REQUIRED", jsonRequest("POST", ask, alice, body));
+        assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
+        addDetails(ALICE);
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
         assertCode(409, "CONSENT_VERSION_CONFLICT",
                 jsonRequest("PUT", faq, alice, agree.replace("1.0", "0.9")));
         assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", bob,
                 ONBOARDING.replace("false", "true")).statusCode());
+        addDetails(BOB);
         assertCode(403, error, jsonRequest("POST", ask, bob, body));
-        verifyNoInteractions(faqSearch);
+        verifyNoInteractions(questions);
 
         assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
         assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
@@ -131,7 +132,7 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         jdbc.update("UPDATE privacy_consent_history SET document_version='0.9' WHERE user_id=? AND consent_type=?",
                 ALICE, "FAQ_OPENAI_TRANSFER");
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
-        verify(faqSearch).search("기숙사 점호 시간이 언제예요?");
+        verify(questions).ask(ALICE, "기숙사 점호 시간이 언제예요?");
     }
 
     private int historyCount() {
@@ -142,23 +143,5 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         var response = jsonRequest("GET", CONSENTS + "/me", token, null);
         assertEquals(200, response.statusCode(), response.body());
         return json.readTree(response.body()).path("data").path("consents").get(index).path("status").asText();
-    }
-
-    private void assertCode(int status, String code, HttpResponse<String> response) throws Exception {
-        assertEquals(status, response.statusCode(), response.body());
-        assertEquals(code, json.readTree(response.body()).path("code").asText());
-    }
-
-    private HttpResponse<String> jsonRequest(String method, String path, String token, String body) throws Exception {
-        return http.send(buildRequest(method, path, token, body), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private HttpRequest buildRequest(String method, String path, String token, String body) {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .timeout(Duration.ofSeconds(15));
-        if (token != null) request.header("Authorization", "Bearer " + token);
-        if (body == null) return request.method(method, HttpRequest.BodyPublishers.noBody()).build();
-        return request.header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(body)).build();
     }
 }

@@ -1,5 +1,6 @@
 package com.irummate;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.notification.dto.PushDeviceRequest;
 import com.irummate.domain.notification.entity.NotificationCategory;
 import com.irummate.domain.notification.entity.PushPlatform;
@@ -149,6 +150,6 @@ class PushShardIntegrationTest extends SecurityIntegrationSupport {
     }
 
     private AuthenticatedAccessToken session() {
-        return new AuthenticatedAccessToken(ALICE, UserRole.USER, aliceSession, Instant.now().plusSeconds(60));
+        return new AuthenticatedAccessToken(ALICE, UserRole.USER, aliceSession, Instant.now().plusSeconds(60), OnboardingStage.COMPLETE);
     }
 }

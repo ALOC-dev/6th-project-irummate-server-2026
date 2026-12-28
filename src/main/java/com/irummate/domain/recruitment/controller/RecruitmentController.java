@@ -3,6 +3,7 @@ package com.irummate.domain.recruitment.controller;
 import com.irummate.domain.recruitment.dto.*;
 import com.irummate.domain.recruitment.entity.RecruitmentCategory;
 import com.irummate.domain.recruitment.service.RecruitmentService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -24,6 +25,7 @@ import java.util.UUID;
 
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/recruitments")
 @RequiredArgsConstructor
 @ApiResponses({

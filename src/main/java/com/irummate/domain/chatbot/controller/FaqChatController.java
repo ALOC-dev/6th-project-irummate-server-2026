@@ -5,6 +5,7 @@ import com.irummate.domain.chatbot.dto.FaqChatResponse;
 import com.irummate.domain.chatbot.service.FaqLimitException;
 import com.irummate.domain.chatbot.service.FaqQuestionService;
 import com.irummate.domain.privacy.service.PrivacyConsentService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/chatbot")
 @RequiredArgsConstructor
 public class FaqChatController {
