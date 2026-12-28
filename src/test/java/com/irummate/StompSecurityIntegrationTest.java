@@ -113,7 +113,8 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
             assertThat(jdbc.queryForObject("SELECT event_key FROM push_jobs", String.class))
                     .isEqualTo("CHAT:CHAT_MESSAGE:" + message.getMessageId());
             assertThat(pushJobs.eligibleDevices(List.of(job.id()), lease))
-                    .containsEntry(job.id(), "offline-member-device");
+                    .containsEntry(job.id(), new com.irummate.domain.notification.repository.PushJobRepository.EligibleDevice(
+                            "offline-member-device", job.payload()));
 
             jdbc.update("UPDATE chat_room_members SET left_at = now() WHERE room_id = ? AND user_id = ?", roomId, BOB);
             assertThat(pushJobs.eligibleDevices(List.of(job.id()), lease)).isEmpty();

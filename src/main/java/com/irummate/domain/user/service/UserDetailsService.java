@@ -289,7 +289,7 @@ public class UserDetailsService {
                     try {
                         appleCredentialService.revokePending(userPk);
                     } catch (Exception e) {
-                        log.warn("Failed to revoke Apple token after withdrawal. userId={}", userPk, e);
+                        log.warn("Failed to revoke Apple token after withdrawal. userId={}, type={}", userPk, e.getClass().getSimpleName());
                     }
                 }
             }

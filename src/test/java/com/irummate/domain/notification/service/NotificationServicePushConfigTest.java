@@ -50,6 +50,27 @@ class NotificationServicePushConfigTest {
     }
 
     @Test
+    void withdrawalRedactsPersistedPushEvenWhenPushIsDisabled() {
+        var service = new NotificationService(inbox, pushJobs, hashIds, false);
+        var targets = List.of(UUID.randomUUID().toString());
+
+        service.redactRecruitmentContent(8L, targets, "removed");
+
+        var order = inOrder(inbox, pushJobs);
+        order.verify(inbox).lockWithdrawalNotifications(8L, targets);
+        order.verify(inbox).redactRecruitmentBodies(targets, "removed");
+        order.verify(pushJobs).redactRecruitmentBodies(targets, "removed");
+        verifyNoMoreInteractions(inbox, pushJobs);
+    }
+
+    @Test
+    void emptyWithdrawalTargetsDoNotTouchRepositories() {
+        new NotificationService(inbox, pushJobs, hashIds, true)
+                .redactRecruitmentContent(8L, List.of(), "removed");
+        verifyNoInteractions(inbox, pushJobs);
+    }
+
+    @Test
     void emptyInboxInsertDoesNotCreateDuplicateJobsWhenEnabled() {
         NotificationService service = new NotificationService(inbox, pushJobs, hashIds, true);
         NotificationEvent event = event(NotificationCategory.RECRUITMENT);

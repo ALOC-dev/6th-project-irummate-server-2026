@@ -1,5 +1,7 @@
 package com.irummate.domain.notification.scheduler;
 
+import com.google.firebase.messaging.BatchResponse;
+import com.google.firebase.messaging.SendResponse;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.TopicManagementResponse;
@@ -13,6 +15,10 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -76,6 +82,31 @@ class PushJobSchedulerShardTest {
 
         verify(subscriptions).finish(eq("token"), eq("service-announcements-1"), any(UUID.class), eq(true));
         verify(subscriptions).finish(eq("token"), eq("dorm-notices-1"), any(UUID.class), eq(false));
+    }
+
+    @Test
+    void usesFreshPayloadWhenDeviceJobWasRedactedAfterClaim() throws Exception {
+        when(jobs.claim(any(UUID.class), anyInt())).thenReturn(List.of(job(1, null, 1)));
+        when(jobs.eligibleDevices(eq(List.of(1L)), any(UUID.class))).thenReturn(Map.of(
+                1L, new PushJobRepository.EligibleDevice("token", """
+                        {"title":"title","body":"removed","data":{"type":"TEST"}}
+                        """)));
+        var response = mock(SendResponse.class);
+        when(response.isSuccessful()).thenReturn(true);
+        var batchResponse = mock(BatchResponse.class);
+        when(batchResponse.getResponses()).thenReturn(List.of(response));
+        when(firebase.sendEach(anyList())).thenAnswer(invocation -> {
+            List<Message> messages = invocation.getArgument(0);
+            assertThat(messages).hasSize(1);
+            var notification = ReflectionTestUtils.getField(messages.getFirst(), "notification");
+            assertThat(ReflectionTestUtils.getField(notification, "body")).isEqualTo("removed");
+            return batchResponse;
+        });
+
+        scheduler.process();
+
+        verify(firebase).sendEach(anyList());
+        verify(jobs).finish(eq(1L), any(UUID.class), eq(PushJobStatus.SENT), isNull(), eq(0));
     }
 
     private ClaimedJob job(long id, String topic, int attempts) {

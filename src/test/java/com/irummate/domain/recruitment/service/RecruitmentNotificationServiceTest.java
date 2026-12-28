@@ -25,6 +25,16 @@ class RecruitmentNotificationServiceTest {
     private final OffsetDateTime start = OffsetDateTime.parse("2026-12-01T19:00:00+09:00");
 
     @Test
+    void withdrawalUsesPublicIdsAndTheSameReplacementAsRecruitmentContent() {
+        service.redactAuthorContent(1L, List.of(postUuid(11), postUuid(12)));
+
+        verify(notifications).redactRecruitmentContent(1L, List.of(postUuid(11).toString(), postUuid(12).toString()),
+                Recruitments.WITHDRAWN_TITLE);
+        verifyNoInteractions(participants);
+        verifyNoMoreInteractions(notifications);
+    }
+
+    @Test
     void lastParticipantSendsOneFullNotificationToTheAuthor() {
         service.participantJoined(recruitment(), 2L, true);
 

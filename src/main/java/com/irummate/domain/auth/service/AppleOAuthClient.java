@@ -48,7 +48,7 @@ public class AppleOAuthClient {
                     || result.refreshToken().isBlank()) throw new BusinessException(ErrorCode.UNAUTHORIZED);
             return result;
         } catch (HttpClientErrorException e) {
-            log.warn("Apple token exchange failed: status={}, body={}", e.getStatusCode(), e.getResponseBodyAsString());
+            log.warn("Apple token exchange failed: status={}", e.getStatusCode());
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Apple 인가 코드가 유효하지 않습니다.");
         } catch (RestClientException e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Apple 인증 서버에 연결할 수 없습니다.");
