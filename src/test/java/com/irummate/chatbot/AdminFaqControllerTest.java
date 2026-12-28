@@ -1,5 +1,6 @@
 package com.irummate.chatbot;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.chatbot.init.DormitoryFaqSeeder;
 
 import com.irummate.domain.admin.controller.AdminFaqController;
@@ -137,7 +138,7 @@ class AdminFaqControllerTest {
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(users.findById(userId)).thenReturn(Optional.of(user));
         String token = tokens.createAccessToken(hashIds.encode(userId), role.name(), "admin-faq-test-session");
-        when(accessTokens.authenticate(token)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(userId, role, UUID.randomUUID(), Instant.now().plusSeconds(60)));
+        when(accessTokens.authenticate(token)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(userId, role, UUID.randomUUID(), Instant.now().plusSeconds(60), OnboardingStage.COMPLETE));
         return "Bearer " + token;
     }
 }

@@ -28,9 +28,6 @@ import static com.irummate.domain.privacy.entity.ConsentType.*;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class PrivacyConsentService {
-    private static final String PROFILE_DOCUMENT_VERSION = "1.0";
-    private static final String AI_DOCUMENT_VERSION = "1.0";
-    private static final String FAQ_TRANSFER_DOCUMENT_VERSION = "1.0";
 
     private final UsersRepository users;
     private final PrivacyConsentsRepository consents;
@@ -42,7 +39,7 @@ public class PrivacyConsentService {
         return Arrays.stream(ConsentType.values()).map(type -> {
             var choice = isHistoryBacked(type) ? historyChoice(userId, type) : current.choice(type);
             return new ConsentView(type, type == TERMS_OF_SERVICE || type == PROFILE_COLLECTION, choice.status().name(),
-                    choice.documentVersion(), currentVersion(type), choice.updatedAt());
+                    choice.documentVersion(), type.currentVersion(), choice.updatedAt());
         }).toList();
     }
 
@@ -56,7 +53,7 @@ public class PrivacyConsentService {
 
     public void requireFaqTransferConsent(Long userId) {
         var choice = faqTransferChoice(userId);
-        if (choice.status() != AGREED || !FAQ_TRANSFER_DOCUMENT_VERSION.equals(choice.documentVersion())) {
+        if (!FAQ_OPENAI_TRANSFER.isCurrentAgreement(choice.status(), choice.documentVersion())) {
             throw new BusinessException(ErrorCode.FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED);
         }
     }
@@ -143,8 +140,7 @@ public class PrivacyConsentService {
     public void requireProfileConsent(Long userId) {
         boolean agreed = consents.findById(userId)
                 .map(current -> current.choice(PROFILE_COLLECTION))
-                .filter(choice -> choice.status() == AGREED)
-                .filter(choice -> PROFILE_DOCUMENT_VERSION.equals(choice.documentVersion()))
+                .filter(choice -> PROFILE_COLLECTION.isCurrentAgreement(choice.status(), choice.documentVersion()))
                 .isPresent();
         if (!agreed) {
             throw new BusinessException(ErrorCode.PROFILE_CONSENT_REQUIRED);
@@ -170,7 +166,7 @@ public class PrivacyConsentService {
     public void requireRequiredConsents(Long userId) {
         requireProfileConsent(userId);
         boolean agreed = consents.findById(userId).map(c -> c.choice(TERMS_OF_SERVICE))
-                .filter(c -> c.status() == AGREED && currentVersion(TERMS_OF_SERVICE).equals(c.documentVersion()))
+                .filter(c -> TERMS_OF_SERVICE.isCurrentAgreement(c.status(), c.documentVersion()))
                 .isPresent();
         if (!agreed) throw new BusinessException(ErrorCode.TERMS_CONSENT_REQUIRED);
     }
@@ -205,18 +201,10 @@ public class PrivacyConsentService {
         if (version == null || version.length() > 20 || !version.matches("[0-9]+(?:\\.[0-9]+)*")) {
             throw new BusinessException(ErrorCode.INVALID_DOCUMENT_VERSION);
         }
-        if (!currentVersion(type).equals(version)) {
+        if (!type.currentVersion().equals(version)) {
             throw new BusinessException(ErrorCode.CONSENT_VERSION_CONFLICT);
         }
     }
 
-    private String currentVersion(ConsentType type) {
-        return switch (type) {
-            case TERMS_OF_SERVICE -> "1.0";
-            case PROFILE_COLLECTION -> PROFILE_DOCUMENT_VERSION;
-            case AI_CERT_TRAINING -> AI_DOCUMENT_VERSION;
-            case FAQ_OPENAI_TRANSFER, CERTIFICATION_COLLECTION, SURVEY_COLLECTION, MATCH_PROFILE_PROVISION, APPLE_LOGIN_TRANSFER, PUSH_TRANSFER -> "1.0";
-        };
-    }
     private boolean isHistoryBacked(ConsentType type) { return type == FAQ_OPENAI_TRANSFER || type.ordinal() >= CERTIFICATION_COLLECTION.ordinal(); }
 }

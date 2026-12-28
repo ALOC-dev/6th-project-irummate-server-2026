@@ -1,5 +1,6 @@
 package com.irummate.report;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.matching.repository.MatchingConfigRepository;
 import com.irummate.domain.report.controller.ReportController;
@@ -107,7 +108,7 @@ class ReportApiTest {
 
     private String token(Long id, UserRole role) {
         String raw = jwt.createAccessToken(hashIds.encode(id), role.name(), "a0000000-0000-0000-0000-000000000001");
-        when(accessTokens.authenticate(raw)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(id, role, UUID.fromString("a0000000-0000-0000-0000-000000000001"), Instant.now().plusSeconds(60)));
+        when(accessTokens.authenticate(raw)).thenReturn(new AccessTokenAuthenticationService.AuthenticatedAccessToken(id, role, UUID.fromString("a0000000-0000-0000-0000-000000000001"), Instant.now().plusSeconds(60), OnboardingStage.COMPLETE));
         return "Bearer " + raw;
     }
 

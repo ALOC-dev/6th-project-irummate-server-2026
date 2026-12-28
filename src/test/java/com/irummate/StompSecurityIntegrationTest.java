@@ -25,6 +25,7 @@ import com.irummate.global.security.AccessTokenAuthenticationService;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -90,6 +91,28 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     @MockitoBean RecruitmentNotificationService recruitmentNotifications;
     private final List<WebSocketStompClient> clients = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
+
+    @BeforeEach
+    void onboardChatMembers() {
+        for (long id : new long[]{ALICE, BOB, OUTSIDER}) completeOnboarding(id);
+    }
+
+    @Test
+    void incompleteMemberCannotConnect() throws Exception {
+        jdbc.update("UPDATE users SET nickname=NULL WHERE id=?", ALICE);
+        assertThatThrownBy(() -> connect(access(ALICE, aliceSession))).isInstanceOf(ExecutionException.class);
+        assertThat(connections.getLast().errors.poll(3, TimeUnit.SECONDS)).contains("WEBSOCKET_UNAUTHORIZED");
+    }
+
+    @Test
+    void staleConsentStopsDeliveryToAnAlreadySubscribedMember() throws Exception {
+        var bob = connect(access(BOB, bobSession));
+        var events = subscribe(bob, BOB, "/user/queue/chat-events");
+        jdbc.update("UPDATE privacy_consents SET terms_of_service_document_version='0.9' WHERE user_id=?", BOB);
+        var event = chatService.sendMessage(roomId, ALICE, "not for stale sessions");
+        chatDelivery.publishMessage(ALICE, event);
+        assertThat(events.poll(300, TimeUnit.MILLISECONDS)).isNull();
+    }
 
     @Test
     void withdrawalRedactsStoredHistoryAndPreviewsInBothRoomTypes() throws Exception {
@@ -320,6 +343,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
 
         userBlocks.block(ALICE, BOB);
         ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        ReflectionTestUtils.setField(notifications, "pushEnabled", true);
         try {
             sendChat(alice, "blocked sender alice");
             assertThat(aliceErrors.poll(5, TimeUnit.SECONDS)).contains("USER_BLOCKED");
@@ -336,15 +360,16 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM push_jobs", Long.class)).isEqualTo(1);
         } finally {
             ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+            ReflectionTestUtils.setField(notifications, "pushEnabled", false);
         }
     }
 
     @Test
     void blockedUserCanJoinExistingRecruitmentRoomAndTheFlagIsPrivate() throws Exception {
-        var recruitmentId = recruitmentService.createRecruitment(ALICE, RecruitmentCreateRequestDto.builder()
+        var recruitmentId = recruitmentService.createRecruitment(OUTSIDER, RecruitmentCreateRequestDto.builder()
                 .category(RecruitmentCategory.MEAL).title("Block policy test").maxParticipants(2)
                 .activityAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1)).build()).getRecruitmentId();
-        recruitmentParticipation.joinRecruitment(OUTSIDER, recruitmentId);
+        recruitmentParticipation.joinRecruitment(ALICE, recruitmentId);
         long groupRoom = chatService.getChatRooms(ALICE).getRooms().stream()
                 .filter(room -> room.getType() == ChatRoomType.RECRUITMENT).findFirst().orElseThrow().getRoomId();
         userBlocks.block(ALICE, BOB);
@@ -371,6 +396,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
         registerPushDevice(aliceSession, "alice-group-device");
         registerPushDevice(outsiderSession, "other-group-device");
         ReflectionTestUtils.setField(chatService, "chatPushEnabled", true);
+        ReflectionTestUtils.setField(notifications, "pushEnabled", true);
         try {
             bob.session.send(chatHeaders(), ("{\"roomId\":" + groupRoom + ",\"message\":\"group update\"}")
                     .getBytes(StandardCharsets.UTF_8));
@@ -383,6 +409,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
                     .containsExactlyInAnyOrder(ALICE, OUTSIDER);
         } finally {
             ReflectionTestUtils.setField(chatService, "chatPushEnabled", false);
+            ReflectionTestUtils.setField(notifications, "pushEnabled", false);
         }
 
         recruitmentParticipation.leaveRecruitment(BOB, recruitmentId);
@@ -668,13 +695,16 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"logout-send", "logout-subscribe", "jwt-expired", "session-expired", "banned", "withdrawn", "owner-changed"})
+    @ValueSource(strings = {"logout-send", "logout-subscribe", "jwt-expired", "session-expired", "banned", "withdrawn",
+            "owner-changed", "stale-send", "stale-subscribe"})
     void existingConnectionRevalidatesSessionAndExpiry(String change) throws Exception {
         Instant expiry = Instant.now().plusSeconds(change.equals("jwt-expired") ? 4 : 900);
         var connection = connect(customToken(hashIds.encode(ALICE), aliceSession.toString(), "access", expiry, SECRET));
         var receiver = connect(access(BOB, bobSession));
         var messages = subscribe(receiver, BOB, "/user/queue/chat-events");
         switch (change) {
+            case "stale-send", "stale-subscribe" -> jdbc.update(
+                    "UPDATE privacy_consents SET profile_collection_status='WITHDRAWN' WHERE user_id=?", ALICE);
             case "logout-send", "logout-subscribe" -> assertThat(
                     request("POST", "/api/auth/logout", null, "refreshToken=alice-refresh").statusCode()).isEqualTo(200);
             case "jwt-expired" -> await().atMost(Duration.ofSeconds(6)).until(() -> Instant.now().isAfter(expiry));
@@ -685,7 +715,7 @@ class StompSecurityIntegrationTest extends SecurityIntegrationSupport {
             case "owner-changed" -> jdbc.update("UPDATE login_sessions SET user_id=? WHERE id=?", BOB, aliceSession);
             default -> throw new IllegalArgumentException(change);
         }
-        if (change.equals("logout-subscribe")) {
+        if (change.endsWith("-subscribe")) {
             connection.session.subscribe("/user/queue/chat-events", discardingHandler());
         } else {
             // A later Authorization header cannot replace CONNECT's authenticated identity/session.

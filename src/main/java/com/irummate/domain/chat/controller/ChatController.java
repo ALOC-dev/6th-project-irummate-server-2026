@@ -8,6 +8,7 @@ import com.irummate.domain.chat.dto.ChatRoomsResponseDto;
 import com.irummate.domain.chat.dto.ChatUnreadCountResponseDto;
 import com.irummate.domain.chat.service.ChatDelivery;
 import com.irummate.domain.chat.service.ChatService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/chat")
 @Slf4j
 public class ChatController {

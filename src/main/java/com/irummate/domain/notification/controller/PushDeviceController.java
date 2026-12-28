@@ -2,6 +2,7 @@ package com.irummate.domain.notification.controller;
 
 import com.irummate.domain.notification.dto.PushDeviceRequest;
 import com.irummate.domain.notification.service.PushDeviceService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.util.UUID;
 public class PushDeviceController {
     private final PushDeviceService devices;
 
+    @RequiresOnboarding
     @PutMapping("/{installationId}")
     public GlobalApiResponse<Void> register(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
                                             @PathVariable UUID installationId, @Valid @RequestBody PushDeviceRequest request) {

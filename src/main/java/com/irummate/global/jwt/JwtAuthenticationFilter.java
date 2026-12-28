@@ -50,9 +50,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null) {
             try {
                 var auth = accessTokenAuthenticationService.authenticate(token);
-                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                var authentication = new UsernamePasswordAuthenticationToken(
                         auth.userId(), null,
-                        List.of(new SimpleGrantedAuthority("ROLE_" + auth.role().name()))));
+                        List.of(new SimpleGrantedAuthority("ROLE_" + auth.role().name())));
+                authentication.setDetails(auth.onboardingStage());
+                SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (BusinessException e) {
                 SecurityContextHolder.clearContext();
             } catch (CannotCreateTransactionException | DataAccessResourceFailureException

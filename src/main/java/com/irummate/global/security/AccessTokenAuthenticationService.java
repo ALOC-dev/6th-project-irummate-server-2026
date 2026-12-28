@@ -1,6 +1,7 @@
 package com.irummate.global.security;
 
 import com.irummate.domain.auth.repository.LoginSessionRepository;
+import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.global.exception.BusinessException;
@@ -59,12 +60,13 @@ public class AccessTokenAuthenticationService {
                 || session.getStatus() != UserStatus.ACTIVE) {
             throw unauthorized();
         }
-        return new AuthenticatedAccessToken(userId, session.getRole(), sessionId, expiresAt);
+        return new AuthenticatedAccessToken(userId, session.getRole(), sessionId, expiresAt, session.onboardingStage());
     }
 
     private static BusinessException unauthorized() {
         return new BusinessException(ErrorCode.UNAUTHORIZED);
     }
 
-    public record AuthenticatedAccessToken(Long userId, UserRole role, UUID sessionId, Instant expiresAt) {}
+    public record AuthenticatedAccessToken(Long userId, UserRole role, UUID sessionId, Instant expiresAt,
+                                           OnboardingStage onboardingStage) {}
 }

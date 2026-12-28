@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -48,6 +49,7 @@ import static org.mockito.Mockito.mock;
                 "spring.sql.init.mode=never"
         }
 )
+@MockitoBean(types = RecruitmentNotificationService.class)
 class RecruitmentCursorQueryTest {
     @Autowired
     private RecruitmentsRepository repository;
@@ -70,8 +72,8 @@ class RecruitmentCursorQueryTest {
         jdbc.update("DELETE FROM recruitments");
         jdbc.update("DELETE FROM users");
         authorId = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('cursor-author', 'cursor-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'cursor-author', 'cursor-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, now, now);
     }
 
@@ -89,8 +91,8 @@ class RecruitmentCursorQueryTest {
                 WHERE id = ?
                 """, now.minusDays(1), now.minusDays(1).minusHours(1), now.minusDays(1), ended);
         Long other = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('cleanup-other', 'cleanup-other', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'cleanup-other', 'cleanup-other', 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, now, now);
         Long joined = insert(now.minusDays(2), "MEAL", "VISIBLE");
         Long startedJoined = insert(now.minusDays(2), "MEAL", "VISIBLE");
@@ -134,8 +136,8 @@ class RecruitmentCursorQueryTest {
     @EnumSource(RecruitmentSort.class)
     void bookmarkFlagsAreUserScopedWithoutDuplicatesOrAdditionalQueriesForEachPost(RecruitmentSort sort) {
         Long otherAuthor = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('cursor-other', 'other-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'cursor-other', 'other-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, now, now);
         List<Long> posts = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
@@ -186,8 +188,8 @@ class RecruitmentCursorQueryTest {
     @Transactional
     void listFiltersOnlyOutgoingBlocksBeforeApplyingPageSize() {
         Long blocked = jdbc.queryForObject("""
-                INSERT INTO users (oauth_id, nickname, role, status, created_at, updated_at)
-                VALUES ('cursor-blocked', 'blocked-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
+                INSERT INTO users (provider, oauth_id, nickname, role, status, created_at, updated_at)
+                VALUES ('KAKAO', 'cursor-blocked', 'blocked-author', 'USER', 'ACTIVE', ?, ?) RETURNING id
                 """, Long.class, now, now);
         Long ownPost = insertClosing(now.plusHours(2), 1, 10);
         Long blockedPost = insertClosing(now.plusHours(1), 1, 10);

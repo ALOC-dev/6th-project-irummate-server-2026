@@ -2,6 +2,7 @@ package com.irummate.domain.recruitment.controller;
 
 import com.irummate.domain.recruitment.dto.RecruitmentBookmarkListResponseDto;
 import com.irummate.domain.recruitment.service.RecruitmentBookmarkService;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -20,6 +21,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/recruitments")
 @RequiredArgsConstructor
 @ApiResponses({

@@ -381,12 +381,12 @@ class IrummateApplicationTests {
         long readerId = match.getUserHigh().getId();
         long roomId = chatService.createChatRoomIfNotExists(match.getId()).getId();
         long messageId = chatService.sendMessage(roomId, match.getUserLow().getId(), "hello").getMessageId();
-        UUID sessionId = UUID.randomUUID();
+        privacyConsentService.submitOnboarding(readerId, true, "1.0", true, "1.0", null, null);
         jdbcTemplate.update("""
-                INSERT INTO login_sessions(id, user_id, refresh_token_hash, expires_at, created_at)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '1 day', CURRENT_TIMESTAMP)
-                """, sessionId, readerId, sessionId.toString());
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(readerId), "USER", sessionId.toString());
+                INSERT INTO user_details(user_id, real_name, student_id, age, gender, department, phone_number)
+                VALUES (?, 'Reader', '20260010', 21, 'MALE', 'test', '01000000000')
+                """, readerId);
+        String token = sessionToken(readerId, UserRole.USER);
 
         for (String body : List.of("", "{}", "{\"lastReadMessageId\":0}", "{malformed")) {
             mockMvc.perform(patch("/api/chat/rooms/{roomId}/read", roomId)
@@ -482,7 +482,8 @@ class IrummateApplicationTests {
         assertThat(recruitmentParticipationService.getMyParticipation(other.getId(), 0, 10))
                 .filteredOn(item -> item.getRecruitmentId().equals(hostedPublicId))
                 .singleElement().satisfies(item -> {
-                    assertThat(item.getTitle()).isEqualTo(draft.getTitle());
+                    assertThat(item.getTitle()).isEqualTo(Recruitments.WITHDRAWN_TITLE);
+                    assertThat(item.isAuthorWithdrawn()).isTrue();
                     assertThat(item.getAuthorNickname()).isEqualTo("탈퇴한 사용자");
                     assertThat(item.getStatus()).isEqualTo(RecruitmentStatus.CANCELLED);
                     assertThat(item.getAuthorId()).isNull();
@@ -1127,7 +1128,7 @@ class IrummateApplicationTests {
             previous.approve(user, null, LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusDays(1));
         }
         certificationRepository.saveAndFlush(previous);
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(user.getId()), "USER", "test-session");
+        String token = sessionToken(user.getId(), UserRole.USER);
 
         assertThat(adminUserService.getUser(hashIdsUtils.encode(user.getId())).getCertificationStatus())
                 .isEqualTo("NONE");
@@ -1157,7 +1158,7 @@ class IrummateApplicationTests {
             current.approve(user, null, LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusDays(1));
         }
         certificationRepository.saveAndFlush(current);
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(user.getId()), "USER", "test-session");
+        String token = sessionToken(user.getId(), UserRole.USER);
 
         assertThat(adminUserService.getUser(hashIdsUtils.encode(user.getId())).getCertificationStatus())
                 .isEqualTo(currentStatus.name());
@@ -1180,7 +1181,7 @@ class IrummateApplicationTests {
                 .user(user).semester(SemesterUtils.currentSemester()).imageKey("certifications/expired.png").build();
         current.approve(user, null, LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusDays(2));
         certificationRepository.saveAndFlush(current);
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(user.getId()), "USER", "test-session");
+        String token = sessionToken(user.getId(), UserRole.USER);
 
         assertThat(adminUserService.getUser(hashIdsUtils.encode(user.getId())).getCertificationStatus())
                 .isEqualTo("EXPIRED");
@@ -1417,7 +1418,10 @@ class IrummateApplicationTests {
             transactions.executeWithoutResult(transaction -> {
                 var saved = certificationRepository.findByPublicId(fixture.publicId()).orElseThrow();
                 assertThat(saved.getCertificationStatus()).isEqualTo(CertificationStatus.APPROVED);
-                assertThat(saved.getVersion()).isEqualTo(1L);
+                // 승인(1) 커밋 후 별도 트랜잭션에서 인증 이미지를 삭제한다(2).
+                assertThat(saved.getImageKey()).isNull();
+                assertThat(saved.getImageDeletedAt()).isNotNull();
+                assertThat(saved.getVersion()).isEqualTo(2L);
                 assertThat(saved.getReviewedBy().getId()).isEqualTo(adminId);
                 assertThat(saved.getReviewedAt()).isNotNull();
             });
@@ -1957,14 +1961,17 @@ class IrummateApplicationTests {
     @ParameterizedTest
     @ValueSource(strings = {"MALE", "FEMALE"})
     @Transactional
-    void userDetailsRejectGenderInUpdate(String gender) throws Exception {
+    void userDetailsRejectGenderDuringCertification(String gender) throws Exception {
         Long userId = savePreferences("immutable-gender", 1, 1, "FEMALE");
+        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
+        saveMatchingCertification(userId, SemesterUtils.currentSemester(), CertificationStatus.PENDING, null);
 
         mockMvc.perform(patch("/api/users/details")
                         .with(authentication(new TestingAuthenticationToken(userId, null, "ROLE_USER")))
                         .contentType("application/json")
                         .content("{\"gender\":\"" + gender + "\",\"age\":22}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("GENDER_CHANGE_NOT_ALLOWED"));
 
         assertThat(jdbcTemplate.queryForObject("SELECT gender FROM user_details WHERE user_id = ?",
                 String.class, userId)).isEqualTo("FEMALE");
@@ -1976,6 +1983,7 @@ class IrummateApplicationTests {
     @Transactional
     void userDetailsAllowUpdatingOtherFieldsWithoutChangingGender() throws Exception {
         Long userId = savePreferences("editable-age", 1, 1, "FEMALE");
+        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
 
         mockMvc.perform(patch("/api/users/details")
                         .with(authentication(new TestingAuthenticationToken(userId, null, "ROLE_USER")))
@@ -2033,7 +2041,7 @@ class IrummateApplicationTests {
         ReflectionTestUtils.setField(user, "role", role);
         entityManager.persist(user);
         entityManager.flush();
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(user.getId()), role.name(), "test-session");
+        String token = sessionToken(user.getId(), role);
 
         var result = mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
                 .andExpect(status().is(expectedStatus));
@@ -2080,18 +2088,22 @@ class IrummateApplicationTests {
 
     @Test
     @Transactional
-    void noticeBodyQueuesEachRevisionOnlyOnce() throws Exception {
+    void noticeTitleChangeQueuesOneRevisionAndIgnoresLegacyBodyText() throws Exception {
         String item = """
-                {"notices":[{"externalId":"987654321","title":"기숙사 일정","publishedAt":"2026-11-15",
+                {"notices":[{"externalId":"987654321","title":"%s","publishedAt":"2026-11-15",
                 "url":"https://dormitory.uos.ac.kr/dormitory/web/bbs/dormitory_notice/987654321"%s}]}
                 """;
 
-        for (String fields : List.of(", \"bodyText\":\"11월 16일 신청\"", ", \"bodyText\":\"11월 16일 신청\"",
-                "", ", \"bodyText\":\"11월 17일 신청\"")) {
+        for (String payload : List.of(
+                item.formatted("기숙사 일정", ", \"bodyText\":\"11월 16일 신청\""),
+                item.formatted("기숙사 일정", ", \"bodyText\":\"11월 17일 신청\""),
+                item.formatted("기숙사 일정", ""),
+                item.formatted("기숙사 일정 변경", ""),
+                item.formatted("기숙사 일정 변경", ""))) {
             mockMvc.perform(post("/internal/notices")
                             .header("X-Ingest-Key", "test-ingest-key")
                             .contentType("application/json")
-                            .content(item.formatted(fields)))
+                            .content(payload))
                     .andExpect(status().isOk());
         }
 
@@ -2157,7 +2169,7 @@ class IrummateApplicationTests {
         else user.withdraw();
         entityManager.persist(user);
         entityManager.flush();
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(user.getId()), "USER", "test-session");
+        String token = sessionToken(user.getId(), UserRole.USER);
 
         mockMvc.perform(get("/api/users/blocks").header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
@@ -2168,11 +2180,12 @@ class IrummateApplicationTests {
     @Transactional
     void surveyEndpointsKeepSurveyRequiredResponseWithoutSurveyAspect(String method, String state) throws Exception {
         Long userId = savePreferences("survey-service-guard", 1, 0, "FEMALE");
+        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
         if (state.equals("missing")) preferencesRepository.deleteById(userId);
         else jdbcTemplate.update("UPDATE user_preferences SET is_completed = false WHERE user_id = ?", userId);
         entityManager.flush();
         entityManager.clear();
-        String token = jwtTokenProvider.createAccessToken(hashIdsUtils.encode(userId), "USER", "test-session");
+        String token = sessionToken(userId, UserRole.USER);
         var request = method.equals("GET") ? get("/api/surveys/me") : patch("/api/surveys/me")
                 .contentType("application/json")
                 .content("""
@@ -2313,6 +2326,12 @@ class IrummateApplicationTests {
             certification.approve(null, null, expiresAt);
         }
         entityManager.persist(certification);
+    }
+
+    private String sessionToken(Long userId, UserRole role) {
+        UUID id = persistLoginSession(userId);
+        entityManager.flush();
+        return jwtTokenProvider.createAccessToken(hashIdsUtils.encode(userId), role.name(), id.toString());
     }
 
     private UUID persistLoginSession(Long userId) {

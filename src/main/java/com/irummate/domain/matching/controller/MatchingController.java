@@ -8,6 +8,7 @@ import com.irummate.domain.matching.dto.MatchingResponseDto;
 import com.irummate.domain.matching.service.MatchingService;
 import com.irummate.global.aop.RequiresCertification;
 import com.irummate.global.aop.RequiresMatchDate;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/matching")
 @RequiredArgsConstructor
 public class MatchingController {

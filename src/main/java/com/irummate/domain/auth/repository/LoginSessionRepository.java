@@ -1,6 +1,9 @@
 package com.irummate.domain.auth.repository;
 
 import com.irummate.domain.auth.entity.LoginSession;
+import com.irummate.domain.auth.entity.OnboardingStage;
+import com.irummate.domain.privacy.entity.ConsentChoice;
+import com.irummate.domain.privacy.entity.ConsentType;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import jakarta.persistence.LockModeType;
@@ -17,20 +20,34 @@ import java.util.UUID;
 
 public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID> {
 
-    // Scalar projection avoids materializing Users and loading its inverse one-to-one associations.
+    // 가입 전에도 로그인할 수 있도록 LEFT JOIN하고, HTTP와 STOMP 모두 기존 세션 조회 한 번으로 판정한다.
+    String ONBOARDING_FIELDS = """
+                   account.nickname as nickname, details.userId as detailsId,
+                   pc.profileCollection.status as profileStatus, pc.profileCollection.documentVersion as profileVersion,
+                   pc.termsOfService.status as termsStatus, pc.termsOfService.documentVersion as termsVersion
+            """;
+    String ONBOARDING_JOINS = """
+              left join account.userDetails details
+              left join PrivacyConsents pc on pc.userId = account.id
+            """;
+
     @Query("""
             select account.id as userId, account.role as role, account.status as status,
-                   session.expiresAt as expiresAt, session.revokedAt as revokedAt
+                   session.expiresAt as expiresAt, session.revokedAt as revokedAt,
+            """ + ONBOARDING_FIELDS + """
               from LoginSession session join session.user account
+            """ + ONBOARDING_JOINS + """
              where session.id = :id
             """)
     Optional<SessionAuthentication> findAuthenticationById(@Param("id") UUID id);
 
     @Query("""
-            SELECT new com.irummate.domain.auth.repository.LoginSessionRepository$ChatSession(session.id, account.id)
+            SELECT session.id as sessionId, account.id as userId,
+            """ + ONBOARDING_FIELDS + """
             FROM ChatRoomMember membership
             JOIN membership.user account
             JOIN LoginSession session ON session.user = account
+            """ + ONBOARDING_JOINS + """
             WHERE membership.room.id = :roomId AND membership.leftAt IS NULL
               AND account.role = com.irummate.domain.user.entity.UserRole.USER
               AND account.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
@@ -39,10 +56,31 @@ public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID
     List<ChatSession> findActiveChatSessions(@Param("roomId") Long roomId, @Param("sessionIds") List<UUID> sessionIds,
                                              @Param("now") LocalDateTime now);
 
-    record ChatSession(UUID sessionId, Long userId) {
+    interface OnboardingInfo {
+        Long getDetailsId();
+        String getNickname();
+        ConsentChoice.Status getProfileStatus();
+        String getProfileVersion();
+        ConsentChoice.Status getTermsStatus();
+        String getTermsVersion();
+
+        default OnboardingStage onboardingStage() {
+            if (!ConsentType.PROFILE_COLLECTION.isCurrentAgreement(getProfileStatus(), getProfileVersion()))
+                return OnboardingStage.PROFILE_CONSENT;
+            if (!ConsentType.TERMS_OF_SERVICE.isCurrentAgreement(getTermsStatus(), getTermsVersion()))
+                return OnboardingStage.TERMS_CONSENT;
+            if (getDetailsId() == null) return OnboardingStage.DETAILS;
+            if (getNickname() == null || getNickname().isBlank()) return OnboardingStage.NICKNAME;
+            return OnboardingStage.COMPLETE;
+        }
     }
 
-    interface SessionAuthentication {
+    interface ChatSession extends OnboardingInfo {
+        UUID getSessionId();
+        Long getUserId();
+    }
+
+    interface SessionAuthentication extends OnboardingInfo {
         Long getUserId();
         UserRole getRole();
         UserStatus getStatus();

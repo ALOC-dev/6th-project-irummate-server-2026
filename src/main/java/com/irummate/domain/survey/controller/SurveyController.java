@@ -4,6 +4,7 @@ import com.irummate.domain.survey.dto.UserPreferencesRequestDto;
 import com.irummate.domain.survey.dto.UserPreferencesResponseDto;
 import com.irummate.domain.survey.service.SurveyService;
 import com.irummate.global.aop.RequiresDetails;
+import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.aop.RequiresSurveyDate;
 import com.irummate.global.response.GlobalApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -16,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@RequiresOnboarding
 @RequestMapping("/api/surveys")
 public class SurveyController {
 
