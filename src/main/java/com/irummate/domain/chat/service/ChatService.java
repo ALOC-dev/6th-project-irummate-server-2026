@@ -25,6 +25,7 @@ import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.matching.service.MatchingPeriodProvider;
 import com.irummate.domain.notification.service.NotificationEvent;
 import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.entity.UserRole;
@@ -36,7 +37,6 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.moderation.ContentModerationService;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,21 +67,21 @@ public class ChatService {
     private final MatchRepository matchRepository;
     private final NotificationService notifications;
     private final UserBlockService userBlocks;
+    private final MatchingPeriodProvider matchingPeriodProvider;
     private final Clock clock;
     private final ContentModerationService contentModerationService;
-    public ChatService(ChatRoomRepository a, ChatRoomAccessService b, ChatRoomMemberRepository c, ChatMessageRepository d, UsersRepository e, HashIdsUtils f, MatchRepository g, NotificationService h, UserBlockService i, Clock j) { this(a,b,c,d,e,f,g,h,i,j,new ContentModerationService()); }
 
     @Value("${notification.push.enabled:false}")
     private boolean chatPushEnabled;
 
-    @Autowired
     public ChatService(ChatRoomRepository chatRoomRepository,
                        ChatRoomAccessService chatRoomAccessService,
                        ChatRoomMemberRepository chatRoomMemberRepository,
                        ChatMessageRepository chatMessageRepository,
                        UsersRepository usersRepository,
                        HashIdsUtils hashIdsUtils, MatchRepository matchRepository, NotificationService notifications,
-                       UserBlockService userBlocks, Clock clock, ContentModerationService contentModerationService) {
+                       UserBlockService userBlocks, MatchingPeriodProvider matchingPeriodProvider,
+                       Clock clock, ContentModerationService contentModerationService) {
         this.chatRoomRepository = chatRoomRepository;
         this.chatRoomAccessService = chatRoomAccessService;
         this.chatRoomMemberRepository = chatRoomMemberRepository;
@@ -91,6 +91,7 @@ public class ChatService {
         this.matchRepository = matchRepository;
         this.notifications = notifications;
         this.userBlocks = userBlocks;
+        this.matchingPeriodProvider = matchingPeriodProvider;
         this.clock = clock;
         this.contentModerationService = contentModerationService;
     }
@@ -124,6 +125,8 @@ public class ChatService {
                 ));
 
         LocalDateTime now = LocalDateTime.now(clock);
+        boolean matchOpen = roomItems.stream().anyMatch(room -> room.type() == ChatRoomType.MATCH)
+                && isMatchOpen(now);
         List<ChatRoomResponseDto> rooms = roomItems.stream()
                 .map(room -> {
                     ChatRoomLastMessageDto lastMessage = lastMessageMap.get(room.roomId());
@@ -145,7 +148,7 @@ public class ChatService {
                             room.status().effectiveAt(room.closeAt(), now),
                             matchRoom ? toCardStatus(room.myMatchStatus(), room.partnerMatchStatus()) : null,
                             matchRoom ? isConfirmedByMe(room.myMatchStatus()) : null,
-                            matchRoom ? canConfirm(room.myMatchStatus(), room.partnerMatchStatus()) : null,
+                            matchRoom ? matchOpen && canConfirm(room.myMatchStatus(), room.partnerMatchStatus()) : null,
                             recruitment
                     );
                 })
@@ -158,6 +161,17 @@ public class ChatService {
                 .toList();
 
         return new ChatRoomsResponseDto(rooms);
+    }
+
+    private boolean isMatchOpen(LocalDateTime now) {
+        try {
+            return matchingPeriodProvider.getRequired().isMatchOpen(now);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.MATCH_DATE_NOT_FOUND) {
+                return false;
+            }
+            throw e;
+        }
     }
 
     private boolean isConfirmedByMe(MatchStatus myMatchStatus) {
