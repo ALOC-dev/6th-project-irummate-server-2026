@@ -23,4 +23,18 @@ class ContentModerationServiceTest {
         assertThatCode(() -> service.validateClean(null)).doesNotThrowAnyException();
         assertThatCode(() -> service.validateClean("   ")).doesNotThrowAnyException();
     }
+
+    @Test
+    void tradeRulesStaySeparateAndIgnoreSeparatorsAndCase() {
+        for (String text : new String[]{"계좌 대여", "담\u200B배", "마·약", "ＶaＰｅ", "소🍀주"}) {
+            assertThatCode(() -> service.validateClean(text)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> service.validateTrade(text))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> org.assertj.core.api.Assertions.assertThat(e.getErrorCode())
+                                    .isEqualTo(ErrorCode.INAPPROPRIATE_CONTENT));
+        }
+        for (String text : new String[]{null, "", "생수 공동구매", "미술 용품", "기숙사 정문"}) {
+            assertThatCode(() -> service.validateTrade(text)).doesNotThrowAnyException();
+        }
+    }
 }

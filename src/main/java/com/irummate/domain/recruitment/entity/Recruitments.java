@@ -36,6 +36,7 @@ public class Recruitments {
     public static final int MAX_TOTAL_PARTICIPANTS = 50;
     public static final int MAX_ADDITIONAL_PARTICIPANTS = MAX_TOTAL_PARTICIPANTS - 1;
     public static final String WITHDRAWN_TITLE = "삭제된 모집글입니다.";
+    public static final String HIDDEN_TITLE = "숨겨진 게시글입니다.";
     private static final String WITHDRAWN_CANCEL_REASON = "탈퇴한 사용자가 취소한 활동입니다.";
 
     @Id
@@ -278,6 +279,14 @@ public class Recruitments {
 
     public boolean isVisible() {
         return this.visibility == RecruitmentVisibility.VISIBLE;
+    }
+
+    // 기존 탈퇴·제재 사유와 참여 및 활동 상태를 보존한다.
+    public boolean hideByAdmin() {
+        if (!isVisible()) return false;
+        visibility = RecruitmentVisibility.HIDDEN;
+        hiddenReason = RecruitmentHiddenReason.ADMIN_ACTION;
+        return true;
     }
 
     // 게시글 자체의 참여 불가 사유. 참여 가능하면 null 반환

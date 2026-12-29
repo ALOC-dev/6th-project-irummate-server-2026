@@ -40,7 +40,7 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
              "gender":"MALE","department":"Engineering","phoneNumber":"010-1111-2222"}
             """;
     private static final String NICKNAME = "{\"nickname\":\"TestMate\"}";
-    private static final String PHOTO = "{\"fileName\":\"test.jpg\",\"contentType\":\"image/jpeg\"}";
+    private static final String PHOTO = "{\"fileName\":\"test.jpg\",\"contentType\":\"image/jpeg\",\"fileSize\":1024}";
     private static final String PRESIGN = "/api/certifications/presigned-url";
 
     private String recruitmentBody() {
@@ -76,7 +76,7 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
             long id = jdbc.queryForObject("SELECT id FROM users WHERE oauth_id='12345'", Long.class);
             String dir = "certifications/" + SemesterUtils.currentSemester() + "/" + id;
             String key = dir + "/example.jpg";
-            when(storage.createUploadUrl("test.jpg", "image/jpeg", dir))
+            when(storage.createUploadUrl("test.jpg", "image/jpeg", dir, 1024L))
                     .thenReturn(new PresignedUrlResponse("https://example.invalid/upload", key, "unused"));
             assertEquals(200, jsonRequest("POST", PRESIGN, token, PHOTO).statusCode());
             assertEquals(201, jsonRequest("POST", "/api/certifications", token,
