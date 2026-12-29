@@ -3,6 +3,7 @@ package com.irummate.domain.recruitment.service;
 import com.irummate.domain.notification.entity.NotificationCategory;
 import com.irummate.domain.notification.service.NotificationEvent;
 import com.irummate.domain.notification.service.NotificationService;
+import com.irummate.domain.recruitment.entity.RecruitmentHiddenReason;
 import com.irummate.domain.recruitment.entity.RecruitmentParticipantStatus;
 import com.irummate.domain.recruitment.entity.Recruitments;
 import com.irummate.domain.recruitment.repository.RecruitmentParticipantsRepository;
@@ -24,6 +25,11 @@ public class RecruitmentNotificationService {
     public void redactAuthorContent(long userId, List<UUID> recruitmentIds) {
         notifications.redactRecruitmentContent(userId, recruitmentIds.stream().map(UUID::toString).toList(),
                 Recruitments.WITHDRAWN_TITLE);
+    }
+
+    public void redactHiddenPost(Recruitments recruitment) {
+        notifications.redactRecruitmentContent(recruitment.getAuthor().getId(),
+                List.of(recruitment.getPublicId().toString()), Recruitments.HIDDEN_TITLE);
     }
 
     // 정원이 찬 경우에도 새 참여와 정원 충족을 알림 한 건으로 전달
@@ -81,8 +87,10 @@ public class RecruitmentNotificationService {
         if (eventId != null) {
             sourceId += ":" + eventId;
         }
+        String body = recruitment.getHiddenReason() == RecruitmentHiddenReason.ADMIN_ACTION
+                ? Recruitments.HIDDEN_TITLE : recruitment.getTitle();
         var event = new NotificationEvent(NotificationCategory.RECRUITMENT, type, sourceId, title,
-                recruitment.getTitle(), "RECRUITMENT", targetId, pushExpiresAt);
+                body, "RECRUITMENT", targetId, pushExpiresAt);
         notifications.publish(event, recipients);
     }
 }

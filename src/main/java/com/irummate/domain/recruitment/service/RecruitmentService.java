@@ -136,7 +136,7 @@ public class RecruitmentService {
     public RecruitmentCreateResponseDto createRecruitment(
             Long userId,
             RecruitmentCreateRequestDto request){
-        contentModerationService.validateClean(request.getTitle()); contentModerationService.validateClean(request.getPlace());
+        validatePostText(request.getCategory(), request.getTitle(), request.getPlace());
 
         // 탈퇴 또는 제재가 진행되는 동안 새 모집글을 생성할 수 없게 한다.
         Users user = usersRepository.findByIdForUpdate(userId)
@@ -168,6 +168,28 @@ public class RecruitmentService {
         return RecruitmentCreateResponseDto.from(savedRecruitment);
     }
 
+
+    private void validatePostText(RecruitmentCategory category, String title, String place) {
+        contentModerationService.validateClean(title);
+        contentModerationService.validateClean(place);
+        if (category == RecruitmentCategory.GROUP_BUY) {
+            contentModerationService.validateTrade(title);
+            contentModerationService.validateTrade(place);
+        }
+    }
+
+    @Transactional
+    public boolean hideByAdmin(UUID recruitmentId) {
+        applyLockTimeout();
+        Recruitments recruitment = recruitmentsRepository.findByPublicIdForUpdate(recruitmentId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RECRUITMENT_NOT_FOUND));
+        if (!recruitment.hideByAdmin()) {
+            return false;
+        }
+        recruitmentChatRooms.closeIfPresent(recruitment.getId());
+        recruitmentNotifications.redactHiddenPost(recruitment);
+        return true;
+    }
 
     // 게시글 생성 용 DtoToEntity 함수
     private Recruitments createRecruitmentEntity(
@@ -217,7 +239,6 @@ public class RecruitmentService {
             UUID recruitmentId,
             RecruitmentUpdateRequestDto request
     ){
-        contentModerationService.validateClean(request.getTitle()); contentModerationService.validateClean(request.getPlace());
         applyLockTimeout();
 
         // 게시글 조회
@@ -240,6 +261,8 @@ public class RecruitmentService {
         if (!request.isUpdateRequested()) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
+        // 부분 수정 요청에는 카테고리가 없으므로 잠근 게시글의 실제 유형을 사용한다.
+        validatePostText(recruitment.getCategory(), request.getTitle(), request.getPlace());
 
         // 현재 시간
         LocalDateTime now = LocalDateTime.now(clock);
