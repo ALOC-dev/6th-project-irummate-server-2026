@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
         uniqueConstraints = {
                 @UniqueConstraint(
                         name = "uk_match_requests_user_pair",
-                        columnNames = {"user_low_id", "user_high_id"}
+                        columnNames = {"user_low_id", "user_high_id", "active_pair"}
                 )
         },
         // user_low_id 조건은 유니크 인덱스(user_low_id, user_high_id)가 처리하고,
@@ -100,7 +100,6 @@ public class MatchRequests {
     @Column(name = "user_high_replenished")
     private Boolean userHighReplenished;
 
-
     public MatchStatus getStatusOf(Long userId) {
         if (userLow.getId().equals(userId)) {
             return userLowStatus;
@@ -147,6 +146,27 @@ public class MatchRequests {
         }
 
         throw new IllegalArgumentException("User is not part of this match request.");
+    }
+
+    // 과거 채팅방의 FK는 유지하면서 현재 학기의 쌍만 유일하게 제한한다.
+    @Builder.Default
+    @org.hibernate.annotations.ColumnDefault("true")
+    @Column(name = "active_pair")
+    private Boolean activePair = true;
+
+    @Column(name = "pair_ref", unique = true)
+    private java.util.UUID pairRef;
+
+    @Column(name = "contact_revision")
+    private Long contactRevision;
+
+    @Column(name = "confirmed_semester")
+    private String confirmedSemester;
+
+    public void recordConfirmation(String semester) {
+        pairRef = java.util.UUID.randomUUID();
+        contactRevision = 1L;
+        confirmedSemester = semester;
     }
 
     public boolean isHeartMatched() {

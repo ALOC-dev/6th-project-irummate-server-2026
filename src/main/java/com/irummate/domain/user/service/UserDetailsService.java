@@ -1,46 +1,45 @@
 package com.irummate.domain.user.service;
 
+import com.irummate.domain.auth.repository.LoginSessionRepository;
+import com.irummate.domain.auth.service.AppleCredentialService;
+import com.irummate.domain.certification.entity.Certification;
+import com.irummate.domain.certification.entity.CertificationStatus;
+import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.chat.entity.ChatMessage;
+import com.irummate.domain.chat.repository.ChatMessageRepository;
+import com.irummate.domain.chat.repository.ChatRoomRepository;
+import com.irummate.domain.matching.entity.MatchRequests;
+import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.notification.repository.NotificationRepository;
+import com.irummate.domain.notification.repository.PushDeviceRepository;
+import com.irummate.domain.privacy.repository.ConsentHistoryRepository;
+import com.irummate.domain.privacy.repository.PrivacyConsentsRepository;
 import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.domain.recruitment.service.RecruitmentAccountCleanupService;
-
+import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.dto.UserDetailsRequestDto;
 import com.irummate.domain.user.dto.UserDetailsResponseDto;
 import com.irummate.domain.user.dto.UserDetailsUpdateRequestDto;
 import com.irummate.domain.user.dto.UserProfileResponseDto;
 import com.irummate.domain.user.dto.UserProfileUpdateRequestDto;
 import com.irummate.domain.user.dto.UserProfileUpdateResponseDto;
+import com.irummate.domain.user.entity.AuthProvider;
 import com.irummate.domain.user.entity.UserDetails;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.KakaoProperties;
-import com.irummate.domain.user.entity.AuthProvider;
-import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
-import com.irummate.domain.auth.repository.LoginSessionRepository;
-import com.irummate.domain.certification.entity.Certification;
-import com.irummate.domain.certification.entity.CertificationStatus;
-import com.irummate.domain.certification.repository.CertificationRepository;
-import com.irummate.domain.survey.repository.UserPreferencesRepository;
-import com.irummate.domain.matching.entity.MatchRequests;
-import com.irummate.domain.matching.repository.MatchRepository;
-import com.irummate.domain.chat.entity.ChatMessage;
-import com.irummate.domain.chat.repository.ChatMessageRepository;
-import com.irummate.domain.chat.repository.ChatRoomRepository;
-import com.irummate.domain.notification.repository.PushDeviceRepository;
-import com.irummate.domain.notification.repository.NotificationRepository;
-import com.irummate.domain.privacy.repository.ConsentHistoryRepository;
-import com.irummate.domain.privacy.repository.PrivacyConsentsRepository;
 import com.irummate.global.s3.S3Utils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -65,11 +64,16 @@ import java.util.Objects;
 @Transactional(readOnly = true)
 @Slf4j
 public class UserDetailsService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects effects;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.irummate.domain.chatbot.service.FaqDailyQuota faqDailyQuota;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.irummate.domain.block.repository.UserBlockRepository userBlockRepository;
 
     public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, ChatMessageRepository chatMessageRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
         this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, chatMessageRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
     }
-
 
     private final UsersRepository usersRepository;
     private final NicknameService nicknameService;
@@ -106,6 +110,7 @@ public class UserDetailsService {
             throw new BusinessException(ErrorCode.DETAILS_ALREADY_EXISTS);
         }
 
+        if (!user.hasAgeConfirmation()) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
         privacyConsentService.requireRequiredConsents(userPk);
 
         //입력받은 데이터(Dto)를 바탕으로 실제 DB 테이블 모양새의 객체(Entity)를 조립합니다.
@@ -130,7 +135,7 @@ public class UserDetailsService {
     @Transactional
     public UserDetailsResponseDto updateDetails(Long userId, UserDetailsUpdateRequestDto request) {
         if (request.getAge() != null) validateAge(request.getAge());
-        requireActiveUserForUpdate(userId);
+        if (!requireActiveUserForUpdate(userId).hasAgeConfirmation()) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
         privacyConsentService.requireRequiredConsents(userId);
         Long userPk = Long.valueOf(userId);
 
@@ -144,6 +149,10 @@ public class UserDetailsService {
             throw new BusinessException(ErrorCode.GENDER_CHANGE_NOT_ALLOWED);
         }
 
+        if (valueChanged(userDetails.getRealName(), request.getRealName())
+                || valueChanged(userDetails.getPhoneNumber(), request.getPhoneNumber())) {
+            effects.invalidateContact(userId);
+        }
         boolean identityChanged = valueChanged(userDetails.getRealName(), request.getRealName())
                 || valueChanged(userDetails.getStudentId(), request.getStudentId())
                 || valueChanged(userDetails.getDepartment(), request.getDepartment());
@@ -235,8 +244,14 @@ public class UserDetailsService {
                 .toList();
 
         recruitmentAccountCleanup.withdraw(userPk);
+        if (faqDailyQuota != null) faqDailyQuota.deleteByUserId(userPk);
+        if (userBlockRepository != null) userBlockRepository.deleteAllByUserId(userPk);
         pushDeviceRepository.disableAllByUserId(userPk);
         notificationRepository.deleteAllByRecipientId(userPk);
+        if (effects != null) {
+            imageKeys.forEach(effects::scheduleImageDeletion);
+            effects.removeProvisionHistory(userPk);
+        }
         consentHistoryRepository.deleteAllByUserId(userPk);
         if (privacyConsentsRepository.existsById(userPk)) privacyConsentsRepository.deleteById(userPk);
         // 확정 처리와 같은 설문 → 매칭 요청 순서로 잠가 최종 확정 여부를 보존한다.
@@ -280,7 +295,7 @@ public class UserDetailsService {
                     try {
                         s3Utils.delete(key);
                     } catch (Exception e) {
-                        log.warn("Failed to delete certification image after withdrawal. key={}", key, e);
+                        log.warn("Failed to delete certification image after withdrawal: {}", e.getClass().getSimpleName());
                     }
                 });
                 if (provider == AuthProvider.KAKAO) {
@@ -299,8 +314,6 @@ public class UserDetailsService {
             }
         });
     }
-
-
 
     /**
      * 역할: DB용 객체(UserDetails)를 화면 반환용 가방(UserDetailsResponseDto)으로 변환해줍니다.

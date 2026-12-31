@@ -55,12 +55,19 @@ class MatchingCertificationTest {
     @Mock private EntityManager entityManager;
     @Mock private Query timeoutQuery;
     @Spy private Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+    @Mock private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
     @InjectMocks private MatchingService matchingService;
 
     private MatchRequests pair;
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(matchingService, "consentService", consentService);
+        var permissions = new com.irummate.domain.privacy.service.PrivacyConsentService.Eligibility(java.util.Map.of(
+                com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION, 1L,
+                com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION, 2L,
+                com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION, 3L));
+        lenient().when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of(1L, permissions, 2L, permissions));
         ReflectionTestUtils.setField(matchingService, "entityManager", entityManager);
         when(entityManager.createNativeQuery("SET LOCAL lock_timeout = '1500ms'"))
                 .thenReturn(timeoutQuery);

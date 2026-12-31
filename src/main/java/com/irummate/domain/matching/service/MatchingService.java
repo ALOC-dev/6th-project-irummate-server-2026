@@ -1,8 +1,8 @@
 package com.irummate.domain.matching.service;
 
 import com.irummate.domain.block.service.UserBlockService;
-import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.chat.service.ChatService;
 import com.irummate.domain.matching.dto.ConfirmedContactResponseDto;
 import com.irummate.domain.matching.dto.MatchingReplenishResponseDto;
 import com.irummate.domain.matching.dto.MatchingResponseDto;
@@ -43,11 +43,20 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.irummate.domain.matching.util.MatchingDtoMapper.toCardStatus;
+import static com.irummate.domain.privacy.entity.ConsentType.*;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MatchingService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects effects;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ContactConsentService contactConsent;
 
     private static final int EXISTING_CANDIDATE_LIMIT = 20;
     private static final int DAILY_CARD_COUNT = 3;
@@ -109,6 +118,7 @@ public class MatchingService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_REQUEST_NOT_FOUND));
 
         validateReceiverAvailable(myMatchRequest, receiverId, ErrorCode.NOT_CONFIRMABLE_STATUS);
+        requireRecommendation(userId, receiverId);
         validateReceiverCertification(receiverId, ErrorCode.NOT_CONFIRMABLE_STATUS);
 
         MatchStatus myStatus = myMatchRequest.getStatusOf(userId);
@@ -124,6 +134,7 @@ public class MatchingService {
         ){
             myMatchRequest.updateStatusOf(userId, MatchStatus.FINAL_CONFIRMED);
             if(myMatchRequest.isConfirmed()){
+                myMatchRequest.recordConfirmation(SemesterUtils.currentSemester(clock));
                 myMatchRequest.getUserHighPreferences().updateIsMatched();
                 myMatchRequest.getUserLowPreferences().updateIsMatched();
 
@@ -149,27 +160,13 @@ public class MatchingService {
         throw new BusinessException(ErrorCode.NOT_CONFIRMABLE_STATUS);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ConfirmedContactResponseDto getConfirmedContact(Long userId, Long receiverId) {
         if (userId.equals(receiverId)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST);
         }
 
-        MatchRequests matchRequest = matchRepository.findByIdsWithoutLock(userId, receiverId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_REQUEST_NOT_FOUND));
-
-        if (!matchRequest.isConfirmed()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "서로 최종 확정된 상대의 연락처만 조회할 수 있습니다.");
-        }
-
-        Users partner = matchRequest.getUserLow().getId().equals(userId)
-                ? matchRequest.getUserHigh()
-                : matchRequest.getUserLow();
-
-        // 확정 이력과 개인정보 조회 권한은 별도로 검증한다.
-        validateReceiverAvailable(matchRequest, receiverId, ErrorCode.FORBIDDEN);
-        userBlockService.validateNotBlocked(userId, receiverId);
-
+        Users partner = contactConsent.authorize(userId, receiverId);
         UserDetails partnerDetails = partner.getUserDetails();
         if (partnerDetails == null) {
             throw new BusinessException(ErrorCode.USER_DETAILS_REQUIRED);
@@ -181,8 +178,6 @@ public class MatchingService {
         );
     }
 
-
-
     @Transactional
     public void heart(Long userId, Long receiverId){
         applyLockTimeout();
@@ -191,6 +186,7 @@ public class MatchingService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MATCH_REQUEST_NOT_FOUND));
 
         validateReceiverAvailable(myMatchRequest, receiverId, ErrorCode.NOT_HEARTABLE_STATUS);
+        requireRecommendation(userId, receiverId);
         validateReceiverCertification(receiverId, ErrorCode.NOT_HEARTABLE_STATUS);
 
         // 나 또는 상대가 이미 다른 사람과 최종 확정됐으면 하트 거부
@@ -202,11 +198,9 @@ public class MatchingService {
         MatchStatus myStatus = myMatchRequest.getStatusOf(userId);
         MatchStatus otherStatus = myMatchRequest.getStatusOf(receiverId);
 
-
         if (myStatus == MatchStatus.CLOSED || otherStatus == MatchStatus.CLOSED) {
             throw new BusinessException(ErrorCode.NOT_HEARTABLE_STATUS);
         }
-
 
         if(
                 (myStatus.equals(MatchStatus.RECOMMENDED) && otherStatus.equals(MatchStatus.NONE))
@@ -228,7 +222,6 @@ public class MatchingService {
             return;
         }
 
-
         throw new BusinessException(ErrorCode.NOT_HEARTABLE_STATUS);
 
     }
@@ -242,8 +235,6 @@ public class MatchingService {
         notificationService.publish(event, recipientIds);
     }
 
-
-
     @Transactional
     public void reject(Long userId, Long receiverId){
         applyLockTimeout();
@@ -256,11 +247,9 @@ public class MatchingService {
         MatchStatus myStatus = targetMatchRequest.getStatusOf(userId);
         MatchStatus otherStatus = targetMatchRequest.getStatusOf(receiverId);
 
-
         if (myStatus == MatchStatus.CLOSED || otherStatus == MatchStatus.CLOSED) {
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
         }
-
 
         if(otherStatus == MatchStatus.REJECTED){
             throw new BusinessException(ErrorCode.NOT_REJECTABLE_STATUS);
@@ -281,9 +270,7 @@ public class MatchingService {
         chatService.closeMatchRoomByMatchRequestId(targetMatchRequest.getId());
     }
 
-
-
-    @Transactional(readOnly = true)
+    @Transactional
     public List<MatchingResponseDto> getMatchingStatus(Long userId){
 
         // 조회를 위한 날짜 확인
@@ -293,7 +280,6 @@ public class MatchingService {
         LocalDateTime startOfToday = now.atStartOfDay();
         LocalDateTime startOfTomorrow = now.plusDays(1).atStartOfDay();
 
-
         // 전체 리스트 조회
         List<MatchRequests> myMatchRequests = matchRepository.findAllVisibleByUserId(
                 userId,
@@ -301,12 +287,20 @@ public class MatchingService {
                 startOfTomorrow
                 );
 
-
         // 매칭 카드가 없으면 빈 리스트 전달
         if(myMatchRequests.isEmpty()){
+            consentService.require(userId, CERTIFICATION_COLLECTION, SURVEY_COLLECTION, MATCH_PROFILE_PROVISION);
             return List.of();
         }
 
+        var participants = myMatchRequests.stream()
+                .flatMap(m -> java.util.stream.Stream.of(m.getUserLow().getId(), m.getUserHigh().getId()))
+                .distinct().toList();
+        var eligible = consentService.eligibility(participants);
+        boolean hasConfirmed = myMatchRequests.stream().anyMatch(MatchRequests::isConfirmed);
+        boolean meCanRecommend = eligible.containsKey(userId) && eligible.get(userId).canRecommend();
+        if (!meCanRecommend && !hasConfirmed)
+            throw new BusinessException(ErrorCode.CONSENT_REQUIRED);
         // 반환 형식 변환 준비
         List<MatchingResponseDto> matchingResponseDtos = new ArrayList<>();
 
@@ -341,6 +335,24 @@ public class MatchingService {
                 continue;
             }
 
+            var permissions = eligible.get(other.getId());
+            boolean fullProfileAllowed = meCanRecommend && permissions != null && permissions.canRecommend()
+                    && other.getUserPreferences() != null && me.getUserPreferences() != null
+                    && other.getUserDetails() != null;
+            if (!fullProfileAllowed) {
+                if (matchRequest.isConfirmed()) {
+                    matchingResponseDtos.add(MatchingResponseDto.builder()
+                            .userId(hashIdsUtils.encode(other.getId()))
+                            .name(other.getNickname())
+                            .withdrawn(false)
+                            .imageUrl(other.getProfileImageUrl())
+                            .matchStatus(toCardStatus(myStatus, otherStatus))
+                            .matchDate(recommendedAt)
+                            .preferredAnswers(List.of())
+                            .build());
+                }
+                continue;
+            }
             // dto 형식에 맞게 전환
             MatchingResponseDto matchingResponseDto = MatchingResponseDto.builder()
                     .userId(hashIdsUtils.encode(other.getId()))
@@ -348,7 +360,7 @@ public class MatchingService {
                     .withdrawn(other.isWithdrawn())
                     .gender(other.getUserDetails().getGender())
                     .age(other.getUserDetails().getAge())
-                    .introduce(other.getUserPreferences().getIntroduce())
+                    .introduce(permissions.allows(SURVEY_INTRO_COLLECTION) ? other.getUserPreferences().getIntroduce() : null)
                     .imageUrl(other.getProfileImageUrl())
                     .department(other.getUserDetails().getDepartment())
                     .matchPercentage(matchRequest.getMatchPercentage())
@@ -366,12 +378,13 @@ public class MatchingService {
                     .matchDate(recommendedAt)
                     .build();
 
+            effects.recordProvision(other.getId(), userId, MATCH_PROFILE_PROVISION,
+                    permissions.decisions().get(MATCH_PROFILE_PROVISION), SemesterUtils.currentSemester(clock));
             matchingResponseDtos.add(matchingResponseDto);
         }
 
         return matchingResponseDtos;
     }
-
 
     @Transactional
     public void match(Long userId) {
@@ -439,6 +452,7 @@ public class MatchingService {
         if (Boolean.TRUE.equals(preference.getIsMatched())) {
             throw new BusinessException(ErrorCode.ALREADY_CONFIRMED);
         }
+        consentService.require(userId, CERTIFICATION_COLLECTION, SURVEY_COLLECTION, MATCH_PROFILE_PROVISION);
         return preference;
     }
 
@@ -465,7 +479,6 @@ public class MatchingService {
                         PageRequest.of(0, EXISTING_CANDIDATE_LIMIT)
                 );
 
-
         // 만약 후보자가 10명보다 적으면 후보자를 추가(10명 추가)
         // 흡연 조건이 걸린 후보자 탐색
         if(candidates.size() < 10){
@@ -489,13 +502,11 @@ public class MatchingService {
                 10
             );
 
-
             // 추가할 MatchRequest
             // 점수까지 계산된 후보자들
             // L2 거리로 가져온 후보자들의 점수에 가중치 부여 후 MatchRequest로 변환하는 createCandidates 함수 호출
             List<MatchRequests> newMatchRequests =
                     createCandidates(me, recommendationCandidates);
-
 
             // 후보자가 추가되었으면 저장 및 후보자 재탐색 수행
             if(!newMatchRequests.isEmpty()) {
@@ -503,7 +514,6 @@ public class MatchingService {
                 // 추가된 후보자들을 한 번의 INSERT로 저장
                 // 이미 존재하는 쌍은 ON CONFLICT로 건너뜀
                 insertCandidatesIfAbsent(newMatchRequests, now);
-
 
                 // 후보자들을 다시 정렬해 탐색
                 candidates =
@@ -538,14 +548,11 @@ public class MatchingService {
                     10
             );
 
-
             // 추가할 MatchRequest
             // 점수까지 계산된 후보자들
             // L2 거리로 가져온 후보자들의 점수에 가중치 부여 후 MatchRequest로 변환하는 createCandidates 함수 호출
             List<MatchRequests> newMatchRequests =
                     createCandidates(me, recommendationCandidates);
-
-
 
             // 후보자가 추가되었으면 저장 및 후보자 재탐색 수행
             if(!newMatchRequests.isEmpty()) {
@@ -553,7 +560,6 @@ public class MatchingService {
                 // 추가된 후보자들을 한 번의 INSERT로 저장
                 // 이미 존재하는 쌍은 ON CONFLICT로 건너뜀
                 insertCandidatesIfAbsent(newMatchRequests, now);
-
 
                 // 후보자들을 다시 정렬해 탐색
                 candidates =
@@ -621,12 +627,10 @@ public class MatchingService {
             return List.of();
         }
 
-
         // 후보자들의 userId를 필터링
         List<Long> candidateUserIds = recommendationCandidates.stream()
                 .map(UserPreferencesRepository.RecommendationCandidate :: getUserId)
                 .toList();
-
 
         // 상대방 Users와 UserPreferences를 모두 fetch
         Map<Long, Users> usersById = usersRepository.findAllByIdsWithPreferences(candidateUserIds)
@@ -651,7 +655,6 @@ public class MatchingService {
             // 가중치 부여를 위한 매칭 점수 변수
             Double matchPercentage = recommendationCandidate.getMatchPercentage();
 
-
             // 흡연 조건 완화 시
             // 흡연 여부가 일치하지 않는지 확인
             boolean smokingMismatch = !Objects.equals(
@@ -669,7 +672,6 @@ public class MatchingService {
             Users higher = (me.getId() >= other.getId())? me:other;
             Users lower = (me.getId() >= other.getId())? other:me;
 
-
             // lower가 중요하게 생각하는 항목 일치 여부 확인
             long lowUserImportantFieldMatchCount = lower.getUserPreferences().getVisibleProfileFields().stream()
                     .distinct()
@@ -685,7 +687,6 @@ public class MatchingService {
                     })
                     .count();
 
-
             // 항목 일치 개수에 따른 가중치 부여
             switch ((int) lowUserImportantFieldMatchCount){
                 case 1: matchPercentage += 1.5; break;
@@ -693,7 +694,6 @@ public class MatchingService {
                 case 3: matchPercentage += 5.0; break;
                 default: break;
             }
-
 
             // higher가 중요하게 생각하는 항목 일치 여부 확인
             long highUserImportantFieldMatchCount = higher.getUserPreferences().getVisibleProfileFields().stream()
@@ -718,7 +718,6 @@ public class MatchingService {
                 default: break;
             }
 
-
             newMatchRequests.add(MatchRequests.builder()
                     .userHigh(higher)
                     .userLow(lower)
@@ -734,7 +733,6 @@ public class MatchingService {
 
         return newMatchRequests;
     }
-
 
     /**
      * 역할: match request 상대방(receiver)이 여전히 매칭 가능한 유저인지 검증합니다.
@@ -758,6 +756,14 @@ public class MatchingService {
     }
 
     // 추천 이후 인증이 만료되었으면 하트·확정 거부
+    private void requireRecommendation(Long actor, Long receiver) {
+        var eligible = consentService.eligibility(List.of(actor, receiver));
+        for (var user : List.of(actor, receiver)) {
+            if (!eligible.containsKey(user) || !eligible.get(user).canRecommend())
+                throw new BusinessException(ErrorCode.CONSENT_REQUIRED);
+        }
+    }
+
     private void validateReceiverCertification(Long receiverId, ErrorCode errorCode) {
         if (!certificationRepository.existsApprovedCertification(
                 receiverId,
@@ -767,7 +773,6 @@ public class MatchingService {
             throw new BusinessException(errorCode);
         }
     }
-
 
     // 최종 매칭 확정 시 확정된 MatchRequest를 제외한
     // 두 사용자의 다른 MatchRequest 상태를 한 번에 CLOSED 처리
@@ -779,7 +784,6 @@ public class MatchingService {
                 LocalDateTime.now(clock)
         );
     }
-
 
     // 정지 등의 사유로 사용자의 진행 중인 MatchRequest를 CLOSED 처리
     // 사용자와 관련된 채팅방도 함께 종료
@@ -801,6 +805,5 @@ public class MatchingService {
         //    → 확정 처리와 같은 테이블 순서(match_requests → chat_rooms)
         chatService.closeMatchRoomsByUserId(userId);
     }
-
 
 }

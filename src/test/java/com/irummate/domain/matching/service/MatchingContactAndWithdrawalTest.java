@@ -37,6 +37,8 @@ class MatchingContactAndWithdrawalTest {
     @Mock private UserBlockService userBlockService;
     @Mock private HashIdsUtils hashIdsUtils;
     @Spy private Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+    @Mock private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
+    @Mock private com.irummate.domain.privacy.service.ContactConsentService contactConsent;
     @InjectMocks private MatchingService matchingService;
 
     private Users low;
@@ -45,6 +47,8 @@ class MatchingContactAndWithdrawalTest {
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(matchingService, "consentService", consentService);
+        ReflectionTestUtils.setField(matchingService, "contactConsent", contactConsent);
         low = user(1L);
         high = user(2L);
         pair = MatchRequests.builder().userLow(low).userHigh(high)
@@ -59,55 +63,19 @@ class MatchingContactAndWithdrawalTest {
     void confirmedContactReturnsExistingResponseForEitherPartner(boolean lowRequests) {
         Long requester = lowRequests ? 1L : 2L;
         Long partner = lowRequests ? 2L : 1L;
-        when(matchRepository.findByIdsWithoutLock(requester, partner)).thenReturn(Optional.of(pair));
+        when(contactConsent.authorize(requester, partner)).thenReturn(lowRequests ? high : low);
 
         var contact = matchingService.getConfirmedContact(requester, partner);
 
         assertThat(contact.getPartnerName()).isEqualTo("name-" + partner);
         assertThat(contact.getPartnerPhoneNumber()).isEqualTo("010-0000-0000");
-        verify(userBlockService).validateNotBlocked(requester, partner);
+        verify(contactConsent).authorize(requester, partner);
     }
 
     @Test
-    void oneSidedConfirmationDoesNotExposeContact() {
-        pair.updateStatusOf(2L, MatchStatus.HEART);
-        when(matchRepository.findByIdsWithoutLock(1L, 2L)).thenReturn(Optional.of(pair));
-
-        assertDenied(ErrorCode.FORBIDDEN);
-        verifyNoInteractions(userBlockService);
-    }
-
-    @Test
-    void contactIsDeniedWhileBlockedAndRestoredAfterUnblock() {
-        when(matchRepository.findByIdsWithoutLock(1L, 2L)).thenReturn(Optional.of(pair));
-        doThrow(new BusinessException(ErrorCode.USER_BLOCKED)).doNothing()
-                .when(userBlockService).validateNotBlocked(1L, 2L);
-
-        assertDenied(ErrorCode.USER_BLOCKED);
-        assertThat(matchingService.getConfirmedContact(1L, 2L).getPartnerName()).isEqualTo("name-2");
-        assertThat(pair.isConfirmed()).isTrue();
-    }
-
-    @Test
-    void contactIsDeniedWhileBannedAndRestoredAfterUnban() {
-        when(matchRepository.findByIdsWithoutLock(1L, 2L)).thenReturn(Optional.of(pair));
-        high.ban();
-        assertDenied(ErrorCode.FORBIDDEN);
-
-        high.unban();
-        assertThat(matchingService.getConfirmedContact(1L, 2L).getPartnerName()).isEqualTo("name-2");
-        assertThat(pair.isConfirmed()).isTrue();
-    }
-
-    @Test
-    void confirmedWithdrawalDeniesContactEvenIfDetailsAreStillLoaded() {
-        when(matchRepository.findByIdsWithoutLock(1L, 2L)).thenReturn(Optional.of(pair));
-        high.withdraw();
-        pair.closeForWithdrawal(2L, LocalDateTime.now(clock));
-
-        assertDenied(ErrorCode.FORBIDDEN);
-        assertThat(pair.isConfirmed()).isTrue();
-        verifyNoInteractions(userBlockService);
+    void unavailableContactIsNeverReturned() {
+        when(contactConsent.authorize(1L, 2L)).thenThrow(new BusinessException(ErrorCode.CONTACT_UNAVAILABLE));
+        assertDenied(ErrorCode.CONTACT_UNAVAILABLE);
     }
 
     @ParameterizedTest
@@ -122,6 +90,11 @@ class MatchingContactAndWithdrawalTest {
         // 실제 탈퇴와 마찬가지로 상세 정보·설문이 없는 경우에도 카드가 유지되어야 한다.
         ReflectionTestUtils.setField(withdrawn, "userDetails", null);
         when(matchRepository.findAllVisibleByUserId(eq(remainingId), any(), any())).thenReturn(List.of(pair));
+        var permissions = new com.irummate.domain.privacy.service.PrivacyConsentService.Eligibility(java.util.Map.of(
+                com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION, 1L,
+                com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION, 2L,
+                com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION, 3L));
+        when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of(remainingId, permissions));
         when(hashIdsUtils.encode(withdrawnId)).thenReturn("withdrawn-id");
 
         assertThat(pair.isConfirmed()).isTrue();
@@ -154,6 +127,23 @@ class MatchingContactAndWithdrawalTest {
         assertThat(pair.getClosedAt()).isEqualTo(now);
         assertThat(pair.getUserLowPreferences()).isNull();
         assertThat(pair.getUserHighPreferences()).isNotNull();
+    }
+
+    @Test
+    void confirmedPartnerRemainsVisibleWithoutSurveyOrConsentAfterDeletion() {
+        when(matchRepository.findAllVisibleByUserId(eq(1L), any(), any())).thenReturn(List.of(pair));
+        when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of());
+        when(hashIdsUtils.encode(2L)).thenReturn("partner-2");
+        var card = matchingService.getMatchingStatus(1L).getFirst();
+        assertThat(card.getUserId()).isEqualTo("partner-2");
+        assertThat(card.getName()).isEqualTo("nickname-2");
+        assertThat(card.isWithdrawn()).isFalse();
+        assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
+        assertThat(card.getIntroduce()).isNull();
+        assertThat(card.getSmokingStatus()).isNull();
+        assertThat(card.getAge()).isNull();
+        assertThat(card.getDepartment()).isNull();
+        assertThat(card.getPreferredAnswers()).isEmpty();
     }
 
     private void assertDenied(ErrorCode errorCode) {

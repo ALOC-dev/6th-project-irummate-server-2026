@@ -3,7 +3,6 @@ package com.irummate.domain.privacy.controller;
 import com.irummate.domain.privacy.dto.ConsentRequests.ChangeRequest;
 import com.irummate.domain.privacy.dto.ConsentRequests.OnboardingRequest;
 import com.irummate.domain.privacy.dto.ConsentsResponse;
-import com.irummate.domain.privacy.entity.ConsentChoice;
 import com.irummate.domain.privacy.entity.ConsentType;
 import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.global.exception.BusinessException;
@@ -23,18 +22,20 @@ public class PrivacyConsentController {
     private final PrivacyConsentService service;
 
     @GetMapping("/me")
-    public GlobalApiResponse<ConsentsResponse> findMine(@AuthenticationPrincipal Long userId) {
+    public GlobalApiResponse<ConsentsResponse> findMine(@AuthenticationPrincipal Long userId,
+                                                         @RequestParam(required = false) String include,
+                                                         jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return GlobalApiResponse.success(HttpStatus.OK, "동의 상태 조회 성공",
-                new ConsentsResponse(service.findMyConsents(userId)));
+                service.findMine(userId, "contact".equals(include)));
     }
 
     @PostMapping("/onboarding")
     public ResponseEntity<Void> submit(@AuthenticationPrincipal Long userId,
                                        @Valid @RequestBody OnboardingRequest request) {
         var profile = request.profileCollection();
-        var ai = request.aiCertTraining();
-        Boolean aiAgreed = ai == null ? null : ai.agreed(); String aiVersion = ai == null ? null : ai.documentVersion();
-        service.submitOnboarding(userId, request.termsOfService().agreed(), request.termsOfService().documentVersion(), profile.agreed(), profile.documentVersion(), aiAgreed, aiVersion);
+        service.submitOnboarding(userId, request.termsOfService().agreed(), request.termsOfService().documentVersion(),
+                profile.agreed(), profile.documentVersion(), null, null);
         return ResponseEntity.noContent().build();
     }
 
@@ -44,17 +45,7 @@ public class PrivacyConsentController {
         ConsentType consentType;
         try { consentType = ConsentType.valueOf(type); }
         catch (IllegalArgumentException e) { throw new BusinessException(ErrorCode.INVALID_CONSENT_TYPE); }
-        if (consentType == ConsentType.FAQ_OPENAI_TRANSFER) {
-            service.changeFaqTransferConsent(userId, request.action(), request.documentVersion());
-        } else if (consentType == ConsentType.AI_CERT_TRAINING) {
-            if (request.action() == ConsentChoice.Action.DECLINE)
-                throw new BusinessException(ErrorCode.INVALID_INPUT);
-            service.changeAiConsent(userId, request.action(), request.documentVersion());
-        } else if (consentType.ordinal() >= ConsentType.CERTIFICATION_COLLECTION.ordinal()) {
-            service.changeHistoryConsent(userId, consentType, request.action(), request.documentVersion());
-        } else {
-            service.agreeRequiredConsent(userId, consentType, request.action(), request.documentVersion());
-        }
+        service.change(userId, consentType, request);
         return ResponseEntity.noContent().build();
     }
 }

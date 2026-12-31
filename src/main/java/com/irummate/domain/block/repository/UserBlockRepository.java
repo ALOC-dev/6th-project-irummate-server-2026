@@ -63,6 +63,10 @@ public interface UserBlockRepository extends JpaRepository<UserBlock, Long> {
     // 해제 시 지정된 실행자 → 대상 관계만 삭제한다.
     int deleteBlock(@Param("blockerId") Long blockerId, @Param("blockedId") Long blockedId);
 
+    @Modifying
+    @Query("DELETE FROM UserBlock b WHERE b.blocker.id = :userId OR b.blocked.id = :userId")
+    int deleteAllByUserId(@Param("userId") Long userId);
+
     @Query(value = """
             SELECT b.blocked.id AS userId, b.blocked.nickname AS nickname,
             case when b.blocked.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN then true else false end as withdrawn,

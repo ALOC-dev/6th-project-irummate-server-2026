@@ -24,7 +24,7 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
              "gender":"MALE","department":"Engineering","phoneNumber":"010-1111-2222"}
             """;
     private static final String ONBOARDING = """
-            {"termsOfService":{"agreed":true,"documentVersion":"1.0"},"profileCollection":{"agreed":true,"documentVersion":"1.0"},
+            {"termsOfService":{"agreed":true,"documentVersion":"2.0"},"profileCollection":{"agreed":true,"documentVersion":"2.0"},
              "aiCertTraining":{"agreed":false,"documentVersion":"1.0"}}
             """;
 
@@ -43,12 +43,12 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         assertCode(403, "PROFILE_CONSENT_REQUIRED",
                 jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING.replace("true", "false")));
         assertCode(409, "CONSENT_VERSION_CONFLICT",
-                jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING.replace("1.0", "2.0")));
+                jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING.replace("2.0", "1.0")));
         assertEquals(0, historyCount());
 
         jdbc.execute("""
                 ALTER TABLE privacy_consent_history
-                ADD CONSTRAINT reject_ai_history_for_test CHECK (consent_type <> 'AI_CERT_TRAINING')
+                ADD CONSTRAINT reject_ai_history_for_test CHECK (consent_type <> 'TERMS_OF_SERVICE')
                 """);
         try {
             assertEquals(500, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
@@ -64,9 +64,9 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(204, first.get().statusCode());
         assertEquals(204, retry.get().statusCode());
-        assertEquals(3, historyCount());
+        assertEquals(2, historyCount());
         assertEquals("AGREED", consentStatus(alice, 0));
-        assertEquals("DECLINED", consentStatus(alice, 1));
+        assertEquals("NOT_DECIDED", consentStatus(alice, 1));
         assertEquals("NOT_DECIDED", consentStatus(bob, 0));
         assertCode(400, "AGE_REQUIREMENT_NOT_MET",
                 jsonRequest("POST", "/api/users/details", alice, DETAILS.replace("\"age\":20", "\"age\":13")));
@@ -81,20 +81,17 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
                 jsonRequest("PATCH", "/api/users/details", alice, "{\"age\":20}"));
         String terms = CONSENTS + "/TERMS_OF_SERVICE";
         assertEquals(204, jsonRequest("PUT", terms, alice,
-                "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}").statusCode());
+                "{\"action\":\"AGREE\",\"documentVersion\":\"2.0\"}").statusCode());
         assertEquals(204, jsonRequest("PUT", terms, alice,
-                "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}").statusCode());
-        assertEquals(4, historyCount());
+                "{\"action\":\"AGREE\",\"documentVersion\":\"2.0\"}").statusCode());
+        assertEquals(3, historyCount());
 
         String ai = CONSENTS + "/AI_CERT_TRAINING";
-        assertEquals(204, jsonRequest("PUT", ai, alice, """
-                {"action":"AGREE","documentVersion":"1.0"}
-                """).statusCode());
-        assertEquals(204, jsonRequest("PUT", ai, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
-        assertEquals(204, jsonRequest("PUT", ai, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
+        assertCode(400, "INVALID_CONSENT_TYPE", jsonRequest("PUT", ai, alice,
+                "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}"));
         assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
-        assertEquals("WITHDRAWN", consentStatus(alice, 1));
-        assertEquals(6, historyCount());
+        assertEquals("NOT_DECIDED", consentStatus(alice, 1));
+        assertEquals(3, historyCount());
         assertCode(403, "CONSENT_NOT_WITHDRAWABLE",
                 jsonRequest("PUT", CONSENTS + "/PROFILE_COLLECTION", alice, "{\"action\":\"WITHDRAW\"}"));
     }
@@ -132,7 +129,9 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM privacy_consent_history "
                 + "WHERE user_id = ? AND consent_type = 'FAQ_OPENAI_TRANSFER'", Integer.class, ALICE));
-        assertEquals(204, jsonRequest("PUT", faq, alice, agree).statusCode());
+        var withdrawal = consent(alice, "FAQ_OPENAI_TRANSFER").path("decisionId").asLong();
+        assertEquals(204, jsonRequest("PUT", faq, alice,
+                agree.replace("}", ",\"expectedDecisionId\":" + withdrawal + "}")).statusCode());
         jdbc.update("UPDATE privacy_consent_history SET document_version='0.9' WHERE user_id=? AND consent_type=?",
                 ALICE, "FAQ_OPENAI_TRANSFER");
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
@@ -140,7 +139,7 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
     }
 
     @Test
-    void usageAnalyticsIsOptionalAndEveryConsentTypeCanBeStoredAfterMigration() throws Exception {
+    void inactiveTypesAreBlockedEvenWhenDatabaseAcceptsAllTypes() throws Exception {
         jdbc.execute("DROP TABLE privacy_consent_history, privacy_consents");
         jdbc.execute(Files.readString(Path.of("migration-privacy-consents.sql")));
         jdbc.execute("""
@@ -159,21 +158,17 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         assertEquals("1.0", undecided.path("currentDocumentVersion").asText());
 
         assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
-        assertCode(400, "INVALID_INPUT", jsonRequest("PUT", usage, alice, agree.replace("AGREE", "DECLINE")));
-        assertCode(409, "CONSENT_VERSION_CONFLICT", jsonRequest("PUT", usage, alice, agree.replace("1.0", "2.0")));
-        assertEquals(204, jsonRequest("PUT", usage, alice, agree).statusCode());
-        assertEquals("AGREED", consent(alice, "USAGE_ANALYTICS").path("status").asText());
-        assertEquals(204, jsonRequest("PUT", usage, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
-        assertEquals("WITHDRAWN", consent(alice, "USAGE_ANALYTICS").path("status").asText());
-        assertEquals(204, jsonRequest("PUT", usage, alice, agree).statusCode());
-        assertEquals("AGREED", consent(alice, "USAGE_ANALYTICS").path("status").asText());
-
-        for (String type : List.of("AI_CERT_TRAINING", "FAQ_OPENAI_TRANSFER", "CERTIFICATION_COLLECTION",
-                "SURVEY_COLLECTION", "MATCH_PROFILE_PROVISION", "APPLE_LOGIN_TRANSFER", "PUSH_TRANSFER")) {
-            assertEquals(204, jsonRequest("PUT", CONSENTS + "/" + type, alice, agree).statusCode(), type);
+        for (String type : List.of("AI_CERT_TRAINING", "APPLE_LOGIN_TRANSFER", "PUSH_TRANSFER", "USAGE_ANALYTICS")) {
+            assertCode(400, "INVALID_CONSENT_TYPE", jsonRequest("PUT", CONSENTS + "/" + type, alice, agree));
+        }
+        for (ConsentType type : ConsentType.values()) {
+            jdbc.update("""
+                    INSERT INTO privacy_consent_history(user_id, consent_type, action, document_version, created_at)
+                    VALUES (?, ?, 'AGREE', '1.0', now())
+                    """, BOB, type.name());
         }
         assertEquals(ConsentType.values().length, jdbc.queryForObject(
-                "SELECT count(DISTINCT consent_type) FROM privacy_consent_history WHERE user_id = ?", Integer.class, ALICE));
+                "SELECT count(DISTINCT consent_type) FROM privacy_consent_history WHERE user_id = ?", Integer.class, BOB));
     }
 
     private JsonNode consent(String token, String type) throws Exception {
