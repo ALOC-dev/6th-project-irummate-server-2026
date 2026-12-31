@@ -7,6 +7,9 @@ import com.irummate.domain.certification.dto.CertificationRequestDto;
 import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
+import com.irummate.domain.notification.entity.NotificationCategory;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
@@ -46,12 +49,13 @@ class CertificationPublicIdTest {
     private final UsersRepository usersRepository = mock(UsersRepository.class);
     private final UserDetailsRepository userDetailsRepository = mock(UserDetailsRepository.class);
     private final S3Utils s3Utils = mock(S3Utils.class);
+    private final NotificationService notifications = mock(NotificationService.class);
     private final HashIdsUtils hashIdsUtils = new HashIdsUtils("certification-test", "8");
     private final CertificationService service = new CertificationService(
             repository, usersRepository, userDetailsRepository, hashIdsUtils, s3Utils,
             Clock.system(ZoneId.of("Asia/Seoul")));
     private final AdminCertificationService adminService = new AdminCertificationService(
-            repository, hashIdsUtils, s3Utils, usersRepository);
+            repository, hashIdsUtils, s3Utils, usersRepository, null, notifications);
     private final Users user = Users.builder().oauthId("certification-test").nickname("사용자").build();
     private final String semester = SemesterUtils.currentSemester();
     private final String imageKey = "certifications/" + semester + "/7/new.png";
@@ -258,6 +262,10 @@ class CertificationPublicIdTest {
             assertThat(certification.getExpiresAt()).isEqualTo(expectedExpiration);
             semesters.verify(SemesterUtils::currentSemester, times(1));
             verify(repository).flush();
+            verify(notifications).publish(argThat(event ->
+                    event.category() == NotificationCategory.CERTIFICATION
+                            && event.type().equals("CERTIFICATION_APPROVED")
+                            && event.targetId().equals(certification.getPublicId().toString())), eq(List.of(7L)));
             verifyNoInteractions(s3Utils);
         }
     }
@@ -269,6 +277,10 @@ class CertificationPublicIdTest {
         Users admin = Users.builder().oauthId("admin").nickname("관리자").build();
         when(usersRepository.findById(2L)).thenReturn(Optional.of(admin));
         String comment = "가".repeat(500);
+        doAnswer(invocation -> {
+            ReflectionTestUtils.setField(certification, "version", 1L);
+            return null;
+        }).when(repository).flush();
 
         var response = adminService.rejectCertification(2L, certification.getPublicId(), rejectionRequest(0L, comment));
 
@@ -278,6 +290,10 @@ class CertificationPublicIdTest {
         assertThat(certification.getReviewedAt()).isNotNull().isEqualTo(response.getReviewedAt());
         assertThat(certification.getExpiresAt()).isNull();
         verify(repository).flush();
+        String publicId = certification.getPublicId().toString();
+        verify(notifications).publish(new NotificationEvent(NotificationCategory.CERTIFICATION,
+                "CERTIFICATION_REJECTED", publicId + ":1", "기숙사 인증 결과",
+                "기숙사 인증이 반려됐어요. 앱에서 사유를 확인해 주세요.", "CERTIFICATION", publicId), List.of(7L));
         verifyNoInteractions(s3Utils);
     }
 
@@ -296,6 +312,7 @@ class CertificationPublicIdTest {
         assertThat(approval.getErrorCode()).isEqualTo(ErrorCode.CERTIFICATION_ALREADY_PROCESSED);
         assertThat(rejection.getErrorCode()).isEqualTo(ErrorCode.CERTIFICATION_ALREADY_PROCESSED);
         assertThat(certification.getCertificationStatus()).isEqualTo(status);
+        verifyNoInteractions(notifications);
         verify(repository, never()).flush();
         verify(usersRepository, never()).findById(2L);
     }

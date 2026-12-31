@@ -8,6 +8,9 @@ import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.certification.service.CertificationLifecycleService;
+import com.irummate.domain.notification.entity.NotificationCategory;
+import com.irummate.domain.notification.service.NotificationEvent;
+import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
@@ -52,9 +55,10 @@ public class AdminCertificationService {
     private final S3Utils s3Utils;
     private final UsersRepository usersRepository;
     private final CertificationLifecycleService certificationLifecycleService;
+    private final NotificationService notifications;
 
     public AdminCertificationService(CertificationRepository a, HashIdsUtils b, S3Utils c, UsersRepository d) {
-        this(a, b, c, d, null);
+        this(a, b, c, d, null, null);
     }
 
     public AdminCertificationPageResponseDto getCertifications(
@@ -97,12 +101,7 @@ public class AdminCertificationService {
 
         consentService.require(certification.getUser().getId(), CERTIFICATION_COLLECTION);
         certification.approve(admin, null, semesterExpiresAt(certification.getSemester()));
-        // 갱신된 버전을 응답에 반영하고 낙관적 잠금 충돌 확인
-        certificationRepository.flush();
-        effects.scheduleImageDeletion(certification.getImageKey());
-        purgeImageAfterCommit(certification.getId(), certification.getImageKey());
-
-        return toResponse(certification, null);
+        return finishReview(certification, "CERTIFICATION_APPROVED", "기숙사 인증이 승인됐어요.");
     }
 
     @Transactional
@@ -114,7 +113,16 @@ public class AdminCertificationService {
 
         consentService.require(certification.getUser().getId(), CERTIFICATION_COLLECTION);
         certification.reject(admin, requestDto.getAdminComment());
+        return finishReview(certification, "CERTIFICATION_REJECTED", "기숙사 인증이 반려됐어요. 앱에서 사유를 확인해 주세요.");
+    }
+
+    private AdminCertificationResponseDto finishReview(Certification certification, String type, String body) {
+        // 재제출해도 공개 ID는 같으므로 심사 저장 후의 버전으로 각 회차를 구분한다.
         certificationRepository.flush();
+        String publicId = certification.getPublicId().toString();
+        var event = new NotificationEvent(NotificationCategory.CERTIFICATION, type,
+                publicId + ":" + certification.getVersion(), "기숙사 인증 결과", body, "CERTIFICATION", publicId);
+        notifications.publish(event, List.of(certification.getUser().getId()));
         effects.scheduleImageDeletion(certification.getImageKey());
         purgeImageAfterCommit(certification.getId(), certification.getImageKey());
 
