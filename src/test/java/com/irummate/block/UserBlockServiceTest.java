@@ -30,7 +30,13 @@ class UserBlockServiceTest {
     @Mock UserPreferencesRepository preferences;
     @Mock MatchRepository matches;
     @Mock HashIdsUtils hashIds;
+    @Mock com.irummate.domain.privacy.service.ConsentEffects effects;
     @InjectMocks UserBlockService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void injectEffects() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "effects", effects);
+    }
 
     @Test void blocksExistingUser() {
         when(users.existsById(1L)).thenReturn(true);

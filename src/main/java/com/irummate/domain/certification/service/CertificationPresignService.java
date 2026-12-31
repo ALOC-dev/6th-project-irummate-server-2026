@@ -26,18 +26,23 @@ import java.time.*;
 import java.util.ArrayDeque;
 import java.util.Deque;
 
+import static com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION;
+
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class CertificationPresignService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
 
     private final S3Utils s3Utils;
     private final UsersRepository usersRepository;
     private final UserDetailsRepository userDetailsRepository;
     private final CertificationRepository certificationRepository;
     private final Clock clock;
-
 
     @Value("${certification.upload-url.rate-limit.window}")
     private String uploadRequestWindowValue;
@@ -47,7 +52,6 @@ public class CertificationPresignService {
 
     private Duration uploadRequestWindow;
     private Cache<Long, Deque<Instant>> uploadRequests;
-
 
     @PostConstruct
     private void initializeUploadRequestCache() {
@@ -59,10 +63,10 @@ public class CertificationPresignService {
                 .build();
     }
 
-
+    @Transactional
     public CertificationPresignResponseDto createUploadUrl(Long userId, CertificationPresignRequestDto requestDto) {
 
-        Users me = usersRepository.findById(userId)
+        Users me = usersRepository.findByIdForUpdate(userId)
                 .orElseThrow(()->new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         if(me.getStatus() != UserStatus.ACTIVE){
@@ -74,16 +78,17 @@ public class CertificationPresignService {
         }
 
         String semester = SemesterUtils.currentSemester(clock);
+        consentService.require(userId, CERTIFICATION_COLLECTION);
         ensureUploadUrlIssuable(userId, semester);
 
-
         checkAndRecordUploadRequest(userId);
-
 
         String dirName = "certifications/" + semester + "/" + userId;
 
         PresignedUrlResponse presignedUrlResponse = s3Utils.createUploadUrl(requestDto.getFileName(), requestDto.getContentType(), dirName, requestDto.getFileSize());
 
+        jdbc.update("insert into certification_image_cleanup(image_key, due_at) values (?, now() + interval '7 days')",
+                presignedUrlResponse.key());
         return CertificationPresignResponseDto.builder()
                 .uploadUrl(presignedUrlResponse.presignedUrl())
                 .imageKey(presignedUrlResponse.key())
@@ -100,7 +105,6 @@ public class CertificationPresignService {
                     throw new BusinessException(ErrorCode.CERTIFICATION_ALREADY_EXISTS);
                 });
     }
-
 
     // 사용자별 최근 발급 요청을 검사하고 기록
     private void checkAndRecordUploadRequest(Long userId) {
@@ -128,6 +132,5 @@ public class CertificationPresignService {
             return history;
         });
     }
-
 
 }

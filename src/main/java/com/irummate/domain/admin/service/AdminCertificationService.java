@@ -32,11 +32,18 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import static com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION;
+
 @Service
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @Transactional(readOnly = true)
 @Slf4j
 public class AdminCertificationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects effects;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
 
     private static final Pattern SEMESTER_FORMAT = Pattern.compile("[0-9]{4}-[12]");
 
@@ -75,6 +82,7 @@ public class AdminCertificationService {
 
     public AdminCertificationResponseDto getCertification(UUID certificationId) {
         Certification certification = getCertificationEntity(certificationId);
+        if (certification.getImageKey() != null) consentService.require(certification.getUser().getId(), CERTIFICATION_COLLECTION);
         String imageUrl = certification.getImageKey() == null ? null : s3Utils.createDownloadUrl(certification.getImageKey());
         return toResponse(certification, imageUrl);
     }
@@ -87,9 +95,11 @@ public class AdminCertificationService {
         ensureCurrentSemester(certification, SemesterUtils.currentSemester());
         Users admin = getAdmin(adminUserId);
 
+        consentService.require(certification.getUser().getId(), CERTIFICATION_COLLECTION);
         certification.approve(admin, null, semesterExpiresAt(certification.getSemester()));
         // 갱신된 버전을 응답에 반영하고 낙관적 잠금 충돌 확인
         certificationRepository.flush();
+        effects.scheduleImageDeletion(certification.getImageKey());
         purgeImageAfterCommit(certification.getId(), certification.getImageKey());
 
         return toResponse(certification, null);
@@ -102,8 +112,10 @@ public class AdminCertificationService {
         ensureReviewVersion(certification, requestDto.getExpectedVersion());
         Users admin = getAdmin(adminUserId);
 
+        consentService.require(certification.getUser().getId(), CERTIFICATION_COLLECTION);
         certification.reject(admin, requestDto.getAdminComment());
         certificationRepository.flush();
+        effects.scheduleImageDeletion(certification.getImageKey());
         purgeImageAfterCommit(certification.getId(), certification.getImageKey());
 
         return toResponse(certification, null);

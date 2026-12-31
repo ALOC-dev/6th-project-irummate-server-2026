@@ -196,6 +196,69 @@ class IrummateApplicationTests {
     private MatchingService matchingService;
 
     @Autowired
+    private com.irummate.domain.privacy.service.ContactConsentService contactConsent;
+
+    @Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects consentEffects;
+
+    @Test
+    @Transactional
+    void semesterRolloverKeepsRoomAndAllowsSamePairAgain() {
+        Long a = savePreferences("rollover-a", 1, 1, "FEMALE");
+        Long b = savePreferences("rollover-b", 1, 1, "FEMALE");
+        Long id = saveHeartMatchWithRoom(a, b);
+        jdbcTemplate.update("update match_requests set created_at = ? where match_request_id = ?",
+                LocalDateTime.now().minusYears(1), id);
+        consentEffects.expireBefore(java.time.LocalDate.now());
+        entityManager.clear();
+        assertThat(matchRepository.findByIdsWithoutLock(a, b)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from chat_rooms where match_request_id = ?", Integer.class, id)).isOne();
+        assertThat(matchRepository.insertCandidateIfAbsent(a, b, a, b, 90.0)).isOne();
+        assertThat(matchRepository.findByIdsWithoutLock(a, b).orElseThrow().getId()).isNotEqualTo(id);
+    }
+
+    @Test
+    @Transactional
+    void contactRequiresBothDecisionsAndStopsAfterWithdrawalEvenAfterSurveyDeletion() {
+        Long a = savePreferences("consent-a", 1, 1, "FEMALE");
+        Long b = savePreferences("consent-b", 1, 1, "FEMALE");
+        saveApprovedMatchingCertifications(a, b);
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        jdbcTemplate.update("""
+                insert into matching_config(config_id, survey_start_date, match_start_date, match_end_date, updated_at)
+                values (1, ?, ?, ?, ?) on conflict (config_id) do update set match_start_date = excluded.match_start_date,
+                match_end_date = excluded.match_end_date
+                """, now.minusDays(2), now.minusDays(1), now.plusDays(1), now);
+        Long id = saveHeartMatchWithRoom(a, b);
+        var pair = entityManager.find(MatchRequests.class, id);
+        pair.updateStatusOf(a, MatchStatus.FINAL_CONFIRMED);
+        pair.updateStatusOf(b, MatchStatus.FINAL_CONFIRMED);
+        pair.recordConfirmation(SemesterUtils.currentSemester());
+        entityManager.flush();
+        entityManager.clear();
+        var grant = new com.irummate.domain.privacy.dto.ConsentRequests.ChangeRequest(
+                com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE, "1.0", null, null, pair.getPairRef(), 1L);
+        contactConsent.change(a, grant);
+        assertThrows(BusinessException.class, () -> matchingService.getConfirmedContact(a, b));
+        contactConsent.change(b, grant);
+        assertThat(matchingService.getConfirmedContact(a, b).getPartnerName()).isEqualTo("consent-b");
+        privacyConsentService.changeHistoryConsent(a, com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,
+                com.irummate.domain.privacy.entity.ConsentChoice.Action.WITHDRAW, null);
+        entityManager.clear();
+        assertThat(entityManager.find(UserPreferences.class, a)).isNull();
+        assertThat(entityManager.find(MatchRequests.class, id).isConfirmed()).isTrue();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from chat_rooms where match_request_id = ?", Integer.class, id)).isOne();
+        assertThat(matchingService.getConfirmedContact(a, b).getPartnerName()).isEqualTo("consent-b");
+        var current = contactConsent.contexts(a).getFirst();
+        contactConsent.change(a, new com.irummate.domain.privacy.dto.ConsentRequests.ChangeRequest(
+                com.irummate.domain.privacy.entity.ConsentChoice.Action.WITHDRAW, null, null,
+                current.decisionId(), current.pairRef(), current.revision()));
+        assertThrows(BusinessException.class, () -> matchingService.getConfirmedContact(a, b));
+        assertThrows(BusinessException.class, () -> matchingService.getConfirmedContact(b, a));
+        assertThrows(BusinessException.class, () -> contactConsent.change(a, grant));
+    }
+
+    @Autowired
     private UserBlockService userBlockService;
 
     @Autowired
@@ -381,7 +444,8 @@ class IrummateApplicationTests {
         long readerId = match.getUserHigh().getId();
         long roomId = chatService.createChatRoomIfNotExists(match.getId()).getId();
         long messageId = chatService.sendMessage(roomId, match.getUserLow().getId(), "hello").getMessageId();
-        privacyConsentService.submitOnboarding(readerId, true, "1.0", true, "1.0", null, null);
+        match.getUserHigh().confirmAge();
+        privacyConsentService.submitOnboarding(readerId, true, "2.0", true, "2.0", null, null);
         jdbcTemplate.update("""
                 INSERT INTO user_details(user_id, real_name, student_id, age, gender, department, phone_number)
                 VALUES (?, 'Reader', '20260010', 21, 'MALE', 'test', '01000000000')
@@ -408,6 +472,7 @@ class IrummateApplicationTests {
     void withdrawingReleasesOnlyUpcomingSeatsAndLeavesChatsOfStartedActivities() {
         Users user = Users.builder().oauthId("withdraw-recruitment-user").nickname("탈퇴할 회원").build();
         Users other = Users.builder().oauthId("withdraw-recruitment-other").nickname("다른 회원").build();
+        user.confirmAge();
         entityManager.persist(user);
         entityManager.persist(other);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
@@ -561,6 +626,14 @@ class IrummateApplicationTests {
         Users second = Users.builder().oauthId(fixture + "-2").nickname("second").build();
         entityManager.persist(first);
         entityManager.persist(second);
+        for (Users member : List.of(first, second)) {
+            for (var type : List.of(com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION)) {
+                privacyConsentService.changeHistoryConsent(member.getId(), type,
+                        com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE, "1.0");
+            }
+        }
         MatchRequests request = MatchRequests.builder()
                 .userLow(first)
                 .userHigh(second)
@@ -859,7 +932,7 @@ class IrummateApplicationTests {
         assertThat(matchingService.getMatchingStatus(third)).isEmpty();
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> matchingService.getConfirmedContact(remaining, withdrawn));
-        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.CONTACT_UNAVAILABLE);
     }
 
     @Test
@@ -1094,6 +1167,7 @@ class IrummateApplicationTests {
     @Transactional
     void certificationPublicUuidIsGeneratedAndQueryableAndSurvivesResubmission() {
         Users user = Users.builder().oauthId("certification-public-id").nickname("인증 사용자").build();
+        user.confirmAge();
         entityManager.persist(user);
         Certification certification = Certification.builder()
                 .user(user).semester("2026-2").imageKey("certifications/first.png").build();
@@ -1118,6 +1192,7 @@ class IrummateApplicationTests {
     @Transactional
     void previousSemesterStatusIsNotUsedForCurrentCertification(CertificationStatus previousStatus) throws Exception {
         Users user = Users.builder().oauthId("previous-semester").nickname("이전 학기 사용자").build();
+        user.confirmAge();
         entityManager.persist(user);
         String previousSemester = (LocalDate.now(ZoneId.of("Asia/Seoul")).getYear() - 1) + "-2";
         Certification previous = Certification.builder()
@@ -1149,6 +1224,7 @@ class IrummateApplicationTests {
     @Transactional
     void bothStatusEndpointsReturnCurrentSemesterStatus(CertificationStatus currentStatus) throws Exception {
         Users user = Users.builder().oauthId("current-semester").nickname("현재 학기 사용자").build();
+        user.confirmAge();
         entityManager.persist(user);
         Certification current = Certification.builder()
                 .user(user).semester(SemesterUtils.currentSemester()).imageKey("certifications/current.png")
@@ -1175,6 +1251,7 @@ class IrummateApplicationTests {
     @Transactional
     void expiredCurrentSemesterApprovalIsExpiredInBothStatusEndpoints() throws Exception {
         Users user = Users.builder().oauthId("expired-semester").nickname("만료 사용자").build();
+        user.confirmAge();
         entityManager.persist(user);
         Certification current = Certification.builder()
                 .user(user).semester(SemesterUtils.currentSemester()).imageKey("certifications/expired.png").build();
@@ -1340,6 +1417,9 @@ class IrummateApplicationTests {
         Users applicant = Users.builder().oauthId("admin-review-applicant").nickname("applicant").build();
         Users admin = Users.builder().oauthId("admin-review-admin").nickname("admin").build();
         entityManager.persist(applicant);
+        privacyConsentService.changeHistoryConsent(applicant.getId(),
+                com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
+                com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE, "1.0");
         entityManager.persist(admin);
         var certification = certificationRepository.saveAndFlush(Certification.builder()
                 .user(applicant).semester(SemesterUtils.currentSemester()).imageKey("certifications/detail.png").build());
@@ -1603,6 +1683,7 @@ class IrummateApplicationTests {
 
     private void deleteCertificationFixture(Long userId) {
         new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            jdbcTemplate.update("delete from privacy_consent_history where user_id = ?", userId);
             jdbcTemplate.update("delete from certifications where user_id = ?", userId);
             jdbcTemplate.update("delete from user_preferences where user_id = ?", userId);
             jdbcTemplate.update("delete from user_details where user_id = ?", userId);
@@ -1962,7 +2043,7 @@ class IrummateApplicationTests {
     @Transactional
     void userDetailsRejectGenderDuringCertification(String gender) throws Exception {
         Long userId = savePreferences("immutable-gender", 1, 1, "FEMALE");
-        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
+        privacyConsentService.submitOnboarding(userId, true, "2.0", true, "2.0", null, null);
         saveMatchingCertification(userId, SemesterUtils.currentSemester(), CertificationStatus.PENDING, null);
 
         mockMvc.perform(patch("/api/users/details")
@@ -1982,7 +2063,7 @@ class IrummateApplicationTests {
     @Transactional
     void userDetailsAllowUpdatingOtherFieldsWithoutChangingGender() throws Exception {
         Long userId = savePreferences("editable-age", 1, 1, "FEMALE");
-        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
+        privacyConsentService.submitOnboarding(userId, true, "2.0", true, "2.0", null, null);
 
         mockMvc.perform(patch("/api/users/details")
                         .with(authentication(new TestingAuthenticationToken(userId, null, "ROLE_USER")))
@@ -2004,9 +2085,10 @@ class IrummateApplicationTests {
     @Transactional
     void userDetailsAllowGenderOnInitialRegistration(String gender) throws Exception {
         Users user = Users.builder().oauthId("initial-gender").nickname("initial-gender").build();
+        user.confirmAge();
         entityManager.persist(user);
         entityManager.flush();
-        privacyConsentService.submitOnboarding(user.getId(), true, "1.0", true, "1.0", false, "1.0");
+        privacyConsentService.submitOnboarding(user.getId(), true, "2.0", true, "2.0", false, "1.0");
 
         mockMvc.perform(post("/api/users/details")
                         .with(authentication(new TestingAuthenticationToken(user.getId(), null, "ROLE_USER")))
@@ -2038,6 +2120,7 @@ class IrummateApplicationTests {
     void securityEnforcesRolesWithoutAuthenticationAspect(String path, UserRole role, int expectedStatus) throws Exception {
         Users user = Users.builder().oauthId("security-role").nickname("security-role").build();
         ReflectionTestUtils.setField(user, "role", role);
+        user.confirmAge();
         entityManager.persist(user);
         entityManager.flush();
         String token = sessionToken(user.getId(), role);
@@ -2166,6 +2249,7 @@ class IrummateApplicationTests {
         Users user = Users.builder().oauthId("unavailable-user").nickname("unavailable-user").build();
         if (userStatus == UserStatus.BANNED) user.ban();
         else user.withdraw();
+        user.confirmAge();
         entityManager.persist(user);
         entityManager.flush();
         String token = sessionToken(user.getId(), UserRole.USER);
@@ -2179,7 +2263,7 @@ class IrummateApplicationTests {
     @Transactional
     void surveyEndpointsKeepSurveyRequiredResponseWithoutSurveyAspect(String method, String state) throws Exception {
         Long userId = savePreferences("survey-service-guard", 1, 0, "FEMALE");
-        privacyConsentService.submitOnboarding(userId, true, "1.0", true, "1.0", null, null);
+        privacyConsentService.submitOnboarding(userId, true, "2.0", true, "2.0", null, null);
         if (state.equals("missing")) preferencesRepository.deleteById(userId);
         else jdbcTemplate.update("UPDATE user_preferences SET is_completed = false WHERE user_id = ?", userId);
         entityManager.flush();
@@ -2342,7 +2426,14 @@ class IrummateApplicationTests {
 
     private Long savePreferences(String name, int bedtime, int smokingStatus, String gender) {
         Users user = Users.builder().oauthId(name).nickname(name).build();
+        user.confirmAge();
         entityManager.persist(user);
+        for (var type : List.of(com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
+                com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,
+                com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION)) {
+            privacyConsentService.changeHistoryConsent(user.getId(), type,
+                    com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE, "1.0");
+        }
         SurveyAnswers answers = SurveyAnswers.builder()
                 .bedtime(bedtime).snoring(1).sleepTalking(1).organizingStyle(1)
                 .temperaturePreference(1).showerFrequency(1).speakerStyle(1)

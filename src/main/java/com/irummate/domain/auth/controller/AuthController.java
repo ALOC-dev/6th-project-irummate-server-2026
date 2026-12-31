@@ -3,22 +3,22 @@ package com.irummate.domain.auth.controller;
 import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
-import com.irummate.domain.auth.service.AuthService;
 import com.irummate.domain.auth.service.AppleNonceService;
+import com.irummate.domain.auth.service.AuthService;
 import com.irummate.global.config.OriginProperties;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
-import com.irummate.global.response.GlobalApiResponse;
 import com.irummate.global.jwt.JwtProperties;
+import com.irummate.global.response.GlobalApiResponse;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
@@ -46,6 +46,8 @@ public class AuthController {
      */
     @GetMapping("/kakao/callback")
     public ResponseEntity<GlobalApiResponse<?>> kakaoCallback(
+            @RequestParam(required = false) Boolean ageConfirmed,
+            @RequestParam(required = false) String ageDocumentVersion,
             @RequestParam(value = "code", required = false) String code, // 카카오가 보내준 인가 코드
             HttpServletResponse servletResponse
     ) {
@@ -55,7 +57,7 @@ public class AuthController {
         }
         // 1. [비즈니스 로직 호출]: 서비스에게 일회용 코드를 주면서 카카오와 통신하여 회원가입/로그인을 시키고
         //    그 결과물(Access/Refresh Token 및 유저정보)을 받아옵니다.
-        AuthService.LoginResult loginResult = authService.loginOrRegister(code);
+        AuthService.LoginResult loginResult = authService.loginOrRegister(code, ageConfirmed, ageDocumentVersion);
 
         // 2. [보안 조치]: 탈취 위험이 높은 Refresh Token은 브라우저의 로컬 스토리지에 저장하면 보안에 취약하므로,
         //    자바스크립트가 접근할 수 없는 안전한 'HttpOnly 쿠키' 형태로 만듭니다.

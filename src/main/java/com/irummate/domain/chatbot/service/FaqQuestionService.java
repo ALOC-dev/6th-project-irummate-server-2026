@@ -14,6 +14,9 @@ import java.util.concurrent.Semaphore;
 
 @Service
 public class FaqQuestionService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
+
     private static final long SECONDS_PER_MINUTE = 60;
     private final FaqChatService chat;
     private final DormitoryFaqRepository repository;
@@ -48,6 +51,7 @@ public class FaqQuestionService {
         }
         try {
             var budget = new FaqRequestBudget(timeout);
+            budget.beforeTransfer(() -> consentService.requireFaqTransferConsent(userId));
             if (!repository.existsByIsActiveTrueAndEmbeddingIsNotNull()) {
                 throw new BusinessException(ErrorCode.FAQ_UNAVAILABLE);
             }

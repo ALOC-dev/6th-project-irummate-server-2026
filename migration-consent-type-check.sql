@@ -5,5 +5,5 @@ BEGIN
     ALTER TABLE privacy_consent_history ADD CONSTRAINT privacy_consent_history_consent_type_check
         CHECK (consent_type IN ('PROFILE_COLLECTION', 'AI_CERT_TRAINING', 'TERMS_OF_SERVICE', 'FAQ_OPENAI_TRANSFER',
                                'CERTIFICATION_COLLECTION', 'SURVEY_COLLECTION', 'MATCH_PROFILE_PROVISION',
-                               'APPLE_LOGIN_TRANSFER', 'PUSH_TRANSFER', 'USAGE_ANALYTICS'));
+                               'APPLE_LOGIN_TRANSFER', 'PUSH_TRANSFER', 'USAGE_ANALYTICS', 'SURVEY_INTRO_COLLECTION', 'CONTACT_PROVISION'));
 END $$;

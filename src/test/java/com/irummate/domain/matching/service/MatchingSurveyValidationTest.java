@@ -49,16 +49,21 @@ class MatchingSurveyValidationTest {
     @Mock private EntityManager entityManager;
     @Mock private Query timeoutQuery;
     @Spy private Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+    @Mock private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
+    @Mock private com.irummate.domain.privacy.service.ContactConsentService contactConsent;
     @InjectMocks private MatchingService matchingService;
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(matchingService, "consentService", consentService);
+        ReflectionTestUtils.setField(matchingService, "contactConsent", contactConsent);
         ReflectionTestUtils.setField(matchingService, "entityManager", entityManager);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"heart", "reject", "contact"})
     void existingRelationshipOperationsValidateRelationshipWithoutSurveyLookup(String operation) {
+        if (operation.equals("contact")) when(contactConsent.authorize(1L, 2L)).thenThrow(new BusinessException(ErrorCode.MATCH_REQUEST_NOT_FOUND));
         if (operation.equals("heart") || operation.equals("reject")) stubLockTimeout();
 
         BusinessException exception = assertThrows(BusinessException.class, () -> {

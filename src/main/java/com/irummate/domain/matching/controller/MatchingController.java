@@ -31,11 +31,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class MatchingController {
 
-
     private final MatchingService matchingService;
     private final HashIdsUtils hashIdsUtils;
-
-
 
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "매칭 카드 목록 조회 성공"),
@@ -60,7 +57,6 @@ public class MatchingController {
                 )
         );
     }
-
 
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "오늘의 매칭 추천 성공"),
@@ -122,7 +118,6 @@ public class MatchingController {
             return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "하트 전달 성공", null));
         }
 
-
         throw new BusinessException(ErrorCode.BAD_REQUEST, "잘못된 요청입니다. 요청은 HEART/REJECT만 가능합니다.");
     }
 
@@ -145,8 +140,6 @@ public class MatchingController {
         return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "매칭 확정 전달 성공", null));
     }
 
-
-
     @RequiresCertification
     @RequiresMatchDate
     @ApiResponses({
@@ -166,7 +159,8 @@ public class MatchingController {
                 hashIdsUtils.decode(receiverId)
         );
 
-        return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "확정 상대 연락처 조회 성공", responseDto));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(GlobalApiResponse.success(HttpStatus.OK, "확정 상대 연락처 조회 성공", responseDto));
     }
 
 }

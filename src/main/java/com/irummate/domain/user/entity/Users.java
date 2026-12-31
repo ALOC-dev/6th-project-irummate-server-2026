@@ -114,6 +114,23 @@ public class Users {
         this.status = UserStatus.ACTIVE;
     }
 
+    @Column(name = "age_confirmed_at")
+    private java.time.Instant ageConfirmedAt;
+
+    @Column(name = "age_document_version", length = 20)
+    private String ageDocumentVersion;
+
+    public void confirmAge() {
+        if (ageConfirmedAt == null) {
+            ageConfirmedAt = java.time.Instant.now();
+            ageDocumentVersion = "1.0";
+        }
+    }
+
+    public boolean hasAgeConfirmation() {
+        return ageConfirmedAt != null && "1.0".equals(ageDocumentVersion);
+    }
+
     public void ban() {
         this.status = UserStatus.BANNED;
     }
@@ -131,6 +148,8 @@ public class Users {
         this.withdrawnAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         this.oauthId = "withdrawn_" + UUID.randomUUID();
         this.nickname = null;
+        this.ageConfirmedAt = null;
+        this.ageDocumentVersion = null;
         this.email = null;
         this.profileImageUrl = null;
     }

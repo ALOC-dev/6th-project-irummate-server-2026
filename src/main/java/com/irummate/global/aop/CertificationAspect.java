@@ -18,6 +18,9 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 @Order(90) // 매칭 기간 검사(ValidationAspect)보다 먼저 인증 상태를 안내한다.
 public class CertificationAspect {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
+
     private final CertificationRepository certificationRepository;
     private final Clock clock;
 
@@ -29,5 +32,6 @@ public class CertificationAspect {
                 userId, SemesterUtils.currentSemester(snapshot), LocalDateTime.now(snapshot))) {
             throw new BusinessException(ErrorCode.CERTIFICATION_REQUIRED);
         }
+        consentService.require(userId, com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION);
     }
 }
