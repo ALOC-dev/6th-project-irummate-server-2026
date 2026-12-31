@@ -9,7 +9,8 @@ public enum ConsentType {
     SURVEY_COLLECTION("1.0"),
     MATCH_PROFILE_PROVISION("1.0"),
     APPLE_LOGIN_TRANSFER("1.0"),
-    PUSH_TRANSFER("1.0");
+    PUSH_TRANSFER("1.0"),
+    USAGE_ANALYTICS("1.0");
 
     private final String currentVersion;
 

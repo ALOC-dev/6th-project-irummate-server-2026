@@ -1,7 +1,9 @@
 package com.irummate.domain.privacy.service;
 
 import com.irummate.domain.privacy.entity.ConsentChoice;
+import com.irummate.domain.privacy.dto.ConsentsResponse.ConsentView;
 import com.irummate.domain.privacy.entity.ConsentHistory;
+import com.irummate.domain.privacy.entity.ConsentType;
 import com.irummate.domain.privacy.entity.PrivacyConsents;
 import com.irummate.domain.privacy.repository.ConsentHistoryRepository;
 import com.irummate.domain.privacy.repository.PrivacyConsentsRepository;
@@ -16,12 +18,15 @@ import org.mockito.ArgumentCaptor;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import static com.irummate.domain.privacy.entity.ConsentChoice.Action.*;
 import static com.irummate.domain.privacy.entity.ConsentChoice.Status.WITHDRAWN;
 import static com.irummate.domain.privacy.entity.ConsentType.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class PrivacyConsentServiceTest {
@@ -118,6 +123,60 @@ class PrivacyConsentServiceTest {
         assertEquals(ErrorCode.TERMS_CONSENT_REQUIRED, assertThrows(BusinessException.class,
                 () -> service.submitOnboarding(USER_ID, false, "1.0", true, "1.0", false, "1.0")).getErrorCode());
         verifyNoInteractions(consents, history);
+    }
+
+    @Test
+    void usageAnalyticsIsOptionalAndCanBeAgreedWithdrawnAndAgreedAgain() {
+        allowMember();
+        var saved = recordHistory();
+
+        var undecided = usageAnalytics();
+        assertFalse(undecided.required());
+        assertEquals("NOT_DECIDED", undecided.status());
+        assertEquals("1.0", undecided.currentDocumentVersion());
+
+        service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, AGREE, "1.0");
+        service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, AGREE, "1.0");
+        assertEquals("AGREED", usageAnalytics().status());
+        assertEquals("1.0", usageAnalytics().documentVersion());
+
+        service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, WITHDRAW, null);
+        assertEquals("WITHDRAWN", usageAnalytics().status());
+
+        service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, AGREE, "1.0");
+        assertEquals("AGREED", usageAnalytics().status());
+        assertEquals(List.of(ConsentChoice.Status.AGREED, WITHDRAWN, ConsentChoice.Status.AGREED),
+                saved.stream().map(entry -> entry.choice().status()).toList());
+        verify(consents, never()).save(any());
+    }
+
+    @Test
+    void usageAnalyticsRejectsDeclineAndOtherDocumentVersions() {
+        allowMember();
+        when(history.findFirstByUserIdAndConsentTypeOrderByIdDesc(USER_ID, USAGE_ANALYTICS)).thenReturn(Optional.empty());
+
+        assertEquals(ErrorCode.INVALID_INPUT, assertThrows(BusinessException.class,
+                () -> service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, DECLINE, "1.0")).getErrorCode());
+        assertEquals(ErrorCode.CONSENT_VERSION_CONFLICT, assertThrows(BusinessException.class,
+                () -> service.changeHistoryConsent(USER_ID, USAGE_ANALYTICS, AGREE, "2.0")).getErrorCode());
+        verify(history, never()).save(any());
+    }
+
+    private List<ConsentHistory> recordHistory() {
+        var saved = new ArrayList<ConsentHistory>();
+        when(history.save(any(ConsentHistory.class))).thenAnswer(call -> {
+            saved.add(call.getArgument(0));
+            return call.getArgument(0);
+        });
+        when(history.findFirstByUserIdAndConsentTypeOrderByIdDesc(eq(USER_ID), any(ConsentType.class)))
+                .thenAnswer(call -> saved.stream().filter(entry -> entry.getConsentType() == call.getArgument(1))
+                        .reduce((first, second) -> second));
+        return saved;
+    }
+
+    private ConsentView usageAnalytics() {
+        return service.findMyConsents(USER_ID).stream()
+                .filter(view -> view.type() == USAGE_ANALYTICS).findFirst().orElseThrow();
     }
 
     private void allowMember() {

@@ -1,14 +1,18 @@
 package com.irummate;
 
 import com.irummate.domain.chatbot.service.FaqQuestionService;
+import com.irummate.domain.privacy.entity.ConsentType;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
 
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -133,6 +137,52 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
                 ALICE, "FAQ_OPENAI_TRANSFER");
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
         verify(questions).ask(ALICE, "기숙사 점호 시간이 언제예요?");
+    }
+
+    @Test
+    void usageAnalyticsIsOptionalAndEveryConsentTypeCanBeStoredAfterMigration() throws Exception {
+        jdbc.execute("DROP TABLE privacy_consent_history, privacy_consents");
+        jdbc.execute(Files.readString(Path.of("migration-privacy-consents.sql")));
+        jdbc.execute("""
+                ALTER TABLE privacy_consent_history DROP CONSTRAINT privacy_consent_history_consent_type_check;
+                ALTER TABLE privacy_consent_history ADD CONSTRAINT privacy_consent_history_consent_type_check
+                    CHECK (consent_type IN ('PROFILE_COLLECTION', 'AI_CERT_TRAINING', 'TERMS_OF_SERVICE', 'FAQ_OPENAI_TRANSFER'))
+                """);
+        jdbc.execute(Files.readString(Path.of("migration-consent-type-check.sql")));
+
+        String alice = access(ALICE, aliceSession);
+        String usage = CONSENTS + "/USAGE_ANALYTICS";
+        String agree = "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}";
+        var undecided = consent(alice, "USAGE_ANALYTICS");
+        assertEquals("NOT_DECIDED", undecided.path("status").asText());
+        assertFalse(undecided.path("required").asBoolean());
+        assertEquals("1.0", undecided.path("currentDocumentVersion").asText());
+
+        assertEquals(204, jsonRequest("POST", CONSENTS + "/onboarding", alice, ONBOARDING).statusCode());
+        assertCode(400, "INVALID_INPUT", jsonRequest("PUT", usage, alice, agree.replace("AGREE", "DECLINE")));
+        assertCode(409, "CONSENT_VERSION_CONFLICT", jsonRequest("PUT", usage, alice, agree.replace("1.0", "2.0")));
+        assertEquals(204, jsonRequest("PUT", usage, alice, agree).statusCode());
+        assertEquals("AGREED", consent(alice, "USAGE_ANALYTICS").path("status").asText());
+        assertEquals(204, jsonRequest("PUT", usage, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
+        assertEquals("WITHDRAWN", consent(alice, "USAGE_ANALYTICS").path("status").asText());
+        assertEquals(204, jsonRequest("PUT", usage, alice, agree).statusCode());
+        assertEquals("AGREED", consent(alice, "USAGE_ANALYTICS").path("status").asText());
+
+        for (String type : List.of("AI_CERT_TRAINING", "FAQ_OPENAI_TRANSFER", "CERTIFICATION_COLLECTION",
+                "SURVEY_COLLECTION", "MATCH_PROFILE_PROVISION", "APPLE_LOGIN_TRANSFER", "PUSH_TRANSFER")) {
+            assertEquals(204, jsonRequest("PUT", CONSENTS + "/" + type, alice, agree).statusCode(), type);
+        }
+        assertEquals(ConsentType.values().length, jdbc.queryForObject(
+                "SELECT count(DISTINCT consent_type) FROM privacy_consent_history WHERE user_id = ?", Integer.class, ALICE));
+    }
+
+    private JsonNode consent(String token, String type) throws Exception {
+        var response = jsonRequest("GET", CONSENTS + "/me", token, null);
+        assertEquals(200, response.statusCode(), response.body());
+        for (var item : json.readTree(response.body()).path("data").path("consents")) {
+            if (type.equals(item.path("type").asText())) return item;
+        }
+        throw new AssertionError(type + " is missing");
     }
 
     private int historyCount() {
