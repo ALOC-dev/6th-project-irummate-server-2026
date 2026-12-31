@@ -77,14 +77,22 @@ class CertificationAccessTest {
         when(records.existsApprovedCertification(1L, "2030-1", now)).thenReturn(true);
         assertThat(status.getLatestCertificationStatus(1L).getStatus()).isEqualTo("NONE");
         MatchingController api = context.getBean(MatchingController.class);
-        for (Runnable call : new Runnable[]{() -> api.getMatchingStatus(1L), () -> api.match(1L),
+        for (Runnable call : new Runnable[]{() -> api.match(1L),
                 () -> api.replenish(1L), () -> api.sendHeartOrRejectToReceiver(1L, null),
                 () -> api.sendConfirm(1L, null), () -> api.getConfirmedContact(1L, "receiver")}) {
             assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class,
                     e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CERTIFICATION_REQUIRED));
         }
-        verify(records, times(6)).existsApprovedCertification(1L, "2030-2", now);
+        verify(records, times(5)).existsApprovedCertification(1L, "2030-2", now);
         verifyNoInteractions(periods, matching);
+    }
+
+    @Test
+    void statusDelegatesCertificationAndConfirmedPairChecksToService() {
+        when(periods.getRequired()).thenReturn(new MatchingPeriod(now.minusHours(1), now, now.plusHours(1)));
+        context.getBean(MatchingController.class).getMatchingStatus(1L);
+        verify(matching).getMatchingStatus(1L);
+        verifyNoInteractions(records);
     }
 
     @Test

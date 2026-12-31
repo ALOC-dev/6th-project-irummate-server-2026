@@ -64,6 +64,15 @@ public interface CertificationRepository extends JpaRepository<Certification, Lo
             @Param("now") LocalDateTime now
     );
 
+    @Query("""
+        SELECT c.user.id FROM Certification c
+        WHERE c.user.id IN :userIds AND c.semester = :semester
+            AND c.certificationStatus = CertificationStatus.APPROVED
+            AND (c.expiresAt IS NULL OR c.expiresAt > :now)
+        """)
+    List<Long> findApprovedUserIds(@Param("userIds") java.util.Collection<Long> userIds,
+                                   @Param("semester") String semester, @Param("now") LocalDateTime now);
+
     void deleteAllByUser_Id(Long userId);
 
     @Query("select c from Certification c where c.imageKey is not null and coalesce(c.reviewedAt, c.createdAt) <= :cutoff order by c.id asc")
