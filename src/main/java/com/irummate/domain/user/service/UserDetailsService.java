@@ -66,6 +66,10 @@ import java.util.Objects;
 public class UserDetailsService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.irummate.domain.privacy.service.ConsentEffects effects;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.irummate.domain.chatbot.service.FaqDailyQuota faqDailyQuota;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.irummate.domain.block.repository.UserBlockRepository userBlockRepository;
 
     public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, ChatMessageRepository chatMessageRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
         this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, chatMessageRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
@@ -240,10 +244,14 @@ public class UserDetailsService {
                 .toList();
 
         recruitmentAccountCleanup.withdraw(userPk);
+        if (faqDailyQuota != null) faqDailyQuota.deleteByUserId(userPk);
+        if (userBlockRepository != null) userBlockRepository.deleteAllByUserId(userPk);
         pushDeviceRepository.disableAllByUserId(userPk);
         notificationRepository.deleteAllByRecipientId(userPk);
-        imageKeys.forEach(effects::scheduleImageDeletion);
-        effects.removeProvisionHistory(userPk);
+        if (effects != null) {
+            imageKeys.forEach(effects::scheduleImageDeletion);
+            effects.removeProvisionHistory(userPk);
+        }
         consentHistoryRepository.deleteAllByUserId(userPk);
         if (privacyConsentsRepository.existsById(userPk)) privacyConsentsRepository.deleteById(userPk);
         // 확정 처리와 같은 설문 → 매칭 요청 순서로 잠가 최종 확정 여부를 보존한다.

@@ -515,13 +515,13 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         mr.userLowStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
         AND mr.userHighStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
         AND (
-            (ul.id = :userId AND uh.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+            (ul.id = :userId AND uh.status IN (com.irummate.domain.user.entity.UserStatus.ACTIVE, com.irummate.domain.user.entity.UserStatus.WITHDRAWN)
                 AND uh.role = com.irummate.domain.user.entity.UserRole.USER
-                AND lowDetails.userId IS NOT NULL AND lowPreferences.userId IS NOT NULL)
+                AND lowDetails.userId IS NOT NULL)
             OR
-            (uh.id = :userId AND ul.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+            (uh.id = :userId AND ul.status IN (com.irummate.domain.user.entity.UserStatus.ACTIVE, com.irummate.domain.user.entity.UserStatus.WITHDRAWN)
                 AND ul.role = com.irummate.domain.user.entity.UserRole.USER
-                AND highDetails.userId IS NOT NULL AND highPreferences.userId IS NOT NULL)
+                AND highDetails.userId IS NOT NULL)
         )
     )
     )

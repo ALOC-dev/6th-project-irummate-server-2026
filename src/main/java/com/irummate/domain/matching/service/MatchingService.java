@@ -297,7 +297,9 @@ public class MatchingService {
                 .flatMap(m -> java.util.stream.Stream.of(m.getUserLow().getId(), m.getUserHigh().getId()))
                 .distinct().toList();
         var eligible = consentService.eligibility(participants);
-        if (!eligible.containsKey(userId) || !eligible.get(userId).canRecommend())
+        boolean hasConfirmed = myMatchRequests.stream().anyMatch(MatchRequests::isConfirmed);
+        boolean meCanRecommend = eligible.containsKey(userId) && eligible.get(userId).canRecommend();
+        if (!meCanRecommend && !hasConfirmed)
             throw new BusinessException(ErrorCode.CONSENT_REQUIRED);
         // 반환 형식 변환 준비
         List<MatchingResponseDto> matchingResponseDtos = new ArrayList<>();
@@ -334,7 +336,23 @@ public class MatchingService {
             }
 
             var permissions = eligible.get(other.getId());
-            if (permissions == null || !permissions.canRecommend()) continue;
+            boolean fullProfileAllowed = meCanRecommend && permissions != null && permissions.canRecommend()
+                    && other.getUserPreferences() != null && me.getUserPreferences() != null
+                    && other.getUserDetails() != null;
+            if (!fullProfileAllowed) {
+                if (matchRequest.isConfirmed()) {
+                    matchingResponseDtos.add(MatchingResponseDto.builder()
+                            .userId(hashIdsUtils.encode(other.getId()))
+                            .name(other.getNickname())
+                            .withdrawn(false)
+                            .imageUrl(other.getProfileImageUrl())
+                            .matchStatus(toCardStatus(myStatus, otherStatus))
+                            .matchDate(recommendedAt)
+                            .preferredAnswers(List.of())
+                            .build());
+                }
+                continue;
+            }
             // dto 형식에 맞게 전환
             MatchingResponseDto matchingResponseDto = MatchingResponseDto.builder()
                     .userId(hashIdsUtils.encode(other.getId()))

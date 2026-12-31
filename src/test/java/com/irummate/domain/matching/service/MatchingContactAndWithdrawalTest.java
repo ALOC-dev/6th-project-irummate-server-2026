@@ -129,6 +129,23 @@ class MatchingContactAndWithdrawalTest {
         assertThat(pair.getUserHighPreferences()).isNotNull();
     }
 
+    @Test
+    void confirmedPartnerRemainsVisibleWithoutSurveyOrConsentAfterDeletion() {
+        when(matchRepository.findAllVisibleByUserId(eq(1L), any(), any())).thenReturn(List.of(pair));
+        when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of());
+        when(hashIdsUtils.encode(2L)).thenReturn("partner-2");
+        var card = matchingService.getMatchingStatus(1L).getFirst();
+        assertThat(card.getUserId()).isEqualTo("partner-2");
+        assertThat(card.getName()).isEqualTo("nickname-2");
+        assertThat(card.isWithdrawn()).isFalse();
+        assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
+        assertThat(card.getIntroduce()).isNull();
+        assertThat(card.getSmokingStatus()).isNull();
+        assertThat(card.getAge()).isNull();
+        assertThat(card.getDepartment()).isNull();
+        assertThat(card.getPreferredAnswers()).isEmpty();
+    }
+
     private void assertDenied(ErrorCode errorCode) {
         assertThatThrownBy(() -> matchingService.getConfirmedContact(1L, 2L))
                 .isInstanceOfSatisfying(BusinessException.class,
