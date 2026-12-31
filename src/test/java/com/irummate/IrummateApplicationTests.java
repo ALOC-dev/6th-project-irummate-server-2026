@@ -1087,8 +1087,7 @@ class IrummateApplicationTests {
         assertThat(token.getAccessToken()).isEqualTo("test-token");
         assertThat(token.getExpiresIn()).isEqualTo(3600);
         assertThat(user.getId()).isEqualTo(123L);
-        assertThat(user.getKakaoAccount().getProfile().getProfileImageUrl())
-                .isEqualTo("https://example.com/profile.png");
+        assertThat(user.getKakaoAccount().getEmail()).isEqualTo("test@example.com");
     }
 
     @Test

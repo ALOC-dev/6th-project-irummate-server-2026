@@ -245,13 +245,12 @@ public class AuthService {
             return new UserRegistration(existingUser.get(), false);
         }
 
-        KakaoUserInfoResponseDto.KakaoAccount.Profile profile = userInfo.getKakaoAccount() == null ? null : userInfo.getKakaoAccount().getProfile();
         Users newUser = Users.builder()
                 .provider(AuthProvider.KAKAO)
                 .oauthId(oauthId)
                 .email(userInfo.getKakaoAccount() == null ? null : userInfo.getKakaoAccount().getEmail())
                 .nickname(null)
-                .profileImageUrl(profile == null ? null : profile.getProfileImageUrl())
+                .profileImageUrl(null)
                 .build();
 
         return new UserRegistration(usersRepository.save(newUser), true);
