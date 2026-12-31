@@ -389,6 +389,8 @@ FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하�
 
 기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
 
+동의 종류를 추가하면 `migration-consent-type-check.sql`의 목록도 함께 고치고, 기존 DB에 배포 전에 적용합니다. 이 파일은 `privacy_consent_history`의 종류 제약을 `ConsentType` 전체로 다시 만듭니다. 서비스 이용 기록 분석 동의(`USAGE_ANALYTICS`, 선택)는 `PUT /api/privacy/consents/USAGE_ANALYTICS`로 동의(`AGREE`)·철회(`WITHDRAW`)하며 가입 동의 제출에는 포함하지 않습니다.
+
 ### 관리자 `/api/admin`
 
 | 메서드 | 경로 | 설명 |
