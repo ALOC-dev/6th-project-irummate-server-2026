@@ -28,11 +28,15 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import static com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION;
+
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 @Slf4j
 public class CertificationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
 
     private final CertificationRepository certificationRepository;
     private final UsersRepository usersRepository;
@@ -52,6 +56,7 @@ public class CertificationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         validateCertificationEligibility(userId, user);
+        consentService.require(userId, CERTIFICATION_COLLECTION);
         String semester = SemesterUtils.currentSemester(clock);
 
         Optional<Certification> existingCertification = certificationRepository.findByUser_IdAndSemester(userId, semester);
@@ -59,6 +64,10 @@ public class CertificationService {
 
         validateImageKey(userId, semester, requestDto.getImageKey());
         validateUploadedImage(requestDto.getImageKey());
+        entityManager.createNativeQuery("""
+                update certification_image_cleanup set due_at = now() + interval '7 days'
+                where image_key = :key and due_at > now()
+                """).setParameter("key", requestDto.getImageKey()).executeUpdate();
 
         if (existingCertification.isPresent()) {
             Certification certification = existingCertification.get();
@@ -147,7 +156,7 @@ public class CertificationService {
             try {
                 s3Utils.delete(imageKey);
             } catch (Exception deleteException) {
-                log.warn("Failed to delete invalid certification image. key={}", imageKey, deleteException);
+                log.warn("Failed to delete invalid certification image: {}", deleteException.getClass().getSimpleName());
             }
             throw e;
         }
@@ -164,7 +173,7 @@ public class CertificationService {
                 try {
                     s3Utils.delete(previousImageKey);
                 } catch (Exception e) {
-                    log.warn("Failed to delete previous certification image. key={}", previousImageKey, e);
+                    log.warn("Failed to delete previous certification image: {}", e.getClass().getSimpleName());
                 }
             }
         });

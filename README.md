@@ -387,9 +387,15 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하루 500건, 사용자당 분당 5건, 서버당 동시 4건, 요청 시간 15초입니다. 배포 예산과 환경에 맞춰 `FAQ_ASK_USER_DAILY_LIMIT`, `FAQ_ASK_SERVICE_DAILY_LIMIT`, `FAQ_ASK_USER_MINUTE_LIMIT`, `FAQ_ASK_MAX_CONCURRENT`, `FAQ_ASK_TIMEOUT`으로 조정합니다. 하루 사용량은 서울 시각 기준으로 PostgreSQL에 기록하며, 외부 호출을 위해 예약한 질문은 실패해도 집계합니다.
 
-기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
+### 개인정보 동의 v2.0
 
-동의 종류를 추가하면 `migration-consent-type-check.sql`의 목록도 함께 고치고, 기존 DB에 배포 전에 적용합니다. 이 파일은 `privacy_consent_history`의 종류 제약을 `ConsentType` 전체로 다시 만듭니다. 서비스 이용 기록 분석 동의(`USAGE_ANALYTICS`, 선택)는 `PUT /api/privacy/consents/USAGE_ANALYTICS`로 동의(`AGREE`)·철회(`WITHDRAW`)하며 가입 동의 제출에는 포함하지 않습니다.
+기존 DB에는 서버 배포 전에 `migration-consent-v2.sql`을 적용합니다. 초기 설치에서 동의 테이블이 없으면 먼저 `migration-privacy-consents.sql`을 적용합니다. 동의 유형 CHECK는 과거 이력까지 포함해 12종을 허용합니다. 신규 동의는 `AI_CERT_TRAINING`, `USAGE_ANALYTICS`, `APPLE_LOGIN_TRANSFER`, `PUSH_TRANSFER`에 대해 거부합니다.
+
+- 카카오 콜백 쿼리와 Apple 로그인 본문에 `ageConfirmed=true`, `ageDocumentVersion=1.0`을 전달합니다. 최초 확인은 계정에 한 번 기록합니다.
+- `POST /api/privacy/consents/onboarding`에는 `termsOfService`, `profileCollection`을 각각 2.0으로 제출합니다. `GET /api/auth/status`의 `onboardingStage`를 확인합니다.
+- `GET /api/privacy/consents/me`의 `consents`에서 항목별 `active`, `requirement`, `scopeRef`, `decisionId`를 확인합니다. 학기별 동의 변경은 `PUT /api/privacy/consents/{type}`에 `scopeRef`와 `expectedDecisionId`를 전달합니다. 최초 결정은 null, 이후 변경은 마지막 결정 ID를 사용합니다. 일반 동의는 `AGREE`, `WITHDRAW`, 최초 `DECLINE`을 구분합니다.
+- `GET /api/privacy/consents/me?include=contact`의 `contactContexts`에서 본인 정보와 확정 상대 닉네임을 확인합니다. `PUT /api/privacy/consents/CONTACT_PROVISION`에 `pairRef`, `revision`, `expectedDecisionId`와 행위·버전을 보냅니다. 양측 동의와 인증이 유효할 때만 기존 연락처 조회가 가능합니다.
+- `DELETE /api/surveys/me?target=ALL`은 설문 전체, `target=INTRODUCTION`은 자기소개만 삭제합니다. 동의 자체를 철회하려면 해당 유형에 `WITHDRAW`를 제출합니다.
 
 ### 관리자 `/api/admin`
 

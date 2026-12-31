@@ -51,6 +51,7 @@ class CertificationAccessTest {
     void setUp() {
         context.register(Proxies.class);
         context.registerBean(ValidationAspect.class, () -> new ValidationAspect(mock(UserDetailsRepository.class), periods, clock));
+        context.getBeanFactory().registerSingleton("consentService", mock(com.irummate.domain.privacy.service.PrivacyConsentService.class));
         context.registerBean(CertificationAspect.class, () -> new CertificationAspect(records, clock));
         context.registerBean(MatchingController.class, () -> new MatchingController(matching, ids));
         context.registerBean(UserDetailsController.class, () -> new UserDetailsController(mock(UserDetailsService.class)));

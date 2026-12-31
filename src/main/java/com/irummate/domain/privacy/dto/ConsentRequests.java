@@ -16,6 +16,7 @@ public final class ConsentRequests {
     public record Agreement(@NotNull Boolean agreed, String documentVersion) {
     }
 
-    public record ChangeRequest(@NotNull ConsentChoice.Action action, String documentVersion) {
+    public record ChangeRequest(@NotNull ConsentChoice.Action action, String documentVersion,
+                                String scopeRef, Long expectedDecisionId, java.util.UUID pairRef, Long revision) {
     }
 }

@@ -14,17 +14,17 @@ import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.entity.AuthProvider;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
-import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.domain.user.repository.UserDetailsRepository;
+import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.config.KakaoProperties;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -73,7 +73,8 @@ public class AuthService {
     private final RestTemplate kakaoRestTemplate;
 
     @Transactional
-    public LoginResult loginOrRegister(String code) {
+    public LoginResult loginOrRegister(String code, Boolean ageConfirmed, String ageDocumentVersion) {
+        requireAge(ageConfirmed, ageDocumentVersion);
         KakaoTokenResponseDto tokenResponse = getKakaoToken(code);
         KakaoUserInfoResponseDto userInfo = getKakaoUserInfo(tokenResponse.getAccessToken());
 
@@ -87,6 +88,7 @@ public class AuthService {
 
     @Transactional
     public LoginResult loginOrRegisterWithApple(AppleLoginRequestDto request) {
+        requireAge(request.getAgeConfirmed(), request.getAgeDocumentVersion());
         AppleTokenVerifier.AppleClaims claims = appleTokenVerifier.verify(request.getIdentityToken(), request.getNonce());
         var tokens = appleOAuthClient.exchange(request.getAuthorizationCode());
         var exchangedClaims = appleTokenVerifier.verifyClaims(tokens.identityToken(), request.getNonce());
@@ -104,8 +106,14 @@ public class AuthService {
         return issueLoginResult(userRegistration);
     }
 
+    private void requireAge(Boolean confirmed, String version) {
+        if (!Boolean.TRUE.equals(confirmed)) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
+        if (!"1.0".equals(version)) throw new BusinessException(ErrorCode.CONSENT_VERSION_CONFLICT);
+    }
+
     private LoginResult issueLoginResult(UserRegistration userRegistration) {
         Users user = userRegistration.user();
+        user.confirmAge();
         validateAccountUsable(user);
         Long internalUserId = user.getId();
         String encodedUserId = hashIdsUtils.encode(internalUserId);
@@ -130,6 +138,7 @@ public class AuthService {
                 .user(LoginResponseDto.UserInfo.builder()
                         .id(encodedUserId)
                         .nickname(user.getNickname())
+
                         .role(user.getRole().name())
                         .status(user.getStatus().name())
                         .build())
@@ -226,6 +235,8 @@ public class AuthService {
                 .user(AuthStatusResponseDto.UserInfo.builder()
                         .id(hashIdsUtils.encode(user.getId()))
                         .nickname(user.getNickname())
+                .onboardingStage(authentication.getDetails() instanceof com.irummate.domain.auth.entity.OnboardingStage stage
+                        ? stage.name() : null)
                         .role(user.getRole().name())
                         .status(user.getStatus().name())
                         .certificationStatus(

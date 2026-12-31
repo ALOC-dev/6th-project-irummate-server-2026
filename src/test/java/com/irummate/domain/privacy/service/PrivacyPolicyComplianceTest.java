@@ -45,7 +45,7 @@ class PrivacyPolicyComplianceTest {
   new IncompleteAccountCleanupScheduler(users,svc,clock).cleanupIncompleteAccounts(); verify(svc).withdraw(2L);
  }
  @Test void optionalAiConsentAndHistory() {
-  var users=mock(UsersRepository.class); var consents=mock(PrivacyConsentsRepository.class); var history=mock(ConsentHistoryRepository.class); var u=Users.builder().oauthId("x").build(); when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(u)); when(consents.findById(1L)).thenReturn(Optional.empty());
-  var s=new PrivacyConsentService(users,consents,history,Clock.systemUTC()); s.submitOnboarding(1L,true,"1.0",true,"1.0",(Boolean)null,null); verify(history,never()).save(argThat(h->h!=null && h.getConsentType()==ConsentType.AI_CERT_TRAINING)); s.changeHistoryConsent(1L,ConsentType.CERTIFICATION_COLLECTION,ConsentChoice.Action.AGREE,"1.0"); verify(history).save(argThat(h->h!=null && h.getConsentType()==ConsentType.CERTIFICATION_COLLECTION));
+  var users=mock(UsersRepository.class); var consents=mock(PrivacyConsentsRepository.class); var history=mock(ConsentHistoryRepository.class); var u=Users.builder().oauthId("x").build(); u.confirmAge(); when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(u)); when(consents.findById(1L)).thenReturn(Optional.empty());
+  var s=new PrivacyConsentService(users,consents,history,Clock.systemUTC()); s.submitOnboarding(1L,true,"2.0",true,"2.0",(Boolean)null,null); verify(history,never()).save(argThat(h->h!=null && h.getConsentType()==ConsentType.AI_CERT_TRAINING)); s.changeHistoryConsent(1L,ConsentType.CERTIFICATION_COLLECTION,ConsentChoice.Action.AGREE,"1.0"); verify(history).save(argThat(h->h!=null && h.getConsentType()==ConsentType.CERTIFICATION_COLLECTION));
  }
 }

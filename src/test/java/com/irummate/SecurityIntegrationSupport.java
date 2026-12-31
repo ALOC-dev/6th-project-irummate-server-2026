@@ -77,8 +77,8 @@ abstract class SecurityIntegrationSupport {
         jdbc.execute("TRUNCATE users, privacy_consents, privacy_consent_history RESTART IDENTITY CASCADE");
         for (long id : new long[]{ALICE, BOB, OUTSIDER}) {
             jdbc.update("""
-                    INSERT INTO users(id, provider, oauth_id, nickname, role, status, created_at, updated_at)
-                    VALUES (?, 'KAKAO', ?, ?, 'USER', 'ACTIVE', now(), now())
+                    INSERT INTO users(age_confirmed_at, age_document_version, id, provider, oauth_id, nickname, role, status, created_at, updated_at)
+                    VALUES (now(), '1.0', ?, 'KAKAO', ?, ?, 'USER', 'ACTIVE', now(), now())
                     """, id, "security-" + id, "user-" + id);
         }
         aliceSession = session(ALICE, "alice-refresh");
@@ -97,7 +97,7 @@ abstract class SecurityIntegrationSupport {
         jdbc.update("""
                 INSERT INTO privacy_consents(user_id, profile_collection_status, profile_collection_document_version,
                                              terms_of_service_status, terms_of_service_document_version, ai_cert_training_status)
-                VALUES (?, 'AGREED', '1.0', 'AGREED', '1.0', 'NOT_DECIDED')
+                VALUES (?, 'AGREED', '2.0', 'AGREED', '2.0', 'NOT_DECIDED')
                 """, userId);
         addDetails(userId);
     }
