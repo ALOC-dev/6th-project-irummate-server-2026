@@ -12,9 +12,11 @@ import com.irummate.domain.chat.repository.ChatRoomMemberRepository;
 import com.irummate.domain.chat.repository.ChatRoomRepository;
 import com.irummate.domain.chat.service.ChatRoomAccessService;
 import com.irummate.domain.chat.service.ChatService;
+import com.irummate.domain.matching.dto.MatchingPeriod;
 import com.irummate.domain.matching.entity.MatchStatus;
 import com.irummate.domain.matching.entity.MatchRequests;
 import com.irummate.domain.matching.repository.MatchRepository;
+import com.irummate.domain.matching.service.MatchingPeriodProvider;
 import com.irummate.domain.notification.service.NotificationService;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.domain.user.entity.UserRole;
@@ -27,6 +29,8 @@ import com.irummate.domain.block.service.UserBlockService;
 import com.irummate.global.moderation.ContentModerationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -45,6 +49,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 
@@ -68,6 +73,9 @@ class ChatServiceTest {
 
     @Mock
     private MatchRepository matchRepository;
+
+    @Mock
+    private MatchingPeriodProvider matchingPeriodProvider;
 
     @Mock
     private HashIdsUtils hashIdsUtils;
@@ -97,6 +105,8 @@ class ChatServiceTest {
         LocalDateTime older = LocalDateTime.of(2026, 9, 24, 10, 0);
         LocalDateTime newer = older.plusMinutes(10);
 
+        when(matchingPeriodProvider.getRequired())
+                .thenReturn(new MatchingPeriod(older.minusDays(1), older, older.plusDays(1)));
         when(chatRoomRepository.findRoomListItemsByUserId(userId)).thenReturn(roomItems);
         when(chatMessageRepository.findLastMessagesByRoomIds(List.of(1L, 4L, 2L, 3L)))
                 .thenReturn(List.of(
@@ -117,6 +127,36 @@ class ChatServiceTest {
                 .containsExactly(2L, 1L, 4L, 3L);
     }
 
+    @ParameterizedTest
+    @CsvSource({"2026-09-24T09:59:59, false", "2026-09-24T10:00:00, true",
+            "2026-09-24T10:59:59, true", "2026-09-24T11:00:00, false"})
+    void matchingRoomListUsesPeriodOnceForAllRooms(String time, boolean canConfirm) {
+        LocalDateTime start = LocalDateTime.of(2026, 9, 24, 10, 0);
+        givenTime(LocalDateTime.parse(time));
+        givenActiveUser(1L);
+        when(chatRoomRepository.findRoomListItemsByUserId(1L))
+                .thenReturn(List.of(partner(1L, 11L), partner(2L, 12L)));
+        when(matchingPeriodProvider.getRequired())
+                .thenReturn(new MatchingPeriod(start.minusDays(1), start, start.plusHours(1)));
+
+        assertThat(chatService.getChatRooms(1L).getRooms())
+                .extracting(ChatRoomResponseDto::getCanConfirm)
+                .containsExactly(canConfirm, canConfirm);
+        verify(matchingPeriodProvider).getRequired();
+    }
+
+    @Test
+    void matchingRoomListStillLoadsWhenMatchingPeriodIsMissing() {
+        givenTime(LocalDateTime.of(2026, 9, 24, 10, 0));
+        givenActiveUser(1L);
+        when(chatRoomRepository.findRoomListItemsByUserId(1L)).thenReturn(List.of(partner(1L, 11L)));
+        when(matchingPeriodProvider.getRequired()).thenThrow(new BusinessException(ErrorCode.MATCH_DATE_NOT_FOUND));
+
+        assertThat(chatService.getChatRooms(1L).getRooms())
+                .extracting(ChatRoomResponseDto::getCanConfirm)
+                .containsExactly(false);
+    }
+
     @Test
     void recruitmentRoomListClosesAtTheExactDeadline() {
         LocalDateTime now = LocalDateTime.of(2026, 9, 24, 10, 0);
@@ -131,6 +171,7 @@ class ChatServiceTest {
         assertThat(rooms)
                 .extracting(ChatRoomResponseDto::getStatus)
                 .containsExactly(ChatRoomStatus.CLOSED, ChatRoomStatus.OPEN);
+        verifyNoInteractions(matchingPeriodProvider);
     }
 
     @Test

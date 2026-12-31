@@ -143,7 +143,8 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
                     ELSE mr.userLowStatus
                 END,
                 recruitment.publicId,
-                recruitment.title,
+                CASE WHEN recruitment.hiddenReason = com.irummate.domain.recruitment.entity.RecruitmentHiddenReason.ADMIN_ACTION
+                    THEN '숨겨진 게시글입니다.' ELSE recruitment.title END,
                 recruitment.category,
                 recruitment.nowParticipants,
                 CASE WHEN recruitment.id IS NOT NULL AND EXISTS (

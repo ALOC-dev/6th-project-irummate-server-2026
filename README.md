@@ -389,6 +389,8 @@ FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하�
 
 기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
 
+동의 종류를 추가하면 `migration-consent-type-check.sql`의 목록도 함께 고치고, 기존 DB에 배포 전에 적용합니다. 이 파일은 `privacy_consent_history`의 종류 제약을 `ConsentType` 전체로 다시 만듭니다. 서비스 이용 기록 분석 동의(`USAGE_ANALYTICS`, 선택)는 `PUT /api/privacy/consents/USAGE_ANALYTICS`로 동의(`AGREE`)·철회(`WITHDRAW`)하며 가입 동의 제출에는 포함하지 않습니다.
+
 ### 관리자 `/api/admin`
 
 | 메서드 | 경로 | 설명 |
@@ -401,8 +403,17 @@ FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하�
 | GET | `/users/{userId}` | 회원 상세 조회 |
 | PATCH | `/users/{userId}/ban` | 관리자가 해제할 때까지 회원 정지. `reason`은 필수이며 `expiresAt`은 생략하거나 `null`이어야 함 |
 | PATCH | `/users/{userId}/unban` | 정지 해제 |
+| PATCH | `/recruitments/{recruitmentId}/hide` | 관리자 개별 모집글 숨김. 본문 없이 모집글 공개 UUID를 전달하며 성공 시 204 |
 | GET | `/match/config` | 매칭 기간 조회 |
 | PATCH | `/match/config` | 매칭 기간 설정 |
+
+### 공동구매 필터와 관리자 숨김
+
+- 모집글 작성·수정 시 제목과 장소에 기존 공통 금칙어를 적용하고, `GROUP_BUY`에만 [거래 금칙어](src/main/resources/moderation/banned-trade-words.txt)를 추가로 검사합니다. 수정 시 저장된 카테고리를 사용합니다. 금칙어에 해당하면 `400 INAPPROPRIATE_CONTENT`로 거절합니다.
+- 거래 금칙어는 한 줄에 한 표현을 적습니다. 공백·기호 및 대소문자 차이를 무시하고 부분 일치로 검사하므로 단어를 추가할 때 정상적인 물품명도 확인합니다. 목록은 서버 시작 시 읽습니다.
+- `PATCH /api/admin/recruitments/{recruitmentId}/hide`는 모든 모집 카테고리에 적용됩니다. 비로그인은 401, 일반 회원은 403, 존재하지 않는 글은 404입니다. 이미 숨겨진 글은 기존 사유를 유지하고 204를 반환합니다.
+- 숨김 시 공개 상태를 `HIDDEN`, 사유를 `ADMIN_ACTION`으로 기록합니다. 공개 목록과 북마크에서 제외하고 기존 정책에 따라 작성자만 원문을 조회할 수 있습니다. 참여 이력과 대화 기록은 유지하고 연결된 채팅방의 새 전송을 막습니다. 다른 참여자의 이력, 채팅방 목록 및 저장된 알림·푸시에서 해당 글의 제목을 가립니다.
+- 글을 숨겨도 활동 상태, 작성자의 다른 글, 계정 상태, 신고 처리 상태는 바뀌지 않습니다.
 
 ---
 
