@@ -8,6 +8,11 @@ import java.time.Duration;
 
 final class FaqRequestBudget {
     private final long deadline;
+    private Runnable beforeTransfer = () -> {};
+
+    void beforeTransfer(Runnable check) {
+        beforeTransfer = check;
+    }
 
     FaqRequestBudget(Duration timeout) {
         this.deadline = System.nanoTime() + timeout.toNanos();
@@ -18,6 +23,7 @@ final class FaqRequestBudget {
     }
 
     OpenAIClient clientFor(OpenAIClient client) {
+        beforeTransfer.run();
         Duration timeout = remaining();
         return client.withOptions(options -> options.timeout(timeout).maxRetries(0));
     }

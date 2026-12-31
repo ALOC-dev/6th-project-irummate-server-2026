@@ -33,6 +33,7 @@ class SurveyServiceValidationTest {
 
     @BeforeEach
     void stubActiveUserForUpdates() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "consentService", mock(com.irummate.domain.privacy.service.PrivacyConsentService.class));
         when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(
                 Users.builder().provider(com.irummate.domain.user.entity.AuthProvider.KAKAO).oauthId("test").build()));
     }

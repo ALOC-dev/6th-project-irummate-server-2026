@@ -1,11 +1,13 @@
 package com.irummate.domain.auth.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Getter
 @NoArgsConstructor
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class KakaoUserInfoResponseDto {
 
     private Long id; // 카카오 회원번호
@@ -15,17 +17,8 @@ public class KakaoUserInfoResponseDto {
 
     @Getter
     @NoArgsConstructor
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class KakaoAccount {
         private String email;
-        private Profile profile;
-
-        @Getter
-        @NoArgsConstructor
-        public static class Profile {
-            @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
-            private String nickname;
-            @JsonProperty("profile_image_url")
-            private String profileImageUrl;
-        }
     }
 }

@@ -17,11 +17,18 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequiresOnboarding
 @RequestMapping("/api/surveys")
 public class SurveyController {
 
     private final SurveyService surveyService;
+
+    @DeleteMapping("/me")
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal Long userId, @RequestParam DeleteTarget target) {
+        surveyService.delete(userId, target == DeleteTarget.INTRODUCTION);
+        return ResponseEntity.noContent().build();
+    }
+
+    public enum DeleteTarget { ALL, INTRODUCTION }
 
     @Autowired
     public SurveyController(SurveyService surveyService){
@@ -36,6 +43,7 @@ public class SurveyController {
             @ApiResponse(responseCode = "404", description = "유저를 찾을 수 없습니다."),
             @ApiResponse(responseCode = "409", description = "이미 설문을 제출한 상태입니다.")
     })
+    @RequiresOnboarding
     @RequiresDetails
     @PostMapping
     @RequiresSurveyDate
@@ -60,6 +68,7 @@ public class SurveyController {
             @ApiResponse(responseCode = "403", description = "기본 정보 또는 설문 작성이 필요합니다.")
     })
     @GetMapping("/me")
+    @RequiresOnboarding
     @RequiresDetails
     public ResponseEntity<GlobalApiResponse<?>> getUserPreferences(
             @AuthenticationPrincipal Long userId
@@ -80,6 +89,7 @@ public class SurveyController {
             @ApiResponse(responseCode = "409", description = "이미 매칭이 확정된 상태입니다.")
     })
     @PatchMapping("/me")
+    @RequiresOnboarding
     @RequiresDetails
     public ResponseEntity<GlobalApiResponse<?>> updateUserPreferences(
             @AuthenticationPrincipal Long userId,

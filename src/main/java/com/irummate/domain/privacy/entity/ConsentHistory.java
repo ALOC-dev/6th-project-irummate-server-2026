@@ -8,7 +8,7 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "privacy_consent_history", indexes = @Index(
-        name = "idx_privacy_consent_history_latest", columnList = "user_id, consent_type, id DESC"))
+        name = "idx_privacy_consent_history_scoped", columnList = "user_id, consent_type, scope_key, id DESC"))
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ConsentHistory {
     public ConsentType getConsentType() { return consentType; }
@@ -33,7 +33,20 @@ public class ConsentHistory {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @org.hibernate.annotations.ColumnDefault("'GLOBAL'")
+    @Column(name = "scope_key", nullable = false, length = 100, updatable = false)
+    private String scopeKey = "GLOBAL";
+
+    public Long getId() { return id; }
+    public String getScopeKey() { return scopeKey; }
+    public Long getUserId() { return userId; }
+
     public ConsentHistory(Long userId, ConsentType type, ConsentChoice.Action action, String version, Instant at) {
+        this(userId, type, action, version, at, "GLOBAL");
+    }
+
+    public ConsentHistory(Long userId, ConsentType type, ConsentChoice.Action action, String version, Instant at, String scopeKey) {
+        this.scopeKey = scopeKey;
         this.userId = userId;
         this.consentType = type;
         this.action = action;

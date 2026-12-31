@@ -24,6 +24,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class UserBlockService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects effects;
+
     private final UserBlockRepository userBlockRepository;
     private final UsersRepository usersRepository;
     private final HashIdsUtils hashIdsUtils;
@@ -43,7 +46,9 @@ public class UserBlockService {
         // 추천·확정과 동시에 처리될 때도 차단 전에 생성된 카드를 같은 트랜잭션에서 닫는다.
         userPreferencesRepository.findAllByIdsForUpdate(List.of(blockerId, blockedId));
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
-        userBlockRepository.insertIfAbsent(blockerId, blockedId, now);
+        if (userBlockRepository.insertIfAbsent(blockerId, blockedId, now) > 0) {
+            effects.invalidatePair(blockerId, blockedId);
+        }
         matchRepository.findByIds(blockerId, blockedId).ifPresent(match -> match.closeForBlock(now));
     }
 

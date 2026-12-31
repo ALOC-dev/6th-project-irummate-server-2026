@@ -1,9 +1,6 @@
 package com.irummate.domain.matching.repository;
 
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Optional;
-
+import com.irummate.domain.matching.entity.MatchRequests;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,10 +10,39 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import com.irummate.domain.matching.entity.MatchRequests;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
+
+    interface PairIdentity {
+        Long getLow();
+        Long getHigh();
+        java.util.UUID getRef();
+        Long getRevision();
+    }
+
+    @Query("""
+        select m.userLow.id as low, m.userHigh.id as high, m.pairRef as ref, m.contactRevision as revision
+        from MatchRequests m where m.pairRef = :ref
+        """)
+    Optional<PairIdentity> findParticipants(java.util.UUID ref);
+
+    @Query("""
+        select m.userLow.id as low, m.userHigh.id as high, m.pairRef as ref, m.contactRevision as revision
+        from MatchRequests m where m.userLow.id = :low and m.userHigh.id = :high and m.pairRef is not null
+        """)
+    Optional<PairIdentity> findPairIdentity(Long low, Long high);
+
+    @Query("""
+        select m from MatchRequests m where m.confirmedSemester = :semester and m.pairRef is not null
+        and (m.userLow.id = :actor or m.userHigh.id = :actor)
+        """)
+    List<MatchRequests> findConfirmedPairs(Long actor, String semester);
+
+    Optional<MatchRequests> findByPairRef(java.util.UUID pairRef);
 
     // 탈퇴 시 확정·거절 등과 순서를 맞춰 매칭 요청을 잠근 뒤 정리한다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -160,9 +186,6 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("targetCount") int targetCount
     );
 
-
-
-
     // 후보자를 저장하는 쿼리
     // 중복 여부를 확인하며 넣고 실패 시 0을 성공 시 1을 반환
     // 이 쿼리를 통해 한명이 실패해도 예외를 발생시키지 않고
@@ -189,7 +212,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         'NONE',
         CURRENT_TIMESTAMP
     )
-    ON CONFLICT (user_low_id, user_high_id)
+    ON CONFLICT (user_low_id, user_high_id, active_pair)
     DO NOTHING
     """, nativeQuery = true)
     int insertCandidateIfAbsent(
@@ -199,7 +222,6 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("userHighPreferencesId") Long userHighPreferencesId,
             @Param("matchPercentage") Double matchPercentage
     );
-
 
     // 후보자 여러 명을 한 번의 INSERT로 저장하는 쿼리
     // 같은 인덱스의 배열 원소끼리 한 행을 이룸(unnest로 펼쳐서 저장)
@@ -232,7 +254,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         CAST(:userHighPreferencesIds AS bigint[]),
         CAST(:matchPercentages AS double precision[])
     ) AS t(user_low_id, user_high_id, user_low_preferences_id, user_high_preferences_id, match_percentage)
-    ON CONFLICT (user_low_id, user_high_id)
+    ON CONFLICT (user_low_id, user_high_id, active_pair)
     DO NOTHING
     """, nativeQuery = true)
     int insertCandidatesIfAbsent(
@@ -243,7 +265,6 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("matchPercentages") Double[] matchPercentages,
             @Param("createdAt") LocalDateTime createdAt
     );
-
 
     // match 알고리즘 실행 이전
     // 사용자에게 추천되지 않은 후보자들을 검색
@@ -263,6 +284,14 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             AND mr.userHigh.role = UserRole.USER
             AND mr.userHighPreferences.isCompleted = true
             AND mr.userHighPreferences.isMatched = false
+            AND 3 = (select count(h) from ConsentHistory h
+                where h.userId = mr.userHigh.id and h.scopeKey = :semester
+                and h.consentType in (com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION)
+                and h.action = com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE and h.documentVersion = '1.0'
+                and h.id = (select max(x.id) from ConsentHistory x where x.userId = h.userId
+                        and x.scopeKey = h.scopeKey and x.consentType = h.consentType))
             AND EXISTS (
                 SELECT c.id FROM Certification c
                 WHERE c.user.id = mr.userHigh.id
@@ -283,6 +312,14 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             AND mr.userLow.role = UserRole.USER
             AND mr.userLowPreferences.isCompleted = true
             AND mr.userLowPreferences.isMatched = false
+            AND 3 = (select count(h) from ConsentHistory h
+                where h.userId = mr.userLow.id and h.scopeKey = :semester
+                and h.consentType in (com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,
+                    com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION)
+                and h.action = com.irummate.domain.privacy.entity.ConsentChoice.Action.AGREE and h.documentVersion = '1.0'
+                and h.id = (select max(x.id) from ConsentHistory x where x.userId = h.userId
+                        and x.scopeKey = h.scopeKey and x.consentType = h.consentType))
             AND EXISTS (
                 SELECT c.id FROM Certification c
                 WHERE c.user.id = mr.userLow.id
@@ -390,7 +427,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query("""
             SELECT COUNT(mr)
             FROM MatchRequests mr
-            WHERE (mr.userLow.id = :userId OR mr.userHigh.id = :userId)
+            WHERE mr.activePair = true AND (mr.userLow.id = :userId OR mr.userHigh.id = :userId)
               AND mr.userLowStatus = com.irummate.domain.matching.entity.MatchStatus.HEART
               AND mr.userHighStatus = com.irummate.domain.matching.entity.MatchStatus.HEART
             """)
@@ -399,14 +436,11 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query("""
             SELECT COUNT(mr) > 0
             FROM MatchRequests mr
-            WHERE (mr.userLow.id = :userId OR mr.userHigh.id = :userId)
+            WHERE mr.activePair = true AND (mr.userLow.id = :userId OR mr.userHigh.id = :userId)
               AND mr.userLowStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
               AND mr.userHighStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
             """)
     boolean existsFinalConfirmedByUserId(@Param("userId") Long userId);
-
-
-
 
     // 자기 자신이 포함된 match를 조회
     // 단, 내가 아직 추천받지 않았거나(NONE) 내가 거절한(REJECTED) match는 조회 대상에서 제외
@@ -423,7 +457,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     JOIN FETCH mr.userHigh uh
     LEFT JOIN FETCH uh.userDetails highDetails
     LEFT JOIN FETCH uh.userPreferences highPreferences
-    WHERE (
+    WHERE mr.activePair = true AND ((
         mr.userLow.id = :userId
         AND mr.userHigh.status = com.irummate.domain.user.entity.UserStatus.ACTIVE
         AND mr.userHigh.role = com.irummate.domain.user.entity.UserRole.USER
@@ -481,14 +515,15 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
         mr.userLowStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
         AND mr.userHighStatus = com.irummate.domain.matching.entity.MatchStatus.FINAL_CONFIRMED
         AND (
-            (ul.id = :userId AND uh.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+            (ul.id = :userId AND uh.status IN (com.irummate.domain.user.entity.UserStatus.ACTIVE, com.irummate.domain.user.entity.UserStatus.WITHDRAWN)
                 AND uh.role = com.irummate.domain.user.entity.UserRole.USER
-                AND lowDetails.userId IS NOT NULL AND lowPreferences.userId IS NOT NULL)
+                AND lowDetails.userId IS NOT NULL)
             OR
-            (uh.id = :userId AND ul.status = com.irummate.domain.user.entity.UserStatus.WITHDRAWN
+            (uh.id = :userId AND ul.status IN (com.irummate.domain.user.entity.UserStatus.ACTIVE, com.irummate.domain.user.entity.UserStatus.WITHDRAWN)
                 AND ul.role = com.irummate.domain.user.entity.UserRole.USER
-                AND highDetails.userId IS NOT NULL AND highPreferences.userId IS NOT NULL)
+                AND highDetails.userId IS NOT NULL)
         )
+    )
     )
     ORDER BY mr.matchPercentage DESC
     """)
@@ -497,7 +532,6 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
             @Param("startOfToday") LocalDateTime startOfToday,
             @Param("startOfTomorrow") LocalDateTime startOfTomorrow
     );
-
 
     // 최종 매칭 확정 시 확정한 두 사용자의 다른 매칭들을 한 번에 종료하는 쿼리
     // 최종 확정된 MatchRequest는 제외하며, 각 행에서 두 사용자 쪽 상태만 CLOSED로 변경
@@ -528,7 +562,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     WHERE mr.match_request_id IN (
         SELECT target.match_request_id
         FROM match_requests target
-        WHERE target.match_request_id <> :confirmedMatchRequestId
+        WHERE target.active_pair = true AND target.match_request_id <> :confirmedMatchRequestId
           AND (
               (target.user_low_id IN (:userId1, :userId2) AND target.user_low_status <> 'CLOSED')
               OR
@@ -549,7 +583,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query("""
     SELECT mr
     FROM MatchRequests mr
-    WHERE mr.userLow.id = LEAST(:userId1, :userId2)
+    WHERE mr.activePair = true AND mr.userLow.id = LEAST(:userId1, :userId2)
     AND mr.userHigh.id = GREATEST(:userId1, :userId2)
     """)
     Optional<MatchRequests> findByIds(
@@ -560,7 +594,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     @Query("""
     SELECT mr
     FROM MatchRequests mr
-    WHERE mr.userLow.id = LEAST(:userId1, :userId2)
+    WHERE mr.activePair = true AND mr.userLow.id = LEAST(:userId1, :userId2)
     AND mr.userHigh.id = GREATEST(:userId1, :userId2)
     """)
     Optional<MatchRequests> findByIdsWithoutLock(
@@ -599,7 +633,7 @@ public interface MatchRepository extends JpaRepository<MatchRequests, Long> {
     WHERE mr.match_request_id IN (
         SELECT target.match_request_id
         FROM match_requests target
-        WHERE NOT (
+        WHERE target.active_pair = true AND NOT (
               target.user_low_status = 'FINAL_CONFIRMED'
               AND target.user_high_status = 'FINAL_CONFIRMED'
           )

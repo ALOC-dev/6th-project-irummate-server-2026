@@ -56,4 +56,11 @@ public class FaqDailyQuota {
             throw new FaqLimitException(ErrorCode.FAQ_DAILY_LIMIT_EXCEEDED, retryAfter);
         }
     }
+
+    @Transactional
+    public void deleteByUserId(long userId) {
+        if (userId > SERVICE_SCOPE) {
+            jdbc.update("DELETE FROM faq_daily_usage WHERE user_scope = ?", userId);
+        }
+    }
 }

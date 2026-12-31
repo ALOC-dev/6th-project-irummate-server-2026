@@ -387,7 +387,15 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하루 500건, 사용자당 분당 5건, 서버당 동시 4건, 요청 시간 15초입니다. 배포 예산과 환경에 맞춰 `FAQ_ASK_USER_DAILY_LIMIT`, `FAQ_ASK_SERVICE_DAILY_LIMIT`, `FAQ_ASK_USER_MINUTE_LIMIT`, `FAQ_ASK_MAX_CONCURRENT`, `FAQ_ASK_TIMEOUT`으로 조정합니다. 하루 사용량은 서울 시각 기준으로 PostgreSQL에 기록하며, 외부 호출을 위해 예약한 질문은 실패해도 집계합니다.
 
-기존 DB에는 배포 전에 `migration-privacy-consents.sql`을 적용합니다. 기존 회원의 FAQ 동의는 최초 선택 전까지 `NOT_DECIDED`입니다.
+### 개인정보 동의 v2.0
+
+기존 DB에는 서버 배포 전에 `migration-consent-v2.sql`을 적용합니다. 초기 설치에서 동의 테이블이 없으면 먼저 `migration-privacy-consents.sql`을 적용합니다. 동의 유형 CHECK는 과거 이력까지 포함해 12종을 허용합니다. 신규 동의는 `AI_CERT_TRAINING`, `USAGE_ANALYTICS`, `APPLE_LOGIN_TRANSFER`, `PUSH_TRANSFER`에 대해 거부합니다.
+
+- 카카오 콜백 쿼리와 Apple 로그인 본문에 `ageConfirmed=true`, `ageDocumentVersion=1.0`을 전달합니다. 최초 확인은 계정에 한 번 기록합니다.
+- `POST /api/privacy/consents/onboarding`에는 `termsOfService`, `profileCollection`을 각각 2.0으로 제출합니다. `GET /api/auth/status`의 `onboardingStage`를 확인합니다.
+- `GET /api/privacy/consents/me`의 `consents`에서 항목별 `active`, `requirement`, `scopeRef`, `decisionId`를 확인합니다. 학기별 동의 변경은 `PUT /api/privacy/consents/{type}`에 `scopeRef`와 `expectedDecisionId`를 전달합니다. 최초 결정은 null, 이후 변경은 마지막 결정 ID를 사용합니다. 일반 동의는 `AGREE`, `WITHDRAW`, 최초 `DECLINE`을 구분합니다.
+- `GET /api/privacy/consents/me?include=contact`의 `contactContexts`에서 본인 정보와 확정 상대 닉네임을 확인합니다. `PUT /api/privacy/consents/CONTACT_PROVISION`에 `pairRef`, `revision`, `expectedDecisionId`와 행위·버전을 보냅니다. 양측 동의와 인증이 유효할 때만 기존 연락처 조회가 가능합니다.
+- `DELETE /api/surveys/me?target=ALL`은 설문 전체, `target=INTRODUCTION`은 자기소개만 삭제합니다. 동의 자체를 철회하려면 해당 유형에 `WITHDRAW`를 제출합니다.
 
 ### 관리자 `/api/admin`
 
@@ -401,8 +409,17 @@ FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하�
 | GET | `/users/{userId}` | 회원 상세 조회 |
 | PATCH | `/users/{userId}/ban` | 관리자가 해제할 때까지 회원 정지. `reason`은 필수이며 `expiresAt`은 생략하거나 `null`이어야 함 |
 | PATCH | `/users/{userId}/unban` | 정지 해제 |
+| PATCH | `/recruitments/{recruitmentId}/hide` | 관리자 개별 모집글 숨김. 본문 없이 모집글 공개 UUID를 전달하며 성공 시 204 |
 | GET | `/match/config` | 매칭 기간 조회 |
 | PATCH | `/match/config` | 매칭 기간 설정 |
+
+### 공동구매 필터와 관리자 숨김
+
+- 모집글 작성·수정 시 제목과 장소에 기존 공통 금칙어를 적용하고, `GROUP_BUY`에만 [거래 금칙어](src/main/resources/moderation/banned-trade-words.txt)를 추가로 검사합니다. 수정 시 저장된 카테고리를 사용합니다. 금칙어에 해당하면 `400 INAPPROPRIATE_CONTENT`로 거절합니다.
+- 거래 금칙어는 한 줄에 한 표현을 적습니다. 공백·기호 및 대소문자 차이를 무시하고 부분 일치로 검사하므로 단어를 추가할 때 정상적인 물품명도 확인합니다. 목록은 서버 시작 시 읽습니다.
+- `PATCH /api/admin/recruitments/{recruitmentId}/hide`는 모든 모집 카테고리에 적용됩니다. 비로그인은 401, 일반 회원은 403, 존재하지 않는 글은 404입니다. 이미 숨겨진 글은 기존 사유를 유지하고 204를 반환합니다.
+- 숨김 시 공개 상태를 `HIDDEN`, 사유를 `ADMIN_ACTION`으로 기록합니다. 공개 목록과 북마크에서 제외하고 기존 정책에 따라 작성자만 원문을 조회할 수 있습니다. 참여 이력과 대화 기록은 유지하고 연결된 채팅방의 새 전송을 막습니다. 다른 참여자의 이력, 채팅방 목록 및 저장된 알림·푸시에서 해당 글의 제목을 가립니다.
+- 글을 숨겨도 활동 상태, 작성자의 다른 글, 계정 상태, 신고 처리 상태는 바뀌지 않습니다.
 
 ---
 

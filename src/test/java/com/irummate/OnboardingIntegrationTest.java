@@ -32,15 +32,15 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     @MockitoBean S3Utils storage;
 
     private static final String TERMS = """
-            {"termsOfService":{"agreed":true,"documentVersion":"1.0"},
-             "profileCollection":{"agreed":true,"documentVersion":"1.0"}}
+            {"termsOfService":{"agreed":true,"documentVersion":"2.0"},
+             "profileCollection":{"agreed":true,"documentVersion":"2.0"}}
             """;
     private static final String DETAILS = """
             {"realName":"Member","studentId":"20260001","age":20,
              "gender":"MALE","department":"Engineering","phoneNumber":"010-1111-2222"}
             """;
     private static final String NICKNAME = "{\"nickname\":\"TestMate\"}";
-    private static final String PHOTO = "{\"fileName\":\"test.jpg\",\"contentType\":\"image/jpeg\"}";
+    private static final String PHOTO = "{\"fileName\":\"test.jpg\",\"contentType\":\"image/jpeg\",\"fileSize\":1024}";
     private static final String PRESIGN = "/api/certifications/presigned-url";
 
     private String recruitmentBody() {
@@ -56,7 +56,7 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
                 .thenReturn(json.readValue("{\"access_token\":\"test\"}", KakaoTokenResponseDto.class));
         when(kakao.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(KakaoUserInfoResponseDto.class)))
                 .thenReturn(ResponseEntity.ok(json.readValue("{\"id\":12345}", KakaoUserInfoResponseDto.class)));
-        var login = request("GET", "/api/auth/kakao/callback?code=local", null, null);
+        var login = request("GET", "/api/auth/kakao/callback?code=local&ageConfirmed=true&ageDocumentVersion=1.0", null, null);
         assertEquals(200, login.statusCode(), login.body());
         var token = json.readTree(login.body()).path("data").path("accessToken").asString();
         String post = recruitmentBody();
@@ -76,8 +76,11 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
             long id = jdbc.queryForObject("SELECT id FROM users WHERE oauth_id='12345'", Long.class);
             String dir = "certifications/" + SemesterUtils.currentSemester() + "/" + id;
             String key = dir + "/example.jpg";
-            when(storage.createUploadUrl("test.jpg", "image/jpeg", dir))
+            when(storage.createUploadUrl("test.jpg", "image/jpeg", dir, 1024L))
                     .thenReturn(new PresignedUrlResponse("https://example.invalid/upload", key, "unused"));
+            String scope = SemesterUtils.currentSemester();
+            assertEquals(204, jsonRequest("PUT", "/api/privacy/consents/CERTIFICATION_COLLECTION", token,
+                    "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\",\"scopeRef\":\"" + scope + "\"}").statusCode());
             assertEquals(200, jsonRequest("POST", PRESIGN, token, PHOTO).statusCode());
             assertEquals(201, jsonRequest("POST", "/api/certifications", token,
                     "{\"imageKey\":\"" + key + "\"}").statusCode());
@@ -113,9 +116,18 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM users WHERE provider='APPLE'", Integer.class));
     }
 
+    @Test
+    void rejectsSocialLoginBeforeExchangeWithoutAgeConfirmation() throws Exception {
+        assertCode(403, "AGE_CONFIRMATION_REQUIRED",
+                request("GET", "/api/auth/kakao/callback?code=local", null, null));
+        assertCode(403, "AGE_CONFIRMATION_REQUIRED", jsonRequest("POST", "/api/auth/apple/login", null, """
+                {"identityToken":"id-token","authorizationCode":"code","nonce":"nonce","ageConfirmed":false}
+                """));
+    }
+
     private String appleLogin() throws Exception {
         var result = jsonRequest("POST", "/api/auth/apple/login", null, """
-                {"identityToken":"id-token","authorizationCode":"code","nonce":"nonce"}
+                {"ageConfirmed":true,"ageDocumentVersion":"1.0","identityToken":"id-token","authorizationCode":"code","nonce":"nonce"}
                 """);
         assertEquals(200, result.statusCode(), result.body());
         return json.readTree(result.body()).path("data").path("accessToken").asString();
@@ -153,7 +165,7 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
         assertCode(403, "TERMS_CONSENT_REQUIRED", jsonRequest("POST", "/api/recruitments", token, post));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM recruitments", Integer.class));
         assertEquals(204, jsonRequest("PUT", "/api/privacy/consents/TERMS_OF_SERVICE", token,
-                "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}").statusCode());
+                "{\"action\":\"AGREE\",\"documentVersion\":\"2.0\"}").statusCode());
         assertEquals(201, jsonRequest("POST", "/api/recruitments", token, post).statusCode());
     }
 
@@ -176,7 +188,7 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
         jdbc.update("UPDATE privacy_consents SET terms_of_service_document_version='0.9' WHERE user_id=?", ALICE);
         assertCode(403, "TERMS_CONSENT_REQUIRED", request("GET", "/api/notifications", token, null));
         assertEquals(204, jsonRequest("PUT", "/api/privacy/consents/TERMS_OF_SERVICE", token,
-                "{\"action\":\"AGREE\",\"documentVersion\":\"1.0\"}").statusCode());
+                "{\"action\":\"AGREE\",\"documentVersion\":\"2.0\"}").statusCode());
         assertEquals(200, request("GET", "/api/notifications", token, null).statusCode());
         jdbc.update("UPDATE privacy_consents SET profile_collection_status='WITHDRAWN' WHERE user_id=?", ALICE);
         assertCode(403, "PROFILE_CONSENT_REQUIRED", request("GET", "/api/notifications", token, null));

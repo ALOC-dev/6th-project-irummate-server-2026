@@ -1,9 +1,6 @@
 package com.irummate.domain.survey.repository;
 
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Optional;
-
+import com.irummate.domain.survey.entity.UserPreferences;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,7 +10,9 @@ import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import com.irummate.domain.survey.entity.UserPreferences;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface UserPreferencesRepository extends JpaRepository<UserPreferences, Long> {
@@ -27,8 +26,6 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
         Double getMatchPercentage();
     }
 
-
-
     Optional<UserPreferences> findByUserId(Long userId);
 
     @Query("""
@@ -39,7 +36,6 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
         WHERE up.userId = :userId
     """)
     Optional<UserPreferences> findByUserIdWithUserDetails(@Param("userId") Long userId);
-
 
     @Query(value = """
         SELECT
@@ -56,6 +52,15 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
           AND u.nickname IS NOT NULL
           AND up.is_completed = true
           AND up.is_matched = false
+          AND 3 = (
+              SELECT count(*) FROM (
+                  SELECT DISTINCT ON (h.consent_type) h.action, h.document_version
+                  FROM privacy_consent_history h
+                  WHERE h.user_id = up.user_id AND h.scope_key = :semester
+                    AND h.consent_type IN ('CERTIFICATION_COLLECTION','SURVEY_COLLECTION','MATCH_PROFILE_PROVISION')
+                  ORDER BY h.consent_type, h.id DESC
+              ) latest WHERE action = 'AGREE' AND document_version = '1.0'
+          )
           AND up.user_id != :myUserId
           AND up.user_id <> ALL (CAST(:excludedUserIds AS bigint[]))
           AND ud.gender = :gender
@@ -70,7 +75,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
           AND NOT EXISTS (
               SELECT 1
               FROM match_requests mr
-              WHERE mr.user_low_id = LEAST(:myUserId, up.user_id)
+              WHERE mr.active_pair = true AND mr.user_low_id = LEAST(:myUserId, up.user_id)
                 AND mr.user_high_id = GREATEST(:myUserId, up.user_id)
           )
         ORDER BY up.lifestyle_vector <-> CAST(:vector AS vector)
@@ -106,6 +111,15 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
           AND u.nickname IS NOT NULL
          AND up.is_completed = true
          AND up.is_matched = false
+          AND 3 = (
+              SELECT count(*) FROM (
+                  SELECT DISTINCT ON (h.consent_type) h.action, h.document_version
+                  FROM privacy_consent_history h
+                  WHERE h.user_id = up.user_id AND h.scope_key = :semester
+                    AND h.consent_type IN ('CERTIFICATION_COLLECTION','SURVEY_COLLECTION','MATCH_PROFILE_PROVISION')
+                  ORDER BY h.consent_type, h.id DESC
+              ) latest WHERE action = 'AGREE' AND document_version = '1.0'
+          )
          AND up.user_id != :myUserId
          AND up.user_id <> ALL (CAST(:excludedUserIds AS bigint[]))
          AND ud.gender = :gender
@@ -119,7 +133,7 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
          AND NOT EXISTS (
              SELECT 1
              FROM match_requests mr
-             WHERE mr.user_low_id = LEAST(:myUserId, up.user_id)
+             WHERE mr.active_pair = true AND mr.user_low_id = LEAST(:myUserId, up.user_id)
                AND mr.user_high_id = GREATEST(:myUserId, up.user_id)
          )
        ORDER BY up.lifestyle_vector <-> CAST(:vector AS vector)
@@ -135,7 +149,6 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
             @Param("limit") int limit
     );
 
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
     SELECT up
@@ -146,7 +159,6 @@ public interface UserPreferencesRepository extends JpaRepository<UserPreferences
     List<UserPreferences> findAllByIdsForUpdate(
             @Param("ids") List<Long> ids
     );
-
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(

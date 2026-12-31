@@ -28,6 +28,9 @@ public class UserPreferences {
     @Column(name = "user_id")
     private Long userId;
 
+    @Column(name = "retention_until")
+    private java.time.Instant retentionUntil;
+
     @OneToOne(fetch = FetchType.LAZY)
     @MapsId
     @JoinColumn(name = "user_id")
@@ -84,14 +87,12 @@ public class UserPreferences {
         return ((float) value - min)/((float) max - min);
     }
 
-
     // 메타
 
     // 설문 완료 여부
     @Builder.Default
     @Column(name = "is_completed", nullable = false)
     private Boolean isCompleted = false;
-
 
     // 매칭 성공 여부
     @Builder.Default

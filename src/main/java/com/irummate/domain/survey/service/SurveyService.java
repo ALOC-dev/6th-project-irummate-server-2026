@@ -11,19 +11,29 @@ import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
+import com.irummate.global.moderation.ContentModerationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.irummate.global.moderation.ContentModerationService;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import static com.irummate.domain.privacy.entity.ConsentType.*;
+
 @Service
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class SurveyService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.matching.repository.MatchRepository matchRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.ConsentEffects effects;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
 
     private final UsersRepository usersRepository;
     private final UserPreferencesRepository userPreferencesRepository;
@@ -32,21 +42,20 @@ public class SurveyService {
     private final ContentModerationService contentModerationService;
     public SurveyService(UsersRepository u, UserPreferencesRepository p, MatchingPeriodProvider m, Clock c) { this(u,p,m,c,new ContentModerationService()); }
 
-
     @Transactional(readOnly = true)
     public UserPreferencesResponseDto getSurveyStatus(Long userId){
 
+        consentService.require(userId, SURVEY_COLLECTION);
         UserPreferences userPreferences = getCompletedSurvey(userId);
-
 
         return UserPreferencesDtoMapper.toDto(userPreferences);
     }
 
     @Transactional
     public void saveSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
-        contentModerationService.validateClean(requestDto.getIntroduce());
 
         Users user = requireActiveUserForUpdate(userId);
+        checkConsent(userId, requestDto);
 
         if(userPreferencesRepository.findByUserId(userId).isPresent()) {
             throw new BusinessException(ErrorCode.SURVEY_ALREADY_SUBMITTED);
@@ -56,21 +65,23 @@ public class SurveyService {
         SurveyAnswers surveyAnswers = toSurveyAnswers(requestDto);
 
         userPreferencesRepository.save(UserPreferences.builder()
-                        .introduce(requestDto.getIntroduce())
+                        .introduce(introduction(requestDto))
                         .answers(surveyAnswers)
                         .smokingStatus(requestDto.getSmokingStatus())
                         .user(user)
+                        .retentionUntil(matchingPeriodProvider.getRequired().matchEndDate()
+                                .atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant())
                         .isCompleted(true)
-                        .isMatched(false)
+                        .isMatched(matchRepository.existsFinalConfirmedByUserId(userId))
                         .visibleProfileFields(requestDto.getVisibleProfileFields())
                         .build());
     }
 
     @Transactional
     public UserPreferencesResponseDto updateSurveyStatus(Long userId, UserPreferencesRequestDto requestDto){
-        contentModerationService.validateClean(requestDto.getIntroduce());
 
         requireActiveUserForUpdate(userId);
+        checkConsent(userId, requestDto);
 
         // 행 잠금 후 isMatched를 검사해야 동시에 커밋된 최종 확정(is_matched=true)을 덮어쓰지 않음
         // 잠금 대기 없이 실패(NOWAIT)하면 PessimisticLockingFailureException → 409
@@ -84,7 +95,7 @@ public class SurveyService {
 
         userPreferences.updatePreferences(
                 requestDto.getSmokingStatus(),
-                requestDto.getIntroduce(),
+                introduction(requestDto),
                 surveyAnswers,
                 requestDto.getVisibleProfileFields(),
                 LocalDateTime.now(clock)
@@ -93,6 +104,25 @@ public class SurveyService {
         userPreferencesRepository.saveAndFlush(userPreferences);
 
         return UserPreferencesDtoMapper.toDto(userPreferences);
+    }
+
+    @Transactional
+    public void delete(Long userId, boolean introductionOnly) {
+        requireActiveUserForUpdate(userId);
+        effects.deleteSurvey(userId, introductionOnly);
+    }
+
+    private String introduction(UserPreferencesRequestDto request) {
+        return request.getIntroduce() == null || request.getIntroduce().isBlank() ? null : request.getIntroduce();
+    }
+
+    private void checkConsent(Long userId, UserPreferencesRequestDto request) {
+        if (introduction(request) != null) {
+            consentService.require(userId, SURVEY_COLLECTION, SURVEY_INTRO_COLLECTION);
+        } else {
+            consentService.require(userId, SURVEY_COLLECTION);
+        }
+        contentModerationService.validateClean(introduction(request));
     }
 
     private Users requireActiveUserForUpdate(Long userId) {

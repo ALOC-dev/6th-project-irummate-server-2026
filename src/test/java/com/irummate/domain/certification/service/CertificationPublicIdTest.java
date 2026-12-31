@@ -58,6 +58,10 @@ class CertificationPublicIdTest {
 
     @BeforeEach
     void setUp() {
+        var consent = mock(com.irummate.domain.privacy.service.PrivacyConsentService.class);
+        ReflectionTestUtils.setField(service, "consentService", consent);
+        ReflectionTestUtils.setField(adminService, "consentService", consent);
+        ReflectionTestUtils.setField(adminService, "effects", mock(com.irummate.domain.privacy.service.ConsentEffects.class));
         ReflectionTestUtils.setField(user, "id", 7L);
         when(usersRepository.findById(7L)).thenReturn(Optional.of(user));
         when(usersRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
@@ -65,6 +69,8 @@ class CertificationPublicIdTest {
         EntityManager entityManager = mock(EntityManager.class);
         when(entityManager.createNativeQuery("SET LOCAL lock_timeout = '1500ms'"))
                 .thenReturn(mock(Query.class));
+        when(entityManager.createNativeQuery(contains("update certification_image_cleanup")))
+                .thenReturn(mock(Query.class, RETURNS_SELF));
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
     }
 

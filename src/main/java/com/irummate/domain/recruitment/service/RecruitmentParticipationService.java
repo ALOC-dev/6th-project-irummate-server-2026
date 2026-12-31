@@ -242,7 +242,7 @@ public class RecruitmentParticipationService {
                     if (hidden || blockedAuthorIds.contains(authorId)) {
                         var masked = RecruitmentResponseDto.builder()
                                 .recruitmentId(recruitment.getPublicId())
-                                .title(hidden ? "숨겨진 게시글입니다." : recruitment.getTitle())
+                                .title(hidden ? Recruitments.HIDDEN_TITLE : recruitment.getTitle())
                                 .authorNickname(hidden ? null : "차단한 사용자")
                                 .visibility(recruitment.getVisibility())
                                 .participating(participating)
