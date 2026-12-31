@@ -34,6 +34,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class MatchingContactAndWithdrawalTest {
     @Mock private MatchRepository matchRepository;
+    @Mock private com.irummate.domain.certification.repository.CertificationRepository certificationRepository;
     @Mock private UserBlockService userBlockService;
     @Mock private HashIdsUtils hashIdsUtils;
     @Spy private Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
@@ -130,6 +131,22 @@ class MatchingContactAndWithdrawalTest {
     }
 
     @Test
+    void missingPartnerApprovalSuppressesProfileEvenWithBothConsents() {
+        var permissions = new com.irummate.domain.privacy.service.PrivacyConsentService.Eligibility(java.util.Map.of(
+                com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION, 1L,
+                com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION, 2L,
+                com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION, 3L));
+        when(matchRepository.findAllVisibleByUserId(eq(1L), any(), any())).thenReturn(List.of(pair));
+        when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of(1L, permissions, 2L, permissions));
+        when(certificationRepository.findApprovedUserIds(any(), any(), any())).thenReturn(List.of(1L));
+        var card = matchingService.getMatchingStatus(1L).getFirst();
+        assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
+        assertThat(card.getMatchPercentage()).isNull();
+        assertThat(card.getImageUrl()).isNull();
+        assertThat(card.getPreferredAnswers()).isEmpty();
+    }
+
+    @Test
     void confirmedPartnerRemainsVisibleWithoutSurveyOrConsentAfterDeletion() {
         when(matchRepository.findAllVisibleByUserId(eq(1L), any(), any())).thenReturn(List.of(pair));
         when(consentService.eligibility(anyList())).thenReturn(java.util.Map.of());
@@ -137,6 +154,8 @@ class MatchingContactAndWithdrawalTest {
         var card = matchingService.getMatchingStatus(1L).getFirst();
         assertThat(card.getUserId()).isEqualTo("partner-2");
         assertThat(card.getName()).isEqualTo("nickname-2");
+        assertThat(card.getImageUrl()).isNull();
+        assertThat(card.getMatchDate()).isNull();
         assertThat(card.isWithdrawn()).isFalse();
         assertThat(card.getMatchStatus()).isEqualTo(MatchCardStatus.FINAL_CONFIRMED);
         assertThat(card.getIntroduce()).isNull();

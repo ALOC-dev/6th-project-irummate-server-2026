@@ -275,10 +275,9 @@ public class MatchingService {
 
         // 조회를 위한 날짜 확인
         // 오늘 추천받은 카드들은 상태 관계없이 조회하기 위함(탈퇴/제재 등의 사유로 인한 카드는 예외)
-        LocalDate now = LocalDate.now(clock);
-
-        LocalDateTime startOfToday = now.atStartOfDay();
-        LocalDateTime startOfTomorrow = now.plusDays(1).atStartOfDay();
+        LocalDateTime checkedAt = LocalDateTime.now(clock);
+        LocalDateTime startOfToday = checkedAt.toLocalDate().atStartOfDay();
+        LocalDateTime startOfTomorrow = startOfToday.plusDays(1);
 
         // 전체 리스트 조회
         List<MatchRequests> myMatchRequests = matchRepository.findAllVisibleByUserId(
@@ -287,25 +286,32 @@ public class MatchingService {
                 startOfTomorrow
                 );
 
-        // 매칭 카드가 없으면 빈 리스트 전달
-        if(myMatchRequests.isEmpty()){
-            consentService.require(userId, CERTIFICATION_COLLECTION, SURVEY_COLLECTION, MATCH_PROFILE_PROVISION);
-            return List.of();
+        // 확정 관계도 양방향 차단 대상이다. 카드별 조회 없이 일괄 확인한다.
+        var blocked = new HashSet<>(userBlockService.findBlockedCounterpartIds(userId));
+        var visible = myMatchRequests.stream()
+                .filter(m -> !blocked.contains(m.getUserLow().getId()) && !blocked.contains(m.getUserHigh().getId()))
+                .toList();
+        var participants = new HashSet<Long>();
+        participants.add(userId);
+        for (var match : visible) {
+            participants.add(match.getUserLow().getId());
+            participants.add(match.getUserHigh().getId());
         }
-
-        var participants = myMatchRequests.stream()
-                .flatMap(m -> java.util.stream.Stream.of(m.getUserLow().getId(), m.getUserHigh().getId()))
-                .distinct().toList();
-        var eligible = consentService.eligibility(participants);
-        boolean hasConfirmed = myMatchRequests.stream().anyMatch(MatchRequests::isConfirmed);
-        boolean meCanRecommend = eligible.containsKey(userId) && eligible.get(userId).canRecommend();
-        if (!meCanRecommend && !hasConfirmed)
-            throw new BusinessException(ErrorCode.CONSENT_REQUIRED);
+        var approved = new HashSet<>(certificationRepository.findApprovedUserIds(
+                participants, SemesterUtils.currentSemester(clock), checkedAt));
+        var eligible = consentService.eligibility(List.copyOf(participants));
+        boolean hasConfirmed = visible.stream().anyMatch(MatchRequests::isConfirmed);
+        boolean meCanRecommend = approved.contains(userId) && eligible.containsKey(userId)
+                && eligible.get(userId).canRecommend();
+        if (!meCanRecommend && !hasConfirmed) {
+            throw new BusinessException(approved.contains(userId)
+                    ? ErrorCode.CONSENT_REQUIRED : ErrorCode.CERTIFICATION_REQUIRED);
+        }
         // 반환 형식 변환 준비
         List<MatchingResponseDto> matchingResponseDtos = new ArrayList<>();
 
         // 형식 변환
-        for(MatchRequests matchRequest : myMatchRequests){
+        for (MatchRequests matchRequest : visible) {
 
             // high, low로 id가 구분되어 저장된 matchRequest에서
             // 사용자와 상대방 구분
@@ -336,7 +342,8 @@ public class MatchingService {
             }
 
             var permissions = eligible.get(other.getId());
-            boolean fullProfileAllowed = meCanRecommend && permissions != null && permissions.canRecommend()
+            boolean fullProfileAllowed = meCanRecommend && approved.contains(other.getId())
+                    && permissions != null && permissions.canRecommend()
                     && other.getUserPreferences() != null && me.getUserPreferences() != null
                     && other.getUserDetails() != null;
             if (!fullProfileAllowed) {
@@ -345,9 +352,7 @@ public class MatchingService {
                             .userId(hashIdsUtils.encode(other.getId()))
                             .name(other.getNickname())
                             .withdrawn(false)
-                            .imageUrl(other.getProfileImageUrl())
                             .matchStatus(toCardStatus(myStatus, otherStatus))
-                            .matchDate(recommendedAt)
                             .preferredAnswers(List.of())
                             .build());
                 }

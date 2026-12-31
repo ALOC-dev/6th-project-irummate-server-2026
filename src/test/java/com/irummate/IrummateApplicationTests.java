@@ -885,6 +885,7 @@ class IrummateApplicationTests {
         Long low = savePreferences("withdraw-confirmed-low", 1, 1, "FEMALE");
         Long high = savePreferences("withdraw-confirmed-high", 1, 1, "FEMALE");
         Long third = savePreferences("withdraw-unconfirmed", 1, 1, "FEMALE");
+        saveApprovedMatchingCertifications(low, high, third);
         Long withdrawn = lowWithdraws ? low : high;
         Long remaining = lowWithdraws ? high : low;
         MatchRequests pair = persistHeartMatch(low, high);
