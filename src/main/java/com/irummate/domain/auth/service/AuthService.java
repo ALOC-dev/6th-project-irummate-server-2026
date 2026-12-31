@@ -6,7 +6,9 @@ import com.irummate.domain.auth.dto.KakaoTokenResponseDto;
 import com.irummate.domain.auth.dto.KakaoUserInfoResponseDto;
 import com.irummate.domain.auth.dto.LoginResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
+import com.irummate.domain.auth.dto.SignupRequestDto;
 import com.irummate.domain.auth.entity.LoginSession;
+import com.irummate.domain.auth.entity.PendingSignup;
 import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.repository.CertificationRepository;
@@ -22,7 +24,6 @@ import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
-import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
@@ -39,14 +40,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Base64;
-import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -59,7 +54,7 @@ public class AuthService {
     private final AppleTokenVerifier appleTokenVerifier;
     private final AppleOAuthClient appleOAuthClient;
     private final AppleCredentialService appleCredentialService;
-    private final EntityManager entityManager;
+    private final SignupService signups;
     private final UsersRepository usersRepository;
     private final UserPreferencesRepository userPreferencesRepository;
     private final CertificationRepository certificationRepository;
@@ -68,60 +63,61 @@ public class AuthService {
     private final LoginSessionRepository loginSessionRepository;
     private final UserDetailsRepository userDetailsRepository;
 
-    private final SecureRandom secureRandom = new SecureRandom();
-
     private final RestTemplate kakaoRestTemplate;
 
     @Transactional
-    public LoginResult loginOrRegister(String code, Boolean ageConfirmed, String ageDocumentVersion) {
-        requireAge(ageConfirmed, ageDocumentVersion);
+    public LoginResult loginWithKakao(String code) {
         KakaoTokenResponseDto tokenResponse = getKakaoToken(code);
-        KakaoUserInfoResponseDto userInfo = getKakaoUserInfo(tokenResponse.getAccessToken());
-
-        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))")
-                .setParameter("identity", "KAKAO:" + userInfo.getId()).getSingleResult();
-        UserRegistration userRegistration = findOrCreateUser(userInfo);
-        usersRepository.findByIdForUpdate(userRegistration.user().getId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-        return issueLoginResult(userRegistration);
+        KakaoUserInfoResponseDto info = getKakaoUserInfo(tokenResponse.getAccessToken());
+        var signup = signups.lockForLogin(AuthProvider.KAKAO, info.getId().toString());
+        String email = info.getKakaoAccount() == null ? null : info.getKakaoAccount().getEmail();
+        return loginOrRequestSignup(signup, email, null);
     }
 
     @Transactional
-    public LoginResult loginOrRegisterWithApple(AppleLoginRequestDto request) {
-        requireAge(request.getAgeConfirmed(), request.getAgeDocumentVersion());
-        AppleTokenVerifier.AppleClaims claims = appleTokenVerifier.verify(request.getIdentityToken(), request.getNonce());
+    public LoginResult loginWithApple(AppleLoginRequestDto request) {
+        var claims = appleTokenVerifier.verify(request.getIdentityToken(), request.getNonce());
+        // 취소·만료에 따른 기존 연결 해제와 새 인가 코드 교환이 겹치지 않게 한다.
+        var signup = signups.lockForLogin(AuthProvider.APPLE, claims.sub());
         var tokens = appleOAuthClient.exchange(request.getAuthorizationCode());
-        var exchangedClaims = appleTokenVerifier.verifyClaims(tokens.identityToken(), request.getNonce());
-        if (!claims.sub().equals(exchangedClaims.sub())) {
+        var exchanged = appleTokenVerifier.verifyClaims(tokens.identityToken(), request.getNonce());
+        if (!claims.sub().equals(exchanged.sub())) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        // Serialize initial registration for the same Apple identity across server instances.
-        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))")
-                .setParameter("identity", "APPLE:" + claims.sub()).getSingleResult();
-        UserRegistration userRegistration = findOrCreateAppleUser(claims, request);
-        usersRepository.findByIdForUpdate(userRegistration.user().getId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-        validateAccountUsable(userRegistration.user());
-        appleCredentialService.store(userRegistration.user().getId(), tokens.refreshToken());
-        return issueLoginResult(userRegistration);
+        return loginOrRequestSignup(signup, claims.email() != null ? claims.email() : exchanged.email(),
+                tokens.refreshToken());
     }
 
-    private void requireAge(Boolean confirmed, String version) {
-        if (!Boolean.TRUE.equals(confirmed)) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
-        if (!"1.0".equals(version)) throw new BusinessException(ErrorCode.CONSENT_VERSION_CONFLICT);
-    }
+    private LoginResult loginOrRequestSignup(PendingSignup signup, String email, String appleRefreshToken) {
+        var account = usersRepository.findByProviderAndOauthId(signup.getProvider(), signup.getOauthId());
+        if (account.isEmpty()) {
+            String token = signups.issue(signup, email, appleRefreshToken);
+            return new LoginResult(LoginResponseDto.builder()
+                    .status(LoginResponseDto.Status.SIGNUP_REQUIRED)
+                    .signupToken(token).expiresIn(PendingSignup.TTL_SECONDS).build(), null);
+        }
 
-    private LoginResult issueLoginResult(UserRegistration userRegistration) {
-        Users user = userRegistration.user();
-        user.confirmAge();
+        Users user = account.get();
         validateAccountUsable(user);
+        if (user.getProvider() == AuthProvider.APPLE) {
+            appleCredentialService.store(user.getId(), appleRefreshToken);
+        }
+        return issueLoginResult(user, false);
+    }
+
+    @Transactional
+    public LoginResult signup(SignupRequestDto request) {
+        return issueLoginResult(signups.complete(request), true);
+    }
+
+    private LoginResult issueLoginResult(Users user, boolean newUser) {
         Long internalUserId = user.getId();
         String encodedUserId = hashIdsUtils.encode(internalUserId);
 
-        String refreshToken = generateRefreshToken();
+        String refreshToken = OpaqueTokens.generate();
         LoginSession loginSession = loginSessionRepository.save(new LoginSession(
                 user,
-                hashRefreshToken(refreshToken),
+                OpaqueTokens.hash(refreshToken),
                 refreshExpiresAt()
         ));
         String accessToken = jwtTokenProvider.createAccessToken(
@@ -132,13 +128,13 @@ public class AuthService {
 
         LoginResponseDto response = LoginResponseDto.builder()
                 .accessToken(accessToken)
-                .isNewUser(userRegistration.isNewUser())
+                .status(LoginResponseDto.Status.LOGIN_SUCCESS)
+                .isNewUser(newUser)
                 .tokenType("Bearer")
                 .accessTokenExpiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000)
                 .user(LoginResponseDto.UserInfo.builder()
                         .id(encodedUserId)
                         .nickname(user.getNickname())
-
                         .role(user.getRole().name())
                         .status(user.getStatus().name())
                         .build())
@@ -149,7 +145,7 @@ public class AuthService {
 
     @Transactional(noRollbackFor = BusinessException.class)
     public RefreshResult refreshAccessToken(String refreshToken) {
-        LoginSession session = loginSessionRepository.findByRefreshTokenHash(hashRefreshToken(refreshToken))
+        LoginSession session = loginSessionRepository.findByRefreshTokenHash(OpaqueTokens.hash(refreshToken))
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
 
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
@@ -161,8 +157,8 @@ public class AuthService {
         Users user = session.getUser();
         validateAccountUsable(user);
 
-        String newRefreshToken = generateRefreshToken();
-        session.rotate(hashRefreshToken(newRefreshToken), refreshExpiresAt());
+        String newRefreshToken = OpaqueTokens.generate();
+        session.rotate(OpaqueTokens.hash(newRefreshToken), refreshExpiresAt());
 
         String accessToken = jwtTokenProvider.createAccessToken(
                 hashIdsUtils.encode(user.getId()),
@@ -183,7 +179,7 @@ public class AuthService {
     public void logout(String refreshToken, String authorizationHeader) {
         boolean revoked = false;
         if (refreshToken != null && !refreshToken.isBlank()) {
-            var found = loginSessionRepository.findForLogoutByRefreshTokenHash(hashRefreshToken(refreshToken));
+            var found = loginSessionRepository.findForLogoutByRefreshTokenHash(OpaqueTokens.hash(refreshToken));
             if (found.isPresent()) { found.get().revoke(); revoked = true; }
         }
         if (!revoked && authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
@@ -248,65 +244,12 @@ public class AuthService {
                 .build();
     }
 
-    private UserRegistration findOrCreateUser(KakaoUserInfoResponseDto userInfo) {
-        String oauthId = userInfo.getId().toString();
-
-        Optional<Users> existingUser = usersRepository.findByProviderAndOauthId(AuthProvider.KAKAO, oauthId);
-        if (existingUser.isPresent()) {
-            return new UserRegistration(existingUser.get(), false);
-        }
-
-        Users newUser = Users.builder()
-                .provider(AuthProvider.KAKAO)
-                .oauthId(oauthId)
-                .email(userInfo.getKakaoAccount() == null ? null : userInfo.getKakaoAccount().getEmail())
-                .nickname(null)
-                .profileImageUrl(null)
-                .build();
-
-        return new UserRegistration(usersRepository.save(newUser), true);
-    }
-
-    private UserRegistration findOrCreateAppleUser(AppleTokenVerifier.AppleClaims claims, AppleLoginRequestDto request) {
-        Optional<Users> existingUser = usersRepository.findByProviderAndOauthId(AuthProvider.APPLE, claims.sub());
-        if (existingUser.isPresent()) {
-            return new UserRegistration(existingUser.get(), false);
-        }
-
-        String email = claims.email();
-        Users newUser = Users.builder()
-                .provider(AuthProvider.APPLE)
-                .oauthId(claims.sub())
-                .email(email)
-                .nickname(null)
-                .profileImageUrl(null)
-                .build();
-
-        return new UserRegistration(usersRepository.save(newUser), true);
-    }
-
     private void validateAccountUsable(Users user) {
         if (user.getStatus() == UserStatus.BANNED) {
             throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
         }
         if (user.getStatus() == UserStatus.WITHDRAWN) {
             throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
-        }
-    }
-
-    private String generateRefreshToken() {
-        byte[] bytes = new byte[32];
-        secureRandom.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private String hashRefreshToken(String refreshToken) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(refreshToken.getBytes(StandardCharsets.UTF_8));
-            return java.util.HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm is unavailable", e);
         }
     }
 
@@ -390,8 +333,5 @@ public class AuthService {
     }
 
     public record RefreshResult(RefreshTokenResponseDto response, String refreshToken) {
-    }
-
-    private record UserRegistration(Users user, boolean isNewUser) {
     }
 }

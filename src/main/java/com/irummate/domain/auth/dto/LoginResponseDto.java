@@ -8,7 +8,11 @@ import lombok.Getter;
 @Builder
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class LoginResponseDto {
+    public enum Status { LOGIN_SUCCESS, SIGNUP_REQUIRED }
 
+    private final Status status;
+    private final String signupToken;
+    private final Integer expiresIn;
     private final String accessToken;
     private final Boolean isNewUser;
     private final UserInfo user;

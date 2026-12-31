@@ -1,5 +1,6 @@
 package com.irummate.domain.user.controller;
 
+import com.irummate.domain.user.dto.AgeConfirmationRequestDto;
 import com.irummate.domain.user.dto.UserDetailsRequestDto;
 import com.irummate.domain.user.dto.UserDetailsResponseDto;
 import com.irummate.domain.user.dto.UserDetailsUpdateRequestDto;
@@ -9,6 +10,7 @@ import com.irummate.domain.user.dto.UserProfileUpdateResponseDto;
 import com.irummate.domain.user.service.UserDetailsService;
 import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.response.GlobalApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,6 +35,15 @@ import java.time.Duration;
 public class UserDetailsController {
 
     private final UserDetailsService userDetailsService;
+
+    @Operation(summary = "기존 회원의 만 14세 이상 확인",
+            description = "현재 연령 확인 문서 버전은 1.0입니다. 동일 버전으로 재요청해도 확인 시각은 유지됩니다.")
+    @PutMapping("/me/age-confirmation")
+    public ResponseEntity<Void> confirmAge(@AuthenticationPrincipal Long userId,
+                                           @Valid @RequestBody AgeConfirmationRequestDto request) {
+        userDetailsService.confirmAge(userId, request.ageConfirmed(), request.ageDocumentVersion());
+        return ResponseEntity.noContent().build();
+    }
 
     /**
 

@@ -444,7 +444,7 @@ class IrummateApplicationTests {
         long readerId = match.getUserHigh().getId();
         long roomId = chatService.createChatRoomIfNotExists(match.getId()).getId();
         long messageId = chatService.sendMessage(roomId, match.getUserLow().getId(), "hello").getMessageId();
-        match.getUserHigh().confirmAge();
+        match.getUserHigh().confirmAge(true, "1.0");
         privacyConsentService.submitOnboarding(readerId, true, "2.0", true, "2.0", null, null);
         jdbcTemplate.update("""
                 INSERT INTO user_details(user_id, real_name, student_id, age, gender, department, phone_number)
@@ -472,7 +472,7 @@ class IrummateApplicationTests {
     void withdrawingReleasesOnlyUpcomingSeatsAndLeavesChatsOfStartedActivities() {
         Users user = Users.builder().oauthId("withdraw-recruitment-user").nickname("탈퇴할 회원").build();
         Users other = Users.builder().oauthId("withdraw-recruitment-other").nickname("다른 회원").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         entityManager.persist(other);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
@@ -1168,7 +1168,7 @@ class IrummateApplicationTests {
     @Transactional
     void certificationPublicUuidIsGeneratedAndQueryableAndSurvivesResubmission() {
         Users user = Users.builder().oauthId("certification-public-id").nickname("인증 사용자").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         Certification certification = Certification.builder()
                 .user(user).semester("2026-2").imageKey("certifications/first.png").build();
@@ -1193,7 +1193,7 @@ class IrummateApplicationTests {
     @Transactional
     void previousSemesterStatusIsNotUsedForCurrentCertification(CertificationStatus previousStatus) throws Exception {
         Users user = Users.builder().oauthId("previous-semester").nickname("이전 학기 사용자").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         String previousSemester = (LocalDate.now(ZoneId.of("Asia/Seoul")).getYear() - 1) + "-2";
         Certification previous = Certification.builder()
@@ -1225,7 +1225,7 @@ class IrummateApplicationTests {
     @Transactional
     void bothStatusEndpointsReturnCurrentSemesterStatus(CertificationStatus currentStatus) throws Exception {
         Users user = Users.builder().oauthId("current-semester").nickname("현재 학기 사용자").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         Certification current = Certification.builder()
                 .user(user).semester(SemesterUtils.currentSemester()).imageKey("certifications/current.png")
@@ -1252,7 +1252,7 @@ class IrummateApplicationTests {
     @Transactional
     void expiredCurrentSemesterApprovalIsExpiredInBothStatusEndpoints() throws Exception {
         Users user = Users.builder().oauthId("expired-semester").nickname("만료 사용자").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         Certification current = Certification.builder()
                 .user(user).semester(SemesterUtils.currentSemester()).imageKey("certifications/expired.png").build();
@@ -2086,7 +2086,7 @@ class IrummateApplicationTests {
     @Transactional
     void userDetailsAllowGenderOnInitialRegistration(String gender) throws Exception {
         Users user = Users.builder().oauthId("initial-gender").nickname("initial-gender").build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         entityManager.flush();
         privacyConsentService.submitOnboarding(user.getId(), true, "2.0", true, "2.0", false, "1.0");
@@ -2121,7 +2121,7 @@ class IrummateApplicationTests {
     void securityEnforcesRolesWithoutAuthenticationAspect(String path, UserRole role, int expectedStatus) throws Exception {
         Users user = Users.builder().oauthId("security-role").nickname("security-role").build();
         ReflectionTestUtils.setField(user, "role", role);
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         entityManager.flush();
         String token = sessionToken(user.getId(), role);
@@ -2250,7 +2250,7 @@ class IrummateApplicationTests {
         Users user = Users.builder().oauthId("unavailable-user").nickname("unavailable-user").build();
         if (userStatus == UserStatus.BANNED) user.ban();
         else user.withdraw();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         entityManager.flush();
         String token = sessionToken(user.getId(), UserRole.USER);
@@ -2427,7 +2427,7 @@ class IrummateApplicationTests {
 
     private Long savePreferences(String name, int bedtime, int smokingStatus, String gender) {
         Users user = Users.builder().oauthId(name).nickname(name).build();
-        user.confirmAge();
+        user.confirmAge(true, "1.0");
         entityManager.persist(user);
         for (var type : List.of(com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION,
                 com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION,

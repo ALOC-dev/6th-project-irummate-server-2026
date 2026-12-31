@@ -18,7 +18,11 @@ public class AppleCredentialService {
 
     @Transactional
     public void store(Long userId, String token) {
-        String encrypted = cipher.encrypt(token);
+        storeEncrypted(userId, cipher.encrypt(token));
+    }
+
+    @Transactional
+    public void storeEncrypted(Long userId, String encrypted) {
         var existing = credentials.findLocked(userId);
         if (existing.isPresent()) {
             if (existing.get().isRevocationPending()) throw new IllegalStateException("Apple revocation is pending");
@@ -31,6 +35,10 @@ public class AppleCredentialService {
     @Transactional
     public void requestRevocation(Long userId) {
         credentials.findById(userId).ifPresent(AppleCredential::requestRevocation);
+    }
+
+    public void revokeSignupToken(String encrypted) {
+        client.revoke(properties.getClientId(), cipher.decrypt(encrypted));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
