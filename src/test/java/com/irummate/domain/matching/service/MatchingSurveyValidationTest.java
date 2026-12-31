@@ -146,6 +146,12 @@ class MatchingSurveyValidationTest {
 
     @Test
     void statusReturnsEmptyListWithoutSurveyLookup() {
+        when(certificationRepository.findApprovedUserIds(any(), any(), any())).thenReturn(List.of(1L));
+        var eligibility = new com.irummate.domain.privacy.service.PrivacyConsentService.Eligibility(java.util.Map.of(
+                com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLECTION, 1L,
+                com.irummate.domain.privacy.entity.ConsentType.SURVEY_COLLECTION, 2L,
+                com.irummate.domain.privacy.entity.ConsentType.MATCH_PROFILE_PROVISION, 3L));
+        when(consentService.eligibility(List.of(1L))).thenReturn(java.util.Map.of(1L, eligibility));
         assertThat(matchingService.getMatchingStatus(1L)).isEmpty();
 
         verifyNoInteractions(userPreferencesRepository);

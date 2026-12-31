@@ -5,6 +5,8 @@ import com.irummate.domain.auth.dto.KakaoUserInfoResponseDto;
 import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.domain.auth.service.AppleOAuthClient;
 import com.irummate.domain.auth.service.AppleTokenVerifier;
+import com.irummate.domain.matching.dto.MatchingPeriod;
+import com.irummate.domain.matching.service.MatchingPeriodProvider;
 import com.irummate.global.s3.PresignedUrlResponse;
 import com.irummate.global.s3.S3Utils;
 import com.irummate.global.util.SemesterUtils;
@@ -30,6 +32,87 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     @MockitoBean AppleOAuthClient appleClient;
     @MockitoBean AppleCredentialService appleCredentials;
     @MockitoBean S3Utils storage;
+    @MockitoBean MatchingPeriodProvider periods;
+
+    @org.junit.jupiter.api.BeforeEach
+    void openMatchingPeriod() {
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        when(periods.getRequired()).thenReturn(new MatchingPeriod(now.minusDays(2), now.minusDays(1), now.plusDays(1)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void statusKeepsOnlyConfirmedIdentityAfterEitherCertificationWithdrawalAndHidesBlockedPair(
+            boolean withdrawMine) throws Exception {
+        completeOnboarding(ALICE);
+        completeOnboarding(BOB);
+        String alice = access(ALICE, aliceSession);
+        String bob = access(BOB, bobSession);
+        String semester = SemesterUtils.currentSemester();
+        String consent = "/api/privacy/consents/CERTIFICATION_COLLECTION";
+        for (String token : new String[]{alice, bob}) {
+            assertEquals(204, jsonRequest("PUT", consent, token, """
+                    {"action":"AGREE","documentVersion":"1.0","scopeRef":"%s"}
+                    """.formatted(semester)).statusCode());
+        }
+        jdbc.update("""
+                INSERT INTO certifications(user_id, semester, certification_status, created_at, expires_at)
+                VALUES (?, ?, 'APPROVED', now(), now() + interval '1 day'),
+                       (?, ?, 'APPROVED', now(), now() + interval '1 day')
+                """, ALICE, semester, BOB, semester);
+        jdbc.update("UPDATE users SET profile_image_url = 'profile-avatar-1.png' WHERE id = ?", BOB);
+        jdbc.update("""
+                INSERT INTO privacy_consent_history(user_id, consent_type, action, document_version, created_at, scope_key)
+                SELECT id, t.kind, 'AGREE', '1.0', now(), ?
+                FROM users CROSS JOIN (VALUES ('SURVEY_COLLECTION'), ('MATCH_PROFILE_PROVISION')) t(kind)
+                WHERE id IN (?, ?)
+                """, semester, ALICE, BOB);
+        jdbc.update("""
+                UPDATE match_requests SET user_low_status = 'FINAL_CONFIRMED', user_high_status = 'FINAL_CONFIRMED',
+                    pair_ref = gen_random_uuid(), contact_revision = 1, confirmed_semester = ?
+                WHERE user_low_id = ? AND user_high_id = ?
+                """, semester, ALICE, BOB);
+        String actor = withdrawMine ? alice : bob;
+        var list = json.readTree(request("GET", "/api/privacy/consents/me", actor, null).body()).path("data").path("consents");
+        long decision = 0;
+        for (var entry : list) {
+            if (entry.path("type").asString().equals("CERTIFICATION_COLLECTION")) {
+                decision = entry.path("decisionId").asLong();
+            }
+        }
+        assertTrue(decision > 0);
+        assertEquals(204, jsonRequest("PUT", consent, actor, """
+                {"action":"WITHDRAW","scopeRef":"%s","expectedDecisionId":%d}
+                """.formatted(semester, decision)).statusCode());
+
+        var response = request("GET", "/api/matching/status", alice, null);
+        assertEquals(200, response.statusCode(), response.body());
+        var cards = json.readTree(response.body()).path("data");
+        assertEquals(1, cards.size());
+        var card = cards.get(0);
+        assertEquals("FINAL_CONFIRMED", card.path("matchStatus").asString());
+        assertEquals(hashIds.encode(BOB), card.path("userId").asString());
+        assertEquals("user-" + BOB, card.path("name").asString());
+        for (String field : new String[]{"imageUrl", "matchDate", "age", "gender", "department", "introduce",
+                "smokingStatus", "matchPercentage"}) {
+            assertTrue(card.path(field).isMissingNode() || card.path(field).isNull(), field);
+        }
+        assertEquals(0, card.path("preferredAnswers").size());
+        if (withdrawMine) {
+            assertCode(403, "CERTIFICATION_REQUIRED", request("POST", "/api/matching/match", alice, null));
+            assertCode(403, "CERTIFICATION_REQUIRED",
+                    request("GET", "/api/matching/requests/" + hashIds.encode(BOB) + "/contact", alice, null));
+        }
+        jdbc.update("INSERT INTO user_blocks(blocker_id, blocked_id, created_at) VALUES (?, ?, now())",
+                withdrawMine ? ALICE : BOB, withdrawMine ? BOB : ALICE);
+        var blocked = request("GET", "/api/matching/status", alice, null);
+        if (withdrawMine) assertCode(403, "CERTIFICATION_REQUIRED", blocked);
+        assertFalse(blocked.body().contains(hashIds.encode(BOB)));
+        if (!withdrawMine) {
+            assertEquals(200, blocked.statusCode(), blocked.body());
+            assertEquals(0, json.readTree(blocked.body()).path("size").asInt());
+        }
+    }
 
     private static final String TERMS = """
             {"termsOfService":{"agreed":true,"documentVersion":"2.0"},
