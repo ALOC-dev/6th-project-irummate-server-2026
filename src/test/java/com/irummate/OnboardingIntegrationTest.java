@@ -2,7 +2,7 @@ package com.irummate;
 
 import com.irummate.domain.auth.dto.KakaoTokenResponseDto;
 import com.irummate.domain.auth.dto.KakaoUserInfoResponseDto;
-import com.irummate.domain.auth.service.AppleCredentialService;
+import com.irummate.domain.auth.scheduler.PendingSignupCleanupScheduler;
 import com.irummate.domain.auth.service.AppleOAuthClient;
 import com.irummate.domain.auth.service.AppleTokenVerifier;
 import com.irummate.domain.matching.dto.MatchingPeriod;
@@ -13,12 +13,15 @@ import com.irummate.global.util.SemesterUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.http.HttpResponse;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
@@ -26,16 +29,20 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@TestPropertySource(properties = {"apple.client-id=test.apple",
+        "apple.token-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
 class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     @MockitoBean(name = "kakaoRestTemplate") RestTemplate kakao;
     @MockitoBean AppleTokenVerifier appleVerifier;
     @MockitoBean AppleOAuthClient appleClient;
-    @MockitoBean AppleCredentialService appleCredentials;
+    @Autowired PendingSignupCleanupScheduler cleanup;
     @MockitoBean S3Utils storage;
     @MockitoBean MatchingPeriodProvider periods;
 
     @org.junit.jupiter.api.BeforeEach
     void openMatchingPeriod() {
+        jdbc.update("DELETE FROM pending_signups");
+        jdbc.update("DELETE FROM apple_credentials");
         var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         when(periods.getRequired()).thenReturn(new MatchingPeriod(now.minusDays(2), now.minusDays(1), now.plusDays(1)));
     }
@@ -135,19 +142,15 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void signupWithOrWithoutCertificationUsesTheSameAccessToken(boolean submitPhoto) throws Exception {
-        when(kakao.postForObject(anyString(), any(), eq(KakaoTokenResponseDto.class)))
-                .thenReturn(json.readValue("{\"access_token\":\"test\"}", KakaoTokenResponseDto.class));
-        when(kakao.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(KakaoUserInfoResponseDto.class)))
-                .thenReturn(ResponseEntity.ok(json.readValue("{\"id\":12345}", KakaoUserInfoResponseDto.class)));
-        var login = request("GET", "/api/auth/kakao/callback?code=local&ageConfirmed=true&ageDocumentVersion=1.0", null, null);
-        assertEquals(200, login.statusCode(), login.body());
-        var token = json.readTree(login.body()).path("data").path("accessToken").asString();
+        String signupToken = startKakaoSignup();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM users WHERE oauth_id='12345'", Integer.class));
+        assertEquals(401, request("GET", "/api/users/me", signupToken, null).statusCode());
+        String token = signup(signupToken);
+        assertCode(400, "INVALID_SIGNUP_TOKEN", jsonRequest("POST", SIGNUP, null, signupBody(signupToken)));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM privacy_consent_history", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pending_signups", Integer.class));
         String post = recruitmentBody();
         assertEquals(200, request("GET", "/api/privacy/consents/me", token, null).statusCode());
-        assertCode(403, "PROFILE_CONSENT_REQUIRED", jsonRequest("POST", "/api/recruitments", token, post));
-        assertCode(403, "PROFILE_CONSENT_REQUIRED", jsonRequest("PATCH", "/api/users/me", token, NICKNAME));
-        assertCode(403, "PROFILE_CONSENT_REQUIRED", jsonRequest("POST", PRESIGN, token, PHOTO));
-        assertEquals(204, jsonRequest("POST", "/api/privacy/consents/onboarding", token, TERMS).statusCode());
         assertCode(403, "USER_DETAILS_REQUIRED", jsonRequest("POST", "/api/recruitments", token, post));
         assertCode(403, "USER_DETAILS_REQUIRED", jsonRequest("PATCH", "/api/users/me", token, NICKNAME));
         assertEquals(201, jsonRequest("POST", "/api/users/details", token, DETAILS).statusCode());
@@ -181,18 +184,73 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
         assertCode(403, "CERTIFICATION_REQUIRED", request("GET", "/api/matching/status", token, null));
     }
 
-    @Test
-    void appleMemberCanResumeSignupAfterLoggingInAgain() throws Exception {
-        var claims = new AppleTokenVerifier.AppleClaims("apple-member", null);
+    private static final String SIGNUP = "/api/auth/signup";
+    private static final String CONFIRM_AGE = "/api/users/me/age-confirmation";
+    private static final String AGE = """
+            {"ageConfirmed":true,"ageDocumentVersion":"1.0"}
+            """;
+
+    private String signupBody(String signupToken) {
+        return """
+                {"signupToken":"%s","ageConfirmed":true,"ageDocumentVersion":"1.0",
+                 "termsOfService":{"agreed":true,"documentVersion":"2.0"},
+                 "profileCollection":{"agreed":true,"documentVersion":"2.0"}}
+                """.formatted(signupToken);
+    }
+
+    private String startKakaoSignup() throws Exception {
+        when(kakao.postForObject(anyString(), any(), eq(KakaoTokenResponseDto.class)))
+                .thenReturn(json.readValue("{\"access_token\":\"test\"}", KakaoTokenResponseDto.class));
+        when(kakao.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(KakaoUserInfoResponseDto.class)))
+                .thenReturn(ResponseEntity.ok(json.readValue("{\"id\":12345}", KakaoUserInfoResponseDto.class)));
+        return signupToken(request("GET", "/api/auth/kakao/callback?code=local", null, null));
+    }
+
+    private HttpResponse<String> appleLogin() throws Exception {
+        var claims = new AppleTokenVerifier.AppleClaims("apple-member", "apple@example.invalid");
         when(appleVerifier.verify("id-token", "nonce")).thenReturn(claims);
         when(appleClient.exchange("code")).thenReturn(new AppleOAuthClient.TokenResponse("exchanged", "refresh"));
         when(appleVerifier.verifyClaims("exchanged", "nonce")).thenReturn(claims);
-        String first = appleLogin();
-        assertCode(403, "PROFILE_CONSENT_REQUIRED", request("GET", "/api/recruitments", first, null));
-        assertEquals(204, jsonRequest("POST", "/api/privacy/consents/onboarding", first, TERMS).statusCode());
+        return jsonRequest("POST", "/api/auth/apple/login", null, """
+                {"identityToken":"id-token","authorizationCode":"code","nonce":"nonce"}
+                """);
+    }
+
+    private String signupToken(HttpResponse<String> response) throws Exception {
+        assertEquals(200, response.statusCode(), response.body());
+        assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        var data = json.readTree(response.body()).path("data");
+        assertEquals("SIGNUP_REQUIRED", data.path("status").asString());
+        assertTrue(data.path("accessToken").isMissingNode());
+        assertEquals(600, data.path("expiresIn").asInt());
+        return data.path("signupToken").asString();
+    }
+
+    private String signup(String token) throws Exception {
+        return accessToken(jsonRequest("POST", SIGNUP, null, signupBody(token)), true);
+    }
+
+    private String accessToken(HttpResponse<String> response, boolean isNew) throws Exception {
+        assertEquals(200, response.statusCode(), response.body());
+        assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("HttpOnly"));
+        var data = json.readTree(response.body()).path("data");
+        assertEquals("LOGIN_SUCCESS", data.path("status").asString());
+        assertTrue(data.path("signupToken").isMissingNode());
+        assertEquals(isNew, data.path("isNewUser").asBoolean());
+        return data.path("accessToken").asString();
+    }
+
+    @Test
+    void appleMemberCanResumeSignupAfterLoggingInAgain() throws Exception {
+        String token = signupToken(appleLogin());
+        String encrypted = jdbc.queryForObject("SELECT apple_refresh_token_encrypted FROM pending_signups", String.class);
+        assertNotEquals("refresh", encrypted);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM apple_credentials", Integer.class));
+        String first = signup(token);
+        assertEquals(encrypted, jdbc.queryForObject("SELECT encrypted_refresh_token FROM apple_credentials", String.class));
         assertEquals(201, jsonRequest("POST", "/api/users/details", first, DETAILS).statusCode());
 
-        String resumed = appleLogin();
+        String resumed = accessToken(appleLogin(), false);
         assertCode(403, "NICKNAME_REQUIRED", request("GET", "/api/recruitments", resumed, null));
         assertEquals(200, jsonRequest("PATCH", "/api/users/me", resumed, NICKNAME).statusCode());
         assertEquals(200, request("GET", "/api/recruitments", resumed, null).statusCode());
@@ -200,20 +258,76 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     }
 
     @Test
-    void rejectsSocialLoginBeforeExchangeWithoutAgeConfirmation() throws Exception {
-        assertCode(403, "AGE_CONFIRMATION_REQUIRED",
-                request("GET", "/api/auth/kakao/callback?code=local", null, null));
-        assertCode(403, "AGE_CONFIRMATION_REQUIRED", jsonRequest("POST", "/api/auth/apple/login", null, """
-                {"identityToken":"id-token","authorizationCode":"code","nonce":"nonce","ageConfirmed":false}
-                """));
+    void signupRequiresCurrentAgreementsAndOnlyOneConcurrentRequestCanConsumeToken() throws Exception {
+        String old = startKakaoSignup();
+        String token = startKakaoSignup();
+        assertNotEquals(old, token);
+        assertCode(400, "INVALID_SIGNUP_TOKEN", jsonRequest("POST", SIGNUP, null, signupBody(old)));
+        String body = signupBody(token);
+        assertCode(403, "AGE_CONFIRMATION_REQUIRED", jsonRequest("POST", SIGNUP, null, body.replaceFirst("true", "false")));
+        assertCode(409, "CONSENT_VERSION_CONFLICT", jsonRequest("POST", SIGNUP, null, body.replace("2.0", "1.0")));
+        assertCode(403, "TERMS_CONSENT_REQUIRED", jsonRequest("POST", SIGNUP, null,
+                body.replaceFirst("\"agreed\":true", "\"agreed\":false")));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM users WHERE oauth_id='12345'", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM privacy_consent_history", Integer.class));
+
+        var req = buildRequest("POST", SIGNUP, null, body);
+        var one = http.sendAsync(req, HttpResponse.BodyHandlers.ofString());
+        var two = http.sendAsync(req, HttpResponse.BodyHandlers.ofString());
+        var first = one.get();
+        var second = two.get();
+        accessToken(first.statusCode() == 200 ? first : second, true);
+        assertCode(400, "INVALID_SIGNUP_TOKEN", first.statusCode() == 200 ? second : first);
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM login_sessions s JOIN users u ON u.id=s.user_id WHERE u.oauth_id='12345'
+                """, Integer.class));
     }
 
-    private String appleLogin() throws Exception {
-        var result = jsonRequest("POST", "/api/auth/apple/login", null, """
-                {"ageConfirmed":true,"ageDocumentVersion":"1.0","identityToken":"id-token","authorizationCode":"code","nonce":"nonce"}
-                """);
-        assertEquals(200, result.statusCode(), result.body());
-        return json.readTree(result.body()).path("data").path("accessToken").asString();
+    @Test
+    void existingMemberConfirmsAgeOnceAndCanReuseSession() throws Exception {
+        signup(startKakaoSignup());
+        jdbc.update("UPDATE users SET age_confirmed_at=NULL, age_document_version=NULL WHERE oauth_id='12345'");
+        String token = accessToken(request("GET", "/api/auth/kakao/callback?code=local", null, null), false);
+        assertEquals("AGE_CONFIRMATION", stage(token));
+        assertCode(403, "AGE_CONFIRMATION_REQUIRED", request("GET", "/api/recruitments", token, null));
+        assertCode(403, "AGE_CONFIRMATION_REQUIRED", request("GET", "/api/users/me", token, null));
+        assertEquals(401, jsonRequest("PUT", CONFIRM_AGE, null, AGE).statusCode());
+        assertCode(409, "CONSENT_VERSION_CONFLICT", jsonRequest("PUT", CONFIRM_AGE, token, AGE.replace("1.0", "0.9")));
+        assertEquals(204, jsonRequest("PUT", CONFIRM_AGE, token, AGE).statusCode());
+        assertEquals("DETAILS", stage(token));
+        String sql = "SELECT age_confirmed_at FROM users WHERE oauth_id='12345'";
+        var confirmedAt = jdbc.queryForObject(sql, java.sql.Timestamp.class);
+        assertNotNull(confirmedAt);
+        assertEquals(204, jsonRequest("PUT", CONFIRM_AGE, token, AGE).statusCode());
+        assertEquals(confirmedAt, jdbc.queryForObject(sql, java.sql.Timestamp.class));
+        assertEquals(200, request("DELETE", "/api/users/me", token, null).statusCode());
+        signup(startKakaoSignup());
+    }
+
+    private String stage(String token) throws Exception {
+        return json.readTree(request("GET", "/api/auth/status", token, null).body())
+                .path("data").path("user").path("onboardingStage").asString();
+    }
+
+    @Test
+    void expiredOrCancelledSignupCannotBeUsedAndAppleRevocationIsRetried() throws Exception {
+        String expired = startKakaoSignup();
+        jdbc.update("UPDATE pending_signups SET expires_at=now() - interval '1 second'");
+        assertCode(400, "INVALID_SIGNUP_TOKEN", jsonRequest("POST", SIGNUP, null, signupBody(expired)));
+        String apple = signupToken(appleLogin());
+        assertEquals(204, jsonRequest("POST", SIGNUP + "/cancel", null,
+                "{\"signupToken\":\"" + apple + "\"}").statusCode());
+        assertCode(400, "INVALID_SIGNUP_TOKEN", jsonRequest("POST", SIGNUP, null, signupBody(apple)));
+        doThrow(new IllegalStateException()).doNothing().when(appleClient).revoke("test.apple", "refresh");
+        cleanup.cleanup();
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM pending_signups WHERE token_hash IS NULL AND email IS NULL
+                  AND revocation_retry_at IS NOT NULL
+                """, Integer.class));
+        jdbc.update("UPDATE pending_signups SET revocation_retry_at=now() - interval '1 second'");
+        cleanup.cleanup();
+        verify(appleClient, times(2)).revoke("test.apple", "refresh");
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pending_signups", Integer.class));
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.irummate.domain.privacy.entity.ConsentChoice;
 import com.irummate.domain.privacy.entity.ConsentType;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
+import com.irummate.domain.user.entity.Users;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -20,7 +21,7 @@ import java.util.UUID;
 
 public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID> {
 
-    // 가입 전에도 로그인할 수 있도록 LEFT JOIN하고, HTTP와 STOMP 모두 기존 세션 조회 한 번으로 판정한다.
+    // 기존 회원의 미완료 단계도 HTTP와 STOMP에서 세션 조회 한 번으로 판정한다.
     String ONBOARDING_FIELDS = """
                    account.ageConfirmedAt as ageConfirmedAt, account.ageDocumentVersion as ageVersion,
                    account.nickname as nickname, details.userId as detailsId,
@@ -68,7 +69,7 @@ public interface LoginSessionRepository extends JpaRepository<LoginSession, UUID
         String getTermsVersion();
 
         default OnboardingStage onboardingStage() {
-            if (getAgeConfirmedAt() == null || !"1.0".equals(getAgeVersion())) return OnboardingStage.AGE_CONFIRMATION;
+            if (getAgeConfirmedAt() == null || !Users.AGE_DOCUMENT_VERSION.equals(getAgeVersion())) return OnboardingStage.AGE_CONFIRMATION;
             if (!ConsentType.PROFILE_COLLECTION.isCurrentAgreement(getProfileStatus(), getProfileVersion()))
                 return OnboardingStage.PROFILE_CONSENT;
             if (!ConsentType.TERMS_OF_SERVICE.isCurrentAgreement(getTermsStatus(), getTermsVersion()))

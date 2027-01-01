@@ -8,6 +8,7 @@ import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,9 @@ public class PrivacyConsentController {
                 service.findMine(userId, "contact".equals(include)));
     }
 
+    @Operation(summary = "기존 회원의 누락된 최초 필수 동의 등록",
+            description = "신규 가입은 POST /api/auth/signup에서 처리합니다. 최초 동의와 같은 요청은 중복 기록하지 않으며, "
+                    + "재동의에는 PUT /api/privacy/consents/{type}을 사용합니다.")
     @PostMapping("/onboarding")
     public ResponseEntity<Void> submit(@AuthenticationPrincipal Long userId,
                                        @Valid @RequestBody OnboardingRequest request) {

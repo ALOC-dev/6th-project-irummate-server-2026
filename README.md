@@ -26,7 +26,7 @@ irummate는 학생들이 생활 습관 설문에 응답하면, 응답을 벡터�
 
 | 기능 | 설명 |
 | --- | --- |
-| 카카오 소셜 로그인 | 카카오 OAuth 인증 후 JWT 액세스·리프레시 토큰 발급 |
+| 소셜 인증과 회원가입 | 카카오·Apple 인증 후 기존 회원은 로그인하고 신규 사용자는 필수 동의를 거쳐 가입 |
 | 기숙사 인증 | S3 presigned URL로 인증 사진을 업로드하고 관리자가 승인·반려 |
 | 생활 습관 설문 | 9개 문항 응답을 정규화된 9차원 라이프스타일 벡터로 변환 |
 | 룸메이트 매칭 | pgvector 기반 유사도 검색으로 후보 3명 추천, 하루 1회 제한 |
@@ -161,7 +161,7 @@ answers (jsonb) ──▶ normalize ──▶ lifestyle_vector (vector(9))
 ```
 src/main/java/com/irummate/
 ├── domain/
-│   ├── auth/            # 카카오 OAuth, 토큰 발급 및 재발급
+│   ├── auth/            # 카카오·Apple 인증, 회원가입, 토큰 발급 및 재발급
 │   ├── user/            # 회원 프로필, 상세 정보, 탈퇴
 │   ├── certification/   # 기숙사 인증 제출 및 조회
 │   ├── survey/          # 설문 등록·조회·수정, 벡터 변환
@@ -314,10 +314,42 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| GET | `/kakao/callback` | 카카오 로그인 콜백, 토큰 발급 |
+| GET | `/kakao/callback` | 카카오 인가 코드로 로그인하거나 임시 가입 토큰 발급 |
+| GET | `/apple/nonce` | Apple 인증용 일회용 nonce 발급 |
+| POST | `/apple/login` | Apple 인증 후 로그인하거나 임시 가입 토큰 발급 |
+| POST | `/signup` | 가입 토큰·연령 확인·필수 동의를 검증하고 가입 및 로그인 |
+| POST | `/signup/cancel` | 가입 취소 및 임시 토큰 무효화 |
 | POST | `/refresh` | 액세스 토큰 재발급 |
 | POST | `/logout` | 로그아웃 |
 | GET | `/status` | 로그인 상태 조회 |
+
+#### 소셜 인증 및 가입 순서
+
+기존 동의 v2.0 스키마가 적용된 DB에 [migration-pending-signups.sql](migration-pending-signups.sql)을 먼저 실행합니다.
+앱은 카카오 콜백에 `code`, Apple 로그인에 `identityToken`, `authorizationCode`, `nonce`를 전달하고 응답의 `data.status`로 분기합니다.
+
+- `LOGIN_SUCCESS`이면 기존 로그인 응답의 액세스 토큰과 HttpOnly 갱신 쿠키를 사용합니다. `GET /api/auth/status`의 `data.user.onboardingStage`가 `AGE_CONFIRMATION`인 기존 회원만 `PUT /api/users/me/age-confirmation`에 `{"ageConfirmed":true,"ageDocumentVersion":"1.0"}`을 제출합니다. 204 응답 후 같은 액세스 토큰으로 상태를 다시 조회합니다.
+- `SIGNUP_REQUIRED`이면 서버는 사용자나 로그인 세션을 만들지 않습니다. 응답의 `signupToken`은 600초 동안 유효합니다. 앱은 메모리에만 보관하고 가입·취소 요청 본문에만 사용합니다. 같은 계정으로 다시 인증하면 가장 최근 토큰만 유효합니다.
+
+신규 사용자가 연령을 확인하고 필수 항목에 동의하면 `POST /api/auth/signup`에 다음 본문을 전송합니다.
+
+```json
+{
+  "signupToken": "<소셜 인증 응답의 signupToken>",
+  "ageConfirmed": true,
+  "ageDocumentVersion": "1.0",
+  "termsOfService": { "agreed": true, "documentVersion": "2.0" },
+  "profileCollection": { "agreed": true, "documentVersion": "2.0" }
+}
+```
+
+성공 시 `LOGIN_SUCCESS`와 `isNewUser=true`를 반환합니다. 기본정보 입력부터 이어가며 필수 동의를 다시 제출하지 않습니다.
+만료·취소·재사용한 토큰은 400 `INVALID_SIGNUP_TOKEN`으로 거절하므로 소셜 인증부터 다시 시작합니다.
+403 `AGE_CONFIRMATION_REQUIRED`, `TERMS_CONSENT_REQUIRED`, `PROFILE_CONSENT_REQUIRED`는 해당 확인이 필요한 경우입니다. 409 `CONSENT_VERSION_CONFLICT`이면 최신 문서를 다시 보여 줍니다.
+
+가입을 취소할 때는 `POST /api/auth/signup/cancel`에 `{"signupToken":"<가입 토큰>"}`을 보내면 204를 반환합니다.
+취소한 토큰은 즉시 무효화됩니다. 매분 만료된 임시 가입을 정리하고 Apple 연결 해제가 실패하면 이메일과 가입 토큰 해시를 지운 뒤 5분 후 재시도합니다.
+가입이 끝난 뒤 기본정보 입력을 마치지 않은 계정에는 기존 7일 정리 정책을 적용합니다.
 
 ### 회원 `/api/users`
 
@@ -325,6 +357,7 @@ JSONB·9차원 벡터 저장/조회, 추천 정렬과 필터, Jackson 3 응답, 
 | --- | --- | --- |
 | GET | `/me` | 내 프로필 조회 |
 | PATCH | `/me` | 프로필 수정 |
+| PUT | `/me/age-confirmation` | 기존 회원의 만 14세 이상 확인. 같은 버전으로 재요청해도 확인 시각 유지 |
 | POST | `/details` | 상세 정보 등록 |
 | PATCH | `/details` | 상세 정보 수정 |
 | DELETE | `/me` | 회원 탈퇴 |
@@ -391,8 +424,8 @@ FAQ 질문의 기본 한도는 사용자당 하루 10건, 서비스 전체 하�
 
 기존 DB에는 서버 배포 전에 `migration-consent-v2.sql`을 적용합니다. 초기 설치에서 동의 테이블이 없으면 먼저 `migration-privacy-consents.sql`을 적용합니다. 동의 유형 CHECK는 과거 이력까지 포함해 12종을 허용합니다. 신규 동의는 `AI_CERT_TRAINING`, `USAGE_ANALYTICS`, `APPLE_LOGIN_TRANSFER`, `PUSH_TRANSFER`에 대해 거부합니다.
 
-- 카카오 콜백 쿼리와 Apple 로그인 본문에 `ageConfirmed=true`, `ageDocumentVersion=1.0`을 전달합니다. 최초 확인은 계정에 한 번 기록합니다.
-- `POST /api/privacy/consents/onboarding`에는 `termsOfService`, `profileCollection`을 각각 2.0으로 제출합니다. `GET /api/auth/status`의 `onboardingStage`를 확인합니다.
+- 신규 사용자는 `POST /api/auth/signup`에서 연령 확인 및 필수 동의를 제출합니다. 소셜 인증 요청에서는 연령을 확인하지 않습니다.
+- 기존 회원의 최초 동의 기록이 없는 경우에만 `POST /api/privacy/consents/onboarding`에 `termsOfService`, `profileCollection`을 각각 2.0으로 제출합니다. 기존 기록의 재동의는 `PUT /api/privacy/consents/{type}`을 사용합니다.
 - `GET /api/privacy/consents/me`의 `consents`에서 항목별 `active`, `requirement`, `scopeRef`, `decisionId`를 확인합니다. 학기별 동의 변경은 `PUT /api/privacy/consents/{type}`에 `scopeRef`와 `expectedDecisionId`를 전달합니다. 최초 결정은 null, 이후 변경은 마지막 결정 ID를 사용합니다. 일반 동의는 `AGREE`, `WITHDRAW`, 최초 `DECLINE`을 구분합니다.
 - `GET /api/privacy/consents/me?include=contact`의 `contactContexts`에서 본인 정보와 확정 상대 닉네임을 확인합니다. `PUT /api/privacy/consents/CONTACT_PROVISION`에 `pairRef`, `revision`, `expectedDecisionId`와 행위·버전을 보냅니다. 양측 동의와 인증이 유효할 때만 기존 연락처 조회가 가능합니다.
 - `DELETE /api/surveys/me?target=ALL`은 설문 전체, `target=INTRODUCTION`은 자기소개만 삭제합니다. 동의 자체를 철회하려면 해당 유형에 `WITHDRAW`를 제출합니다.

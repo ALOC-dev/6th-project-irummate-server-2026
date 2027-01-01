@@ -2,19 +2,25 @@ package com.irummate.domain.auth.controller;
 
 import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
+import com.irummate.domain.auth.dto.LoginResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
+import com.irummate.domain.auth.dto.SignupRequestDto;
 import com.irummate.domain.auth.service.AppleNonceService;
 import com.irummate.domain.auth.service.AuthService;
+import com.irummate.domain.auth.service.SignupService;
 import com.irummate.global.config.OriginProperties;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.JwtProperties;
 import com.irummate.global.response.GlobalApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -29,60 +35,64 @@ import java.time.Duration;
 public class AuthController {
 
     private final AuthService authService;
+    private final SignupService signups;
     private final AppleNonceService appleNonceService;
     private final JwtProperties jwtProperties;
     private final OriginProperties origins;
 
+    @SecurityRequirements
     @GetMapping("/apple/nonce")
     public GlobalApiResponse<String> appleNonce(HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         return GlobalApiResponse.success(HttpStatus.OK, "Apple nonce 발급 성공", appleNonceService.issue());
     }
 
-    /**
-     * [GET] /api/auth/kakao/callback
-     * 역할: 카카오가 로그인을 마친 사용자를 이 주소로 보내면서 일회용 티켓('code')을 던져줍니다.
-     * 그 티켓을 받아 실제 회원가입/로그인 처리를 완료하고 토큰을 발급하는 핵심 API입니다.
-     */
+    private static final String LOGIN_FLOW = "기존 회원은 LOGIN_SUCCESS와 로그인 세션을 받습니다. "
+            + "신규 사용자는 SIGNUP_REQUIRED와 600초 동안 유효한 일회용 signupToken만 받습니다.";
+
+    @SecurityRequirements
+    @Operation(summary = "카카오 소셜 인증", description = LOGIN_FLOW)
     @GetMapping("/kakao/callback")
-    public ResponseEntity<GlobalApiResponse<?>> kakaoCallback(
-            @RequestParam(required = false) Boolean ageConfirmed,
-            @RequestParam(required = false) String ageDocumentVersion,
-            @RequestParam(value = "code", required = false) String code, // 카카오가 보내준 인가 코드
-            HttpServletResponse servletResponse
-    ) {
-        // 만약 카카오가 코드를 안 보냈거나 비어있다면 잘못된 요청시 에러를 반환합니다.
+    public ResponseEntity<GlobalApiResponse<LoginResponseDto>> kakaoCallback(
+            @RequestParam(value = "code", required = false) String code) {
         if (code == null || code.isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,"인가 코드가 필요합니다.");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "인가 코드가 필요합니다.");
         }
-        // 1. [비즈니스 로직 호출]: 서비스에게 일회용 코드를 주면서 카카오와 통신하여 회원가입/로그인을 시키고
-        //    그 결과물(Access/Refresh Token 및 유저정보)을 받아옵니다.
-        AuthService.LoginResult loginResult = authService.loginOrRegister(code, ageConfirmed, ageDocumentVersion);
-
-        // 2. [보안 조치]: 탈취 위험이 높은 Refresh Token은 브라우저의 로컬 스토리지에 저장하면 보안에 취약하므로,
-        //    자바스크립트가 접근할 수 없는 안전한 'HttpOnly 쿠키' 형태로 만듭니다.
-        ResponseCookie refreshTokenCookie = createRefreshCookie(loginResult.refreshToken());
-
-        // 3. [헤더 설정]: 만든 HttpOnly 쿠키를 브라우저의 지갑에 쏙 넣어주도록 응답 헤더(Set-Cookie)에 추가합니다.
-        servletResponse.addHeader("Set-Cookie", refreshTokenCookie.toString());
-
-        // 4. [최종 반환]: 프론트엔드에게 Access Token과 유저 간략 정보가 담긴 데이터를 규격 상자에 담아 반환합니다.
-        return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "Access Token 반환 성공", loginResult.response()));
+        return loginResponse(authService.loginWithKakao(code));
     }
 
-    /**
-     * [POST] /api/auth/apple/login
-     * 역할: 앱에서 Apple 로그인 후 받은 identityToken(및 최초 로그인 시 선택 정보)을 검증하고 토큰을 발급합니다.
-     */
+    @SecurityRequirements
+    @Operation(summary = "Apple 소셜 인증", description = LOGIN_FLOW)
     @PostMapping("/apple/login")
-    public ResponseEntity<GlobalApiResponse<?>> appleLogin(
-            @Valid @RequestBody AppleLoginRequestDto request,
-            HttpServletResponse servletResponse
-    ) {
-        AuthService.LoginResult loginResult = authService.loginOrRegisterWithApple(request);
-        ResponseCookie refreshTokenCookie = createRefreshCookie(loginResult.refreshToken());
-        servletResponse.addHeader("Set-Cookie", refreshTokenCookie.toString());
-        return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "Access Token 반환 성공", loginResult.response()));
+    public ResponseEntity<GlobalApiResponse<LoginResponseDto>> appleLogin(
+            @Valid @RequestBody AppleLoginRequestDto request) {
+        return loginResponse(authService.loginWithApple(request));
+    }
+
+    @SecurityRequirements
+    @Operation(summary = "신규 회원 가입 및 로그인",
+            description = "소셜 인증에서 받은 가입 토큰, 만 14세 이상 확인(1.0), 이용약관과 기본정보 수집 동의(각 2.0)를 제출합니다.")
+    @PostMapping("/signup")
+    public ResponseEntity<GlobalApiResponse<LoginResponseDto>> signup(@Valid @RequestBody SignupRequestDto request) {
+        return loginResponse(authService.signup(request));
+    }
+
+    @SecurityRequirements
+    @Operation(summary = "가입 취소 및 임시 토큰 무효화")
+    @PostMapping("/signup/cancel")
+    public ResponseEntity<Void> cancelSignup(@Valid @RequestBody SignupRequestDto.Cancel request) {
+        signups.cancel(request.signupToken());
+        return ResponseEntity.noContent().build();
+    }
+
+    private ResponseEntity<GlobalApiResponse<LoginResponseDto>> loginResponse(AuthService.LoginResult result) {
+        var response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        boolean loggedIn = result.response().getStatus() == LoginResponseDto.Status.LOGIN_SUCCESS;
+        if (loggedIn) {
+            response.header(HttpHeaders.SET_COOKIE, createRefreshCookie(result.refreshToken()).toString());
+        }
+        return response.body(GlobalApiResponse.success(HttpStatus.OK,
+                loggedIn ? "로그인 성공" : "회원가입이 필요합니다.", result.response()));
     }
 
     /**

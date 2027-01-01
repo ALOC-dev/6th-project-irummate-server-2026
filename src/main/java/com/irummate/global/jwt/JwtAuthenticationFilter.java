@@ -1,5 +1,7 @@
 package com.irummate.global.jwt;
 
+import com.irummate.domain.auth.entity.OnboardingStage;
+import com.irummate.domain.user.entity.UserRole;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.security.SecurityErrorResponseWriter;
@@ -50,6 +52,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null) {
             try {
                 var auth = accessTokenAuthenticationService.authenticate(token);
+                if (auth.role() == UserRole.USER && auth.onboardingStage() == OnboardingStage.AGE_CONFIRMATION
+                        && requiresAgeConfirmation(request)) {
+                    errorWriter.write(response, ErrorCode.AGE_CONFIRMATION_REQUIRED);
+                    return;
+                }
                 var authentication = new UsernamePasswordAuthenticationToken(
                         auth.userId(), null,
                         List.of(new SimpleGrantedAuthority("ROLE_" + auth.role().name())));
@@ -73,6 +80,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    // 프로필 수정 등 전체 온보딩이 필요 없는 API도 연령 확인 전에는 제한한다.
+    private boolean requiresAgeConfirmation(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (!path.startsWith("/api/") || path.startsWith("/api/auth/")) return false;
+        return switch (request.getMethod()) {
+            case "GET" -> !path.equals("/api/notices") && !path.equals("/api/privacy/consents/me");
+            case "PUT" -> !path.equals("/api/users/me/age-confirmation");
+            case "DELETE" -> !path.equals("/api/users/me") && !path.startsWith("/api/push-tokens/");
+            default -> true;
+        };
     }
 
     private String resolveToken(HttpServletRequest request) {

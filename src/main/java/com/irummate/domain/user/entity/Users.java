@@ -1,6 +1,8 @@
 package com.irummate.domain.user.entity;
 
 import com.irummate.domain.survey.entity.UserPreferences;
+import com.irummate.global.exception.BusinessException;
+import com.irummate.global.exception.ErrorCode;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Builder;
@@ -27,6 +29,7 @@ import java.util.UUID;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Users {
+    public static final String AGE_DOCUMENT_VERSION = "1.0";
 
     // 사용자 식별자
     @Id
@@ -120,15 +123,17 @@ public class Users {
     @Column(name = "age_document_version", length = 20)
     private String ageDocumentVersion;
 
-    public void confirmAge() {
-        if (ageConfirmedAt == null) {
+    public void confirmAge(boolean confirmed, String version) {
+        if (!confirmed) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
+        if (!AGE_DOCUMENT_VERSION.equals(version)) throw new BusinessException(ErrorCode.CONSENT_VERSION_CONFLICT);
+        if (!hasAgeConfirmation()) {
             ageConfirmedAt = java.time.Instant.now();
-            ageDocumentVersion = "1.0";
+            ageDocumentVersion = version;
         }
     }
 
     public boolean hasAgeConfirmation() {
-        return ageConfirmedAt != null && "1.0".equals(ageDocumentVersion);
+        return ageConfirmedAt != null && AGE_DOCUMENT_VERSION.equals(ageDocumentVersion);
     }
 
     public void ban() {
