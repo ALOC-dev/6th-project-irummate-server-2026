@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Getter
 @NoArgsConstructor
 public class UserDetailsUpdateRequestDto {
@@ -22,6 +24,7 @@ public class UserDetailsUpdateRequestDto {
     @Size(max = 100, message = "department는 100자를 초과할 수 없습니다.")
     private String department;
     private String phoneNumber;
+    private UUID verificationId;
 
     @AssertTrue(message = "realName cannot be blank.")
     public boolean isRealNameValid() {
