@@ -57,6 +57,7 @@ class PushShardIntegrationTest extends SecurityIntegrationSupport {
         long overflow = register(UUID.randomUUID(), "overflow");
         assertThat(overflow).isNotEqualTo(shard);
         jdbc.update("UPDATE push_topic_subscriptions SET subscribed = false WHERE installation_id = ?", id);
+        assertThat(subscriptions.deleteDetachedTokens(100)).isEqualTo(4);
         assertThat(register(UUID.randomUUID(), "reuse")).isEqualTo(shard);
     }
 
@@ -108,6 +109,11 @@ class PushShardIntegrationTest extends SecurityIntegrationSupport {
             long id = jdbc.queryForObject("SELECT id FROM notifications WHERE event_key = ?", Long.class, item.key());
             jobs.enqueueDevices(item, List.of(ALICE), List.of(id));
         }
+        assertThat(jdbc.queryForObject("SELECT payload ->> 'body' FROM push_jobs WHERE event_key = ?", String.class, event.key()))
+                .doesNotContain("original body");
+        // 이전 버전에서 원문을 저장한 작업도 탈퇴 시 정리되는지 확인한다.
+        jdbc.update("UPDATE push_jobs SET payload = jsonb_set(payload, '{body}', to_jsonb('original body'::text)) WHERE event_key IN (?, ?)",
+                event.key(), other.key());
         jdbc.update("UPDATE notifications SET read_at = CURRENT_TIMESTAMP WHERE event_key = ?", event.key());
         UUID lease = UUID.randomUUID();
         long jobId = jdbc.queryForObject("SELECT id FROM push_jobs WHERE event_key = ?", Long.class, event.key());

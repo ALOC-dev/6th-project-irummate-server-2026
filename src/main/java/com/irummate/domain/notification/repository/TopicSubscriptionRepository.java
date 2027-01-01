@@ -58,6 +58,22 @@ public class TopicSubscriptionRepository {
                 .query((row, index) -> new Change(row.getString("fcm_token"), row.getString("topic"), row.getBoolean("desired"))).list();
     }
 
+    // 해제 완료된 과거 토큰만 정리한다. 일시 중단한 기기는 재구독할 수 있어야 한다.
+    public int deleteDetachedTokens(int limit) {
+        return jdbc.sql("""
+                WITH detached AS (
+                    SELECT t.ctid FROM push_topic_subscriptions t
+                    WHERE t.subscribed IS FALSE AND t.lease_token IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM push_devices d WHERE d.fcm_token = t.fcm_token
+                            AND d.installation_id = t.installation_id AND d.shard_id = t.shard_id
+                      )
+                    LIMIT :limit FOR UPDATE OF t SKIP LOCKED
+                )
+                DELETE FROM push_topic_subscriptions t USING detached WHERE t.ctid = detached.ctid
+                """).param("limit", limit).update();
+    }
+
     public boolean hasOutstandingChanges(String topic) {
         return jdbc.sql("""
                 SELECT EXISTS (
