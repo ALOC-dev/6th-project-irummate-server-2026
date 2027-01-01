@@ -13,7 +13,10 @@ import java.util.UUID;
 @Entity
 @Table(
         name = "chat_messages",
-        indexes = @Index(name = "idx_chat_messages_room_id_id", columnList = "room_id, id"),
+        indexes = {
+                @Index(name = "idx_chat_messages_room_id_id", columnList = "room_id, id"),
+                @Index(name = "idx_chat_messages_retention", columnList = "room_id, created_at, id")
+        },
         uniqueConstraints = @UniqueConstraint(name = "uk_chat_message_client_id",
                 columnNames = {"room_id", "sender_id", "client_message_id"})
 )

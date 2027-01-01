@@ -8,9 +8,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
+import java.time.Duration;
+import java.time.Instant;
+
 @Service
 @RequiredArgsConstructor
 public class AppleCredentialService {
+    public static final Duration FAILED_REVOCATION_RETENTION = Duration.ofDays(7);
     private final AppleCredentialRepository credentials;
     private final AppleTokenCipher cipher;
     private final AppleProperties properties;
@@ -41,11 +45,30 @@ public class AppleCredentialService {
         client.revoke(properties.getClientId(), cipher.decrypt(encrypted));
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = AppleRevocationFailure.class)
     public void revokePending(Long userId) {
         credentials.findLocked(userId).filter(AppleCredential::isRevocationPending).ifPresent(credential -> {
-            client.revoke(credential.getClientId(), cipher.decrypt(credential.getEncryptedRefreshToken()));
+            if (revocationFailureExpired(credential.getRevocationFailedAt(), Instant.now())) {
+                credentials.delete(credential);
+                return;
+            }
+            try {
+                client.revoke(credential.getClientId(), cipher.decrypt(credential.getEncryptedRefreshToken()));
+            } catch (RuntimeException failure) {
+                credential.recordRevocationFailure(Instant.now());
+                throw new AppleRevocationFailure(failure);
+            }
             credentials.delete(credential);
         });
+    }
+
+    static boolean revocationFailureExpired(Instant firstFailure, Instant now) {
+        return firstFailure != null && !firstFailure.plus(FAILED_REVOCATION_RETENTION).isAfter(now);
+    }
+
+    static class AppleRevocationFailure extends RuntimeException {
+        AppleRevocationFailure(RuntimeException cause) {
+            super("Apple token revocation failed", cause);
+        }
     }
 }

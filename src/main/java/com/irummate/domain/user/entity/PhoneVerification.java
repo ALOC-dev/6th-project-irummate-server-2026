@@ -46,7 +46,7 @@ public class PhoneVerification {
     public void start(String phoneNumber, Instant now, Instant expiresAt) {
         this.verificationId = UUID.randomUUID();
         this.phoneNumber = phoneNumber;
-        this.messageBody = "이룸메이트 " + UUID.randomUUID();
+        this.messageBody = "이룸매이트 " + UUID.randomUUID();
         this.createdAt = now;
         this.expiresAt = expiresAt;
         this.lastCheckedAt = null;

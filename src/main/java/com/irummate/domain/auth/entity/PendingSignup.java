@@ -44,6 +44,7 @@ public class PendingSignup {
     private Instant expiresAt;
 
     private Instant revocationRetryAt;
+    private Instant revocationFailedAt;
 
     public PendingSignup(AuthProvider provider, String oauthId) {
         this.provider = provider;
@@ -60,6 +61,7 @@ public class PendingSignup {
         this.createdAt = now;
         this.expiresAt = now.plusSeconds(TTL_SECONDS);
         this.revocationRetryAt = null;
+        this.revocationFailedAt = null;
     }
 
     public boolean isActive(Instant now) {
@@ -75,6 +77,15 @@ public class PendingSignup {
     public void retryRevocation(Instant now) {
         tokenHash = null;
         email = null;
+        Instant firstFailure = firstRevocationFailure();
+        revocationFailedAt = firstFailure == null ? now : firstFailure;
         revocationRetryAt = now.plusSeconds(300);
+    }
+
+    public Instant firstRevocationFailure() {
+        if (revocationFailedAt == null && revocationRetryAt != null) {
+            return expiresAt;
+        }
+        return revocationFailedAt;
     }
 }
