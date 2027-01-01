@@ -3,6 +3,7 @@ package com.irummate.domain.chatbot.service;
 import com.irummate.global.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,6 +56,13 @@ public class FaqDailyQuota {
         if (jdbc.update(RESERVE, day, SERVICE_SCOPE, serviceLimit) == 0) {
             throw new FaqLimitException(ErrorCode.FAQ_DAILY_LIMIT_EXCEEDED, retryAfter);
         }
+    }
+
+    // 자정 직전 시작해 늦게 커밋된 요청과 서버 중단 중 누락된 기록도 다음 실행에서 정리한다.
+    @Scheduled(cron = "0 * * * * *", zone = "Asia/Seoul")
+    public void deleteExpiredUsage() {
+        LocalDate today = clock.instant().atZone(SEOUL).toLocalDate();
+        jdbc.update("DELETE FROM faq_daily_usage WHERE usage_date < ?", today);
     }
 
     @Transactional

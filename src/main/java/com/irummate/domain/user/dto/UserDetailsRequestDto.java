@@ -7,6 +7,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Getter
 @NoArgsConstructor
 public class UserDetailsRequestDto {
@@ -33,4 +35,5 @@ public class UserDetailsRequestDto {
     @NotBlank(message = "phoneNumber is required.")
     @Pattern(regexp = "^010-\\d{3,4}-\\d{4}$", message = "phoneNumber must match 010-1234-5678 format.")
     private String phoneNumber;
+    private UUID verificationId;
 }

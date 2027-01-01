@@ -1,5 +1,6 @@
 package com.irummate.domain.notification.repository;
 
+import com.irummate.domain.notification.entity.PushJob.DisplayText;
 import com.irummate.domain.notification.entity.NotificationCategory;
 import com.irummate.domain.notification.entity.PushJobStatus;
 import com.irummate.domain.notification.service.NotificationEvent;
@@ -210,9 +211,9 @@ public class PushJobRepository {
     }
 
     private JdbcClient.StatementSpec payloadQuery(JdbcClient.StatementSpec query, NotificationEvent event) {
-        String body = event.category() == NotificationCategory.CHAT ? "새 메시지가 도착했어요." : event.body();
+        var text = DisplayText.forPush(event.type(), event.title(), event.body());
         return query.param("category", event.category().name()).param("eventKey", event.key())
-                .param("title", event.title()).param("body", body).param("type", event.type())
+                .param("title", text.title()).param("body", text.body()).param("type", event.type())
                 .param("targetType", event.targetType()).param("targetId", event.targetId(), Types.VARCHAR);
     }
 

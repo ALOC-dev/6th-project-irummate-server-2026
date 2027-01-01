@@ -153,6 +153,21 @@ public class PushJob {
         return new PushJob(device, null, NotificationCategory.CHAT, eventKey, payload, now, expiresAt);
     }
 
+    // 알림함의 자유 입력 문구는 외부 발송용 큐와 FCM 메시지에서 제외한다.
+    public record DisplayText(String title, String body) {
+        public static DisplayText forPush(String type, String title, String body) {
+            if (type != null && type.startsWith("RECRUITMENT_")) {
+                return new DisplayText(title, "모집 내용을 앱에서 확인해 주세요.");
+            }
+            return switch (type == null ? "" : type) {
+                case "ADMIN_ANNOUNCEMENT" -> new DisplayText("새 서비스 공지", "알림함에서 확인해 주세요.");
+                case "DORM_NOTICE_NEW" -> new DisplayText("새 기숙사 공지", "알림함에서 확인해 주세요.");
+                case "CHAT_MESSAGE" -> new DisplayText("이룸매이트 채팅", "새 메시지가 도착했어요.");
+                default -> new DisplayText(title, body);
+            };
+        }
+    }
+
     public record Payload(String title, String body, Map<String, String> data) {
         public Payload {
             Objects.requireNonNull(title);

@@ -109,6 +109,15 @@ class PushJobSchedulerShardTest {
         verify(jobs).finish(eq(1L), any(UUID.class), eq(PushJobStatus.SENT), isNull(), eq(0));
     }
 
+    @Test
+    void masksFreeTextForPushOnly() {
+        for (String type : List.of("RECRUITMENT_ACTIVITY_UPDATED", "ADMIN_ANNOUNCEMENT", "DORM_NOTICE_NEW", "CHAT_MESSAGE")) {
+            var text = com.irummate.domain.notification.entity.PushJob.DisplayText.forPush(type, "title", "private");
+            assertThat(text.body()).doesNotContain("private");
+            if (type.equals("ADMIN_ANNOUNCEMENT")) assertThat(text.title()).isNotEqualTo("title");
+        }
+    }
+
     private ClaimedJob job(long id, String topic, int attempts) {
         return new ClaimedJob(id, topic, """
                 {"title":"title","body":"body","data":{"type":"TEST"}}

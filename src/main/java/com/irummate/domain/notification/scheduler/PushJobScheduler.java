@@ -8,6 +8,7 @@ import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.MulticastMessage;
 import com.google.firebase.messaging.Notification;
 import com.google.firebase.messaging.TopicManagementResponse;
+import com.irummate.domain.notification.entity.PushJob.DisplayText;
 import com.irummate.domain.notification.entity.PushJob.Payload;
 import com.irummate.domain.notification.entity.PushJobStatus;
 import com.irummate.domain.notification.repository.PushDeviceRepository;
@@ -52,6 +53,11 @@ public class PushJobScheduler {
     public void process() {
         runSafely("토픽 구독", this::syncSubscriptions);
         runSafely("푸시 발송", this::sendJobs);
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    public void cleanUnsubscribedTokens() {
+        subscriptions.deleteDetachedTokens(SUBSCRIPTION_BATCH_SIZE);
     }
 
     private void syncSubscriptions(UUID lease) {
@@ -230,7 +236,9 @@ public class PushJobScheduler {
     }
 
     private static Notification notification(Payload payload) {
-        return Notification.builder().setTitle(payload.title()).setBody(payload.body()).build();
+        // 배포 전에 이미 대기 중이던 메시지도 같은 기준으로 처리한다.
+        var text = DisplayText.forPush(payload.data().get("type"), payload.title(), payload.body());
+        return Notification.builder().setTitle(text.title()).setBody(text.body()).build();
     }
 
     private static String errorCode(FirebaseMessagingException error) {

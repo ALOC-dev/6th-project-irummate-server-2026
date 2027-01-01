@@ -71,8 +71,8 @@ public class UserDetailsService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.irummate.domain.block.repository.UserBlockRepository userBlockRepository;
 
-    public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, ChatMessageRepository chatMessageRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate) {
-        this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, chatMessageRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null);
+    public UserDetailsService(UsersRepository usersRepository, NicknameService nicknameService, AppleCredentialService appleCredentialService, PrivacyConsentService privacyConsentService, UserDetailsRepository userDetailsRepository, LoginSessionRepository loginSessionRepository, CertificationRepository certificationRepository, UserPreferencesRepository userPreferencesRepository, MatchRepository matchRepository, ChatRoomRepository chatRoomRepository, ChatMessageRepository chatMessageRepository, RecruitmentAccountCleanupService recruitmentAccountCleanup, S3Utils s3Utils, KakaoProperties kakaoProperties, RestTemplate kakaoRestTemplate, PhoneVerificationService phoneVerification) {
+        this(usersRepository, nicknameService, appleCredentialService, privacyConsentService, userDetailsRepository, loginSessionRepository, certificationRepository, userPreferencesRepository, matchRepository, chatRoomRepository, chatMessageRepository, recruitmentAccountCleanup, s3Utils, kakaoProperties, kakaoRestTemplate, null, null, null, null, phoneVerification);
     }
 
     private final UsersRepository usersRepository;
@@ -94,6 +94,7 @@ public class UserDetailsService {
     private final NotificationRepository notificationRepository;
     private final PrivacyConsentsRepository privacyConsentsRepository;
     private final ConsentHistoryRepository consentHistoryRepository;
+    private final PhoneVerificationService phoneVerification;
 
     @Transactional
     public void confirmAge(Long userId, boolean confirmed, String version) {
@@ -117,6 +118,7 @@ public class UserDetailsService {
 
         if (!user.hasAgeConfirmation()) throw new BusinessException(ErrorCode.AGE_CONFIRMATION_REQUIRED);
         privacyConsentService.requireRequiredConsents(userPk);
+        phoneVerification.consumeForProfile(userPk, request.getPhoneNumber(), request.getVerificationId());
 
         //입력받은 데이터(Dto)를 바탕으로 실제 DB 테이블 모양새의 객체(Entity)를 조립합니다.
         UserDetails userDetails = UserDetails.builder()
@@ -154,8 +156,11 @@ public class UserDetailsService {
             throw new BusinessException(ErrorCode.GENDER_CHANGE_NOT_ALLOWED);
         }
 
-        if (valueChanged(userDetails.getRealName(), request.getRealName())
-                || valueChanged(userDetails.getPhoneNumber(), request.getPhoneNumber())) {
+        boolean phoneChanged = valueChanged(userDetails.getPhoneNumber(), request.getPhoneNumber());
+        if (phoneChanged) {
+            phoneVerification.consumeForProfile(userPk, request.getPhoneNumber(), request.getVerificationId());
+        }
+        if (valueChanged(userDetails.getRealName(), request.getRealName()) || phoneChanged) {
             effects.invalidateContact(userId);
         }
         boolean identityChanged = valueChanged(userDetails.getRealName(), request.getRealName())
@@ -249,6 +254,7 @@ public class UserDetailsService {
                 .toList();
 
         recruitmentAccountCleanup.withdraw(userPk);
+        phoneVerification.deleteForUser(userPk);
         if (faqDailyQuota != null) faqDailyQuota.deleteByUserId(userPk);
         if (userBlockRepository != null) userBlockRepository.deleteAllByUserId(userPk);
         pushDeviceRepository.disableAllByUserId(userPk);
