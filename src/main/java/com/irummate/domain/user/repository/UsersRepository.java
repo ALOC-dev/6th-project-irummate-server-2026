@@ -29,7 +29,9 @@ public interface UsersRepository extends JpaRepository<Users, Long> {
     boolean isNicknameTaken(@Param("nickname") String nickname, @Param("excludedId") Long excludedId);
 
     public Optional<Users> findByOauthId(String oauthId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Users> findByProviderAndOauthId(AuthProvider provider, String oauthId);
+    boolean existsByProviderAndOauthId(AuthProvider provider, String oauthId);
     public Optional<Users> findById(Long userId);
 
     // 인증 기록이 아직 없어도 같은 사용자의 동시 생성을 직렬화

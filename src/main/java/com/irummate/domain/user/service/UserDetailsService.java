@@ -95,6 +95,11 @@ public class UserDetailsService {
     private final PrivacyConsentsRepository privacyConsentsRepository;
     private final ConsentHistoryRepository consentHistoryRepository;
 
+    @Transactional
+    public void confirmAge(Long userId, boolean confirmed, String version) {
+        requireActiveUserForUpdate(userId).confirmAge(confirmed, version);
+    }
+
     /**
      * 역할: 사용자의 추가 필수 정보(본명, 학번, 나이 등)를 최초로 저장합니다.
      * @Transactional: 값의 수정/생성이 일어나므로, 도중에 에러가 나면 전부 취소되도록 안전장치를 켭니다.

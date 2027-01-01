@@ -11,6 +11,7 @@ public enum ErrorCode {
     // ── 400 ──
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "잘못된 요청입니다."),
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값이 유효하지 않습니다."),
+    INVALID_SIGNUP_TOKEN(HttpStatus.BAD_REQUEST, "가입 요청이 만료되었거나 유효하지 않습니다. 소셜 인증을 다시 진행해 주세요."),
     INAPPROPRIATE_CONTENT(HttpStatus.BAD_REQUEST, "부적절한 표현이 포함되어 있습니다."),
     INVALID_CONSENT_TYPE(HttpStatus.BAD_REQUEST, "지원하지 않는 동의 항목입니다."),
     INVALID_DOCUMENT_VERSION(HttpStatus.BAD_REQUEST, "동의서 버전 형식이 올바르지 않습니다."),

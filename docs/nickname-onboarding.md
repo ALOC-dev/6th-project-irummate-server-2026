@@ -1,6 +1,7 @@
 # Nickname onboarding
 
-New Kakao and Apple users start with nickname null. Provider nicknames are ignored.
+New Kakao and Apple identities receive a temporary signup token. The account starts with
+nickname null after POST /api/auth/signup succeeds. Provider nicknames are ignored.
 Kakao login accepts missing account/profile objects; the provider ID remains required.
 PATCH /api/users/me accepts a nickname once: 2-10 Korean syllables, ASCII letters or digits.
 Whitespace and special characters are rejected, without trimming. Duplicate comparison remains
@@ -37,6 +38,7 @@ The session query reads the current database state, so the user can keep the sam
 
 | Required state | Code | Next action |
 | --- | --- | --- |
+| Current age confirmation | `AGE_CONFIRMATION_REQUIRED` | PUT /api/users/me/age-confirmation |
 | Current profile collection consent | `PROFILE_CONSENT_REQUIRED` | Review profile collection consent |
 | Current terms of service consent | `TERMS_CONSENT_REQUIRED` | Review terms of service |
 | Basic information saved | `USER_DETAILS_REQUIRED` | POST /api/users/details |
@@ -50,14 +52,14 @@ Reconnect after completing onboarding. Existing role, certification, period and 
 checks still apply. ADMIN sessions retain their existing role restrictions.
 
 After basic information is saved, nickname updates and optional certification upload and
-submission use `allowMissingNickname = true`. Users can skip certification and optional AI
-consent. Authentication, consent management, profile and certification status, basic information,
-withdrawal, reporting, blocking and push device removal retain their existing access rules.
+submission use `allowMissingNickname = true`. Users can skip certification.
+Members missing age confirmation can still access authentication, age confirmation, consent
+status, withdrawal, public notices and push device removal.
 
 ### Existing accounts
 
-Before rollout verify that `migration-privacy-consents.sql` has been applied, including the
-terms columns. The session query uses them even during signup. No new columns are required.
+Before rollout apply `migration-consent-v2.sql` to the existing consent schema if needed,
+then apply `migration-pending-signups.sql` for new registrations.
 The following read-only check counts active members with a completed profile who will need a
 consent review. Match both version literals to `ConsentType` when upgrading documents.
 
@@ -69,15 +71,15 @@ LEFT JOIN privacy_consents c ON c.user_id = u.id
 WHERE u.status = 'ACTIVE' AND u.role = 'USER'
   AND u.nickname ~ '[^[:space:]]'
   AND (c.profile_collection_status IS DISTINCT FROM 'AGREED'
-    OR c.profile_collection_document_version IS DISTINCT FROM '1.0'
+    OR c.profile_collection_document_version IS DISTINCT FROM '2.0'
     OR c.terms_of_service_status IS DISTINCT FROM 'AGREED'
-    OR c.terms_of_service_document_version IS DISTINCT FROM '1.0');
+    OR c.terms_of_service_document_version IS DISTINCT FROM '2.0');
 ```
 
 The app should check GET /api/privacy/consents/me even if basic information or certification
 is complete. On a required-consent 403, reopen consent review and compare each required
 entry's status and documentVersion with currentDocumentVersion. Ask for explicit agreement.
-Use POST /api/privacy/consents/onboarding for an initial submission and
+Use POST /api/privacy/consents/onboarding for existing accounts without a consent row and
 PUT /api/privacy/consents/{type} with action AGREE and the current documentVersion for
 renewal of existing records. A withdrawn required consent needs support. Recheck the
 consents before returning to member screens.

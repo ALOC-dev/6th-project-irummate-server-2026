@@ -49,7 +49,7 @@ class AuthAuditFixesTest {
         LoginSessionRepository repo = mock(LoginSessionRepository.class); JwtTokenProvider jwt = mock(JwtTokenProvider.class); HashIdsUtils ids = mock(HashIdsUtils.class); Claims claims = mock(Claims.class);
         UUID sid = UUID.randomUUID(); LoginSession session = mock(LoginSession.class); Users user = mock(Users.class); when(user.getId()).thenReturn(7L); when(session.getUser()).thenReturn(user);
         when(jwt.parseClaims("access-jwt")).thenReturn(claims); when(claims.get("type", String.class)).thenReturn("access"); when(claims.get("sid", String.class)).thenReturn(sid.toString()); when(claims.getSubject()).thenReturn("encoded"); when(ids.decode("encoded")).thenReturn(7L); when(repo.findById(sid)).thenReturn(Optional.of(session));
-        AuthService a = new AuthService(mock(KakaoProperties.class), mock(AppleTokenVerifier.class), mock(AppleOAuthClient.class), mock(AppleCredentialService.class), mock(jakarta.persistence.EntityManager.class), mock(UsersRepository.class), mock(UserPreferencesRepository.class), mock(CertificationRepository.class), jwt, ids, repo, mock(UserDetailsRepository.class), mock(RestTemplate.class));
+        AuthService a = new AuthService(mock(KakaoProperties.class), mock(AppleTokenVerifier.class), mock(AppleOAuthClient.class), mock(AppleCredentialService.class), mock(SignupService.class), mock(UsersRepository.class), mock(UserPreferencesRepository.class), mock(CertificationRepository.class), jwt, ids, repo, mock(UserDetailsRepository.class), mock(RestTemplate.class));
         a.logout(null, "Bearer access-jwt"); verify(ids).decode("encoded"); verify(session).revoke();
     }
     @Test void expiredRefreshRevokesAndAnnotationAllowsCommit() throws Exception {
@@ -60,6 +60,6 @@ class AuthAuditFixesTest {
         assertThat(s.getRevokedAt()).isNotNull();
     }
     private AuthService auth(LoginSessionRepository sessions) {
-        return new AuthService(mock(KakaoProperties.class), mock(AppleTokenVerifier.class), mock(AppleOAuthClient.class), mock(AppleCredentialService.class), mock(jakarta.persistence.EntityManager.class), mock(UsersRepository.class), mock(UserPreferencesRepository.class), mock(CertificationRepository.class), mock(JwtTokenProvider.class), mock(HashIdsUtils.class), sessions, mock(UserDetailsRepository.class), mock(RestTemplate.class));
+        return new AuthService(mock(KakaoProperties.class), mock(AppleTokenVerifier.class), mock(AppleOAuthClient.class), mock(AppleCredentialService.class), mock(SignupService.class), mock(UsersRepository.class), mock(UserPreferencesRepository.class), mock(CertificationRepository.class), mock(JwtTokenProvider.class), mock(HashIdsUtils.class), sessions, mock(UserDetailsRepository.class), mock(RestTemplate.class));
     }
 }
