@@ -32,7 +32,6 @@ services:
       HASHIDS_MIN_LENGTH: ${HASHIDS_MIN_LENGTH:-8}
 
       NOTICE_INGEST_KEY: ${NOTICE_INGEST_KEY:-}
-      CHAT_RETENTION_ENABLED: ${CHAT_RETENTION_ENABLED:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required}
 
       # 지정하지 않은 항목은 application.properties의 기본값을 사용한다.

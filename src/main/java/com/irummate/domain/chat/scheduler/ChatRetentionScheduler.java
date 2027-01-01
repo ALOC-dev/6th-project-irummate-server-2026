@@ -3,7 +3,6 @@ package com.irummate.domain.chat.scheduler;
 import com.irummate.domain.chat.service.ChatRetentionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +12,6 @@ import java.time.LocalDateTime;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "chat.retention.enabled", havingValue = "true")
 public class ChatRetentionScheduler {
     private static final int MAX_BATCHES = 20;
 

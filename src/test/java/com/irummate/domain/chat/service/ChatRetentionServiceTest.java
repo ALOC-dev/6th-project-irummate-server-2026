@@ -24,8 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.config.import=",
         "spring.jpa.hibernate.ddl-auto=none",
         "spring.sql.init.mode=never",
-        "spring.main.web-application-type=none",
-        "chat.retention.enabled=false"
+        "spring.main.web-application-type=none"
 })
 class ChatRetentionServiceTest {
     private static final LocalDateTime NOW = LocalDateTime.of(2027, 5, 1, 3, 35, 45);
