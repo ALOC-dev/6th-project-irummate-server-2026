@@ -184,6 +184,31 @@ class IrummateApplicationTests {
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
+    private com.irummate.domain.auth.service.AuthService authService;
+
+    @Test
+    @Transactional
+    void reviewFixturesCanLogInAndSeeTheirOwnSampleRoom() throws Exception {
+        String seed = java.nio.file.Files.readString(java.nio.file.Path.of("scripts/seed-store-review.sql"))
+                .replaceFirst("(?s)^.*?BEGIN;\\R", "")
+                .replaceFirst("COMMIT;\\s*\\z", "");
+        jdbcTemplate.execute(seed);
+        jdbcTemplate.execute(seed);
+
+        for (String slot : List.of("a", "b", "c")) {
+            var login = authService.loginWithReview("irummate.review." + slot);
+            String authorization = "Bearer " + login.response().getAccessToken();
+            mockMvc.perform(get("/api/auth/status").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.authenticated").value(true));
+            mockMvc.perform(get("/api/chat/rooms").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.rooms.length()").value(1))
+                    .andExpect(jsonPath("$.data.rooms[0].lastMessage").value("안녕하세요! 앱 심사를 위한 샘플 채팅입니다."));
+        }
+    }
+
+    @Autowired
     private UserPreferencesRepository preferencesRepository;
 
     @Autowired

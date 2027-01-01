@@ -4,9 +4,11 @@ import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.LoginResponseDto;
 import com.irummate.domain.auth.dto.RefreshTokenResponseDto;
+import com.irummate.domain.auth.dto.ReviewLoginRequestDto;
 import com.irummate.domain.auth.dto.SignupRequestDto;
 import com.irummate.domain.auth.service.AppleNonceService;
 import com.irummate.domain.auth.service.AuthService;
+import com.irummate.domain.auth.service.ReviewLoginCredentials;
 import com.irummate.domain.auth.service.SignupService;
 import com.irummate.global.config.OriginProperties;
 import com.irummate.global.exception.BusinessException;
@@ -39,6 +41,7 @@ public class AuthController {
     private final AppleNonceService appleNonceService;
     private final JwtProperties jwtProperties;
     private final OriginProperties origins;
+    private final ReviewLoginCredentials reviewLoginCredentials;
 
     @SecurityRequirements
     @GetMapping("/apple/nonce")
@@ -67,6 +70,16 @@ public class AuthController {
     public ResponseEntity<GlobalApiResponse<LoginResponseDto>> appleLogin(
             @Valid @RequestBody AppleLoginRequestDto request) {
         return loginResponse(authService.loginWithApple(request));
+    }
+
+    @SecurityRequirements
+    @Operation(summary = "스토어 심사 계정 로그인")
+    @PostMapping("/review/login")
+    public ResponseEntity<GlobalApiResponse<LoginResponseDto>> reviewLogin(
+            @Valid @RequestBody ReviewLoginRequestDto request, HttpServletRequest servletRequest) {
+        validateOrigin(servletRequest);
+        return loginResponse(authService.loginWithReview(
+                reviewLoginCredentials.verify(request.email(), request.password())));
     }
 
     @SecurityRequirements
