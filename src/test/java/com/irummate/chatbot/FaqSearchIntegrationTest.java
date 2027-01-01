@@ -94,6 +94,25 @@ class FaqSearchIntegrationTest {
     private EmbeddingService embeddingService;
 
     @Test
+    void cleanupAtSeoulMidnightRemovesOldUserAndServiceCountsButKeepsTodaysQuota() {
+        quota.reserve(21L); // 23:59:50 KST
+        quota.deleteExpiredUsage();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM faq_daily_usage", Long.class)).isEqualTo(2);
+
+        var midnight = Clock.fixed(Instant.parse("2026-12-26T15:00:00Z"), ZoneOffset.UTC);
+        var nextDay = new FaqDailyQuota(jdbc, midnight, 2, 3);
+        nextDay.reserve(21L);
+        nextDay.deleteExpiredUsage();
+        nextDay.deleteExpiredUsage();
+
+        assertThat(jdbc.queryForList("SELECT user_scope FROM faq_daily_usage ORDER BY user_scope", Long.class))
+                .containsExactly(0L, 21L);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM faq_daily_usage WHERE usage_date = DATE '2026-12-27' AND used_count = 1
+                """, Long.class)).isEqualTo(2);
+    }
+
+    @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void concurrentDailyReservationsRespectBothLimitsAndRollbackOnGlobalDenial() throws Exception {
         try (var executor = Executors.newFixedThreadPool(3)) {
