@@ -50,6 +50,7 @@ public enum ErrorCode {
     PROFILE_CONSENT_REQUIRED(HttpStatus.FORBIDDEN, "회원 상세정보 수집·이용 동의가 필요합니다."),
     FAQ_OPENAI_TRANSFER_CONSENT_REQUIRED(HttpStatus.FORBIDDEN, "FAQ 질문을 OpenAI에 전송하려면 동의가 필요합니다."),
     FAQ_RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "FAQ 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."),
+    REVIEW_LOGIN_BUSY(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 로그인해 주세요."),
     FAQ_USER_DAILY_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 사용할 수 있는 FAQ 질문 횟수를 모두 사용했습니다."),
     FAQ_DAILY_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘의 FAQ 서비스 사용 한도에 도달했습니다."),
     FAQ_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "FAQ 요청이 몰리고 있습니다. 잠시 후 다시 시도해주세요."),
