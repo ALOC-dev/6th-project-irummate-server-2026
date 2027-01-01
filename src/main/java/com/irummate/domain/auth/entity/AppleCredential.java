@@ -21,6 +21,7 @@ public class AppleCredential {
     private boolean revocationPending;
     @Column(nullable = false)
     private Instant updatedAt;
+    private Instant revocationFailedAt;
     @Version
     private Long version;
 
@@ -39,5 +40,12 @@ public class AppleCredential {
     public void updateToken(String encrypted) {
         encryptedRefreshToken = encrypted;
         updatedAt = Instant.now();
+    }
+
+    public void recordRevocationFailure(Instant now) {
+        if (revocationFailedAt == null) {
+            revocationFailedAt = now;
+        }
+        updatedAt = now;
     }
 }

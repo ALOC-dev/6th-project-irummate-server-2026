@@ -67,6 +67,7 @@ class PhoneVerificationServiceTest {
     @Test
     void waitsForTheSmsAndThenAllowsOnlyOneSaveForTheVerifiedNumber() {
         var challenge = service.start(USER_ID, PHONE);
+        assertThat(challenge.messageBody()).startsWith("이룸매이트 ");
         when(octomo.hasMessage("01012345678", challenge.messageBody())).thenReturn(false, true);
 
         assertThat(service.confirm(USER_ID, challenge.verificationId())).isEqualTo(PhoneVerificationService.Status.PENDING);

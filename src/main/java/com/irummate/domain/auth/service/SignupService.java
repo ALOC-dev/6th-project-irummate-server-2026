@@ -88,10 +88,14 @@ public class SignupService {
         pending.lockExpired(id, now).ifPresent(signup -> {
             if (signup.getProvider() == AuthProvider.APPLE
                     && !users.existsByProviderAndOauthId(signup.getProvider(), signup.getOauthId())) {
+                if (AppleCredentialService.revocationFailureExpired(signup.firstRevocationFailure(), now)) {
+                    pending.delete(signup);
+                    return;
+                }
                 try {
                     appleCredentials.revokeSignupToken(signup.getAppleRefreshTokenEncrypted());
                 } catch (RuntimeException e) {
-                    signup.retryRevocation(now);
+                    signup.retryRevocation(clock.instant());
                     log.warn("임시 Apple 인증 해제 실패. id={}, type={}", id, e.getClass().getSimpleName());
                     return;
                 }
