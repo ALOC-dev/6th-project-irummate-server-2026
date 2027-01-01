@@ -4,6 +4,7 @@ import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.domain.user.entity.PhoneVerification;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.PhoneVerificationRepository;
+import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -35,6 +36,7 @@ class PhoneVerificationServiceTest {
     private static final Instant ISSUE_TIME = Instant.parse("2026-01-01T00:00:00Z");
 
     private final PhoneVerificationRepository attempts = mock(PhoneVerificationRepository.class);
+    private final UserDetailsRepository userDetails = mock(UserDetailsRepository.class);
     private final UsersRepository users = mock(UsersRepository.class);
     private final PrivacyConsentService consents = mock(PrivacyConsentService.class);
     private final OctomoClient octomo = mock(OctomoClient.class);
@@ -42,7 +44,7 @@ class PhoneVerificationServiceTest {
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final AtomicReference<PhoneVerification> saved = new AtomicReference<>();
     private final PhoneVerificationService service =
-            new PhoneVerificationService(attempts, users, consents, octomo, clock, transactionManager, true);
+            new PhoneVerificationService(attempts, userDetails, users, consents, octomo, clock, transactionManager, true);
 
     @BeforeEach
     void configureRepository() {
@@ -67,6 +69,7 @@ class PhoneVerificationServiceTest {
     @Test
     void waitsForTheSmsAndThenAllowsOnlyOneSaveForTheVerifiedNumber() {
         var challenge = service.start(USER_ID, PHONE);
+        assertThat(challenge.messageBody()).startsWith("이룸매이트 ");
         when(octomo.hasMessage("01012345678", challenge.messageBody())).thenReturn(false, true);
 
         assertThat(service.confirm(USER_ID, challenge.verificationId())).isEqualTo(PhoneVerificationService.Status.PENDING);
@@ -103,10 +106,18 @@ class PhoneVerificationServiceTest {
 
     @Test
     void rolloutFlagLetsExistingClientsSaveWithoutAProof() {
-        var optional = new PhoneVerificationService(attempts, users, consents, octomo, clock, transactionManager, false);
+        var optional = new PhoneVerificationService(attempts, userDetails, users, consents, octomo, clock, transactionManager, false);
         optional.consumeForProfile(USER_ID, PHONE, null);
         verifyNoInteractions(attempts);
         assertRequired(USER_ID, PHONE, null);
+    }
+
+    @Test
+    void duplicateNumberIsRejectedBeforeStartingOctomoVerification() {
+        when(userDetails.existsPhoneNumberForAnotherUser("01012345678", USER_ID)).thenReturn(true);
+        var exception = assertThrows(BusinessException.class, () -> service.start(USER_ID, PHONE));
+        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.PHONE_NUMBER_ALREADY_IN_USE);
+        verifyNoInteractions(octomo, attempts);
     }
 
     private void assertRequired(long userId, String number, UUID verificationId) {
