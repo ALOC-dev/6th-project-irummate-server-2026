@@ -127,6 +127,7 @@ class PrivacyConsentIntegrationTest extends SecurityIntegrationSupport {
         assertEquals(204, jsonRequest("PUT", faq, alice, "{\"action\":\"WITHDRAW\"}").statusCode());
         assertEquals("WITHDRAWN", consentStatus(alice, 3));
         assertCode(403, error, jsonRequest("POST", ask, alice, body));
+        assertCode(409, "CONSENT_STATE_CHANGED", jsonRequest("PUT", faq, alice, agree));
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM privacy_consent_history "
                 + "WHERE user_id = ? AND consent_type = 'FAQ_OPENAI_TRANSFER'", Integer.class, ALICE));
         var withdrawal = consent(alice, "FAQ_OPENAI_TRANSFER").path("decisionId").asLong();
