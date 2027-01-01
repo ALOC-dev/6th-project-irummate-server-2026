@@ -4,6 +4,7 @@ import com.irummate.domain.privacy.service.PrivacyConsentService;
 import com.irummate.domain.user.entity.PhoneVerification;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.repository.PhoneVerificationRepository;
+import com.irummate.domain.user.repository.UserDetailsRepository;
 import com.irummate.domain.user.repository.UsersRepository;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -11,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,6 +30,7 @@ public class PhoneVerificationService {
     private static final int MAX_CHECKS = 5;
 
     private final PhoneVerificationRepository attempts;
+    private final UserDetailsRepository userDetails;
     private final UsersRepository users;
     private final PrivacyConsentService consents;
     private final OctomoClient octomo;
@@ -35,11 +38,12 @@ public class PhoneVerificationService {
     private final TransactionTemplate transactions;
     private final boolean required;
 
-    public PhoneVerificationService(PhoneVerificationRepository attempts, UsersRepository users,
+    public PhoneVerificationService(PhoneVerificationRepository attempts, UserDetailsRepository userDetails, UsersRepository users,
                                     PrivacyConsentService consents, OctomoClient octomo, Clock clock,
                                     PlatformTransactionManager transactionManager,
                                     @Value("${PHONE_VERIFICATION_REQUIRED:false}") boolean required) {
         this.attempts = attempts;
+        this.userDetails = userDetails;
         this.users = users;
         this.consents = consents;
         this.octomo = octomo;
@@ -50,10 +54,11 @@ public class PhoneVerificationService {
 
     @Transactional
     public Challenge start(Long userId, String phoneNumber) {
-        octomo.requireConfigured();
         lockEligibleUser(userId);
         consents.requireRequiredConsents(userId);
         String number = normalize(phoneNumber);
+        requireAvailableNumber(userId, number);
+        octomo.requireConfigured();
         Instant now = clock.instant();
         PhoneVerification attempt = attempts.findById(userId).orElseGet(() -> new PhoneVerification(userId));
         if (attempt.getCreatedAt() != null) {
@@ -98,13 +103,16 @@ public class PhoneVerificationService {
     }
 
     // UserDetailsService locks the same user and consumes the proof in the profile save transaction.
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public void consumeForProfile(Long userId, String phoneNumber, UUID verificationId) {
+        String number = normalize(phoneNumber);
+        userDetails.lockPhoneNumberRegistration(number);
+        requireAvailableNumber(userId, number);
         if (!required && verificationId == null) {
             return;
         }
         PhoneVerification attempt = findActive(userId, verificationId, clock.instant());
-        if (attempt == null || !attempt.isVerified() || !attempt.getPhoneNumber().equals(normalize(phoneNumber))) {
+        if (attempt == null || !attempt.isVerified() || !attempt.getPhoneNumber().equals(number)) {
             throw new BusinessException(ErrorCode.PHONE_VERIFICATION_REQUIRED);
         }
         attempts.delete(attempt);
@@ -166,7 +174,13 @@ public class PhoneVerificationService {
     }
 
     private static String normalize(String phoneNumber) {
-        return phoneNumber.replace("-", "");
+        return phoneNumber.replaceAll("[^0-9]", "");
+    }
+
+    private void requireAvailableNumber(Long userId, String number) {
+        if (userDetails.existsPhoneNumberForAnotherUser(number, userId)) {
+            throw new BusinessException(ErrorCode.PHONE_NUMBER_ALREADY_IN_USE);
+        }
     }
 
     private static Challenge challenge(PhoneVerification attempt) {
