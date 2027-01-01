@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -12,9 +13,10 @@ public class AuthStatusResponseDto {
 
     @Getter
     @Builder
+    @Schema(name = "AuthStatusUserInfo")
     public static class UserInfo {
         private final String id;
-        @io.swagger.v3.oas.annotations.media.Schema(nullable = true, types = {"string", "null"})
+        @Schema(nullable = true, types = {"string", "null"})
         private final String nickname;
         private final String onboardingStage;
         private final String role;

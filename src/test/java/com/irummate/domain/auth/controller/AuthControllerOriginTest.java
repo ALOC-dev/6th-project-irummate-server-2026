@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerOriginTest {
     @Autowired MockMvc mvc;
     @MockitoBean AuthService authService;
+    @MockitoBean SignupService signupService;
     @MockitoBean AppleNonceService appleNonceService;
     @MockitoBean JwtProperties jwtProperties;
     @MockitoBean AccessTokenAuthenticationService accessTokens;

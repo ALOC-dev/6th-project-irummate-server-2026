@@ -97,6 +97,7 @@ public enum ErrorCode {
     LOCK_CONFLICT(HttpStatus.CONFLICT, "다른 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요."),
     DUPLICATE_REPORT(HttpStatus.CONFLICT, "동일한 사용자는 10분 이내에 다시 신고할 수 없습니다."),
     DETAILS_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 필수 정보가 등록된 상태입니다."),
+    PHONE_NUMBER_ALREADY_IN_USE(HttpStatus.CONFLICT, "이미 가입에 사용된 전화번호입니다."),
     CERTIFICATION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 인증 요청이 존재합니다."),
     CERTIFICATION_ALREADY_PROCESSED(HttpStatus.CONFLICT, "이미 처리된 인증 건입니다."),
     CERTIFICATION_SEMESTER_MISMATCH(HttpStatus.CONFLICT, "현재 학기의 인증 요청만 승인할 수 있습니다."),
