@@ -18,7 +18,10 @@ import java.util.Objects;
                 @UniqueConstraint(name = "uk_chat_rooms_match_request", columnNames = "match_request_id"),
                 @UniqueConstraint(name = "uk_chat_rooms_recruitment", columnNames = "recruitment_id")
         },
-        indexes = @Index(name = "idx_chat_rooms_expiry", columnList = "type, status, close_at, id"),
+        indexes = {
+                @Index(name = "idx_chat_rooms_expiry", columnList = "type, status, close_at, id"),
+                @Index(name = "idx_chat_rooms_retention", columnList = "status, closed_at, id")
+        },
         check = @CheckConstraint(
                 name = "ck_chat_rooms_type",
                 constraint = """
@@ -60,6 +63,9 @@ public class ChatRoom {
     @Column(name = "close_at")
     private LocalDateTime closeAt;
 
+    @Column(name = "closed_at")
+    private LocalDateTime closedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -89,7 +95,10 @@ public class ChatRoom {
     }
 
     public void close() {
-        this.status = ChatRoomStatus.CLOSED;
+        if (!isClosed()) {
+            this.status = ChatRoomStatus.CLOSED;
+            this.closedAt = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        }
     }
 
     public void rescheduleRecruitment(LocalDateTime activityAt) {

@@ -25,7 +25,7 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE chat_rooms room
-            SET status = 'CLOSED'
+            SET status = 'CLOSED', closed_at = COALESCE(room.closed_at, :now)
             FROM target
             WHERE room.id = target.id
             """;
