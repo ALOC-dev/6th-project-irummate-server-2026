@@ -131,8 +131,18 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<GlobalApiResponse<Void>> logout(HttpServletRequest request, HttpServletResponse response) {
+    public ResponseEntity<GlobalApiResponse<Void>> logout(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            @RequestParam(required = false) String scope) {
         validateOrigin(request);
+        if ("token".equals(scope)) {
+            authService.logout(null, request.getHeader(HttpHeaders.AUTHORIZATION));
+            return ResponseEntity.ok(GlobalApiResponse.success(HttpStatus.OK, "로그아웃되었습니다.", null));
+        }
+        if (scope != null && !scope.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "지원하지 않는 로그아웃 범위입니다.");
+        }
         authService.logout(extractRefreshToken(request), request.getHeader(HttpHeaders.AUTHORIZATION));
         // 똑같은 이름의 쿠키를 만들되, 만료시간(maxAge)을 0으로 주어 브라우저가 즉시 삭제하게 만듭니다.
         ResponseCookie clearCookie = ResponseCookie.from("refreshToken", "")

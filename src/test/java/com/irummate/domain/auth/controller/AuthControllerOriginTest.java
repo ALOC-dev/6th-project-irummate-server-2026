@@ -18,6 +18,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
@@ -73,5 +74,47 @@ class AuthControllerOriginTest {
     void untrustedOriginsAreRejected(String origin) throws Exception {
         mvc.perform(post("/api/auth/refresh").header(HttpHeaders.ORIGIN, origin).cookie(new jakarta.servlet.http.Cookie("refreshToken", "dummy"))).andExpect(status().isForbidden());
         mvc.perform(post("/api/auth/logout").header(HttpHeaders.ORIGIN, origin)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout?scope=token").header(HttpHeaders.ORIGIN, origin)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void logoutWithTokenScopeRevokesOnlyAuthorizationSessionAndPreservesCookie() throws Exception {
+        when(accessTokens.authenticate("delayed-a-at"))
+                .thenThrow(new com.irummate.global.exception.BusinessException(
+                        com.irummate.global.exception.ErrorCode.UNAUTHORIZED));
+        mvc.perform(post("/api/auth/logout?scope=token")
+                        .header(HttpHeaders.ORIGIN, "https://www.irummate.com")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer delayed-a-at")
+                        .cookie(new jakarta.servlet.http.Cookie("refreshToken", "active-b-rt")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().doesNotExist(HttpHeaders.SET_COOKIE));
+        verify(authService).logout(null, "Bearer delayed-a-at");
+    }
+
+    @Test
+    void logoutWithTokenScopeWithoutAuthorizationIsIdempotentAndPreservesCookie() throws Exception {
+        mvc.perform(post("/api/auth/logout?scope=token")
+                        .header(HttpHeaders.ORIGIN, "https://www.irummate.com")
+                        .cookie(new jakarta.servlet.http.Cookie("refreshToken", "active-b-rt")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().doesNotExist(HttpHeaders.SET_COOKIE));
+        verify(authService).logout(null, null);
+    }
+
+    @Test
+    void logoutWithInvalidScopeReturnsBadRequest() throws Exception {
+        mvc.perform(post("/api/auth/logout?scope=unknown")
+                        .header(HttpHeaders.ORIGIN, "https://www.irummate.com"))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void logoutWithoutScopeClearsRefreshCookie() throws Exception {
+        mvc.perform(post("/api/auth/logout")
+                        .header(HttpHeaders.ORIGIN, "https://www.irummate.com")
+                        .cookie(new jakarta.servlet.http.Cookie("refreshToken", "active-b-rt")))
+                .andExpect(status().isOk())
+                .andExpect(cookie().maxAge("refreshToken", 0));
     }
 }
