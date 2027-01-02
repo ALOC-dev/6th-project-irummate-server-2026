@@ -24,8 +24,14 @@ public class ReviewLoginCredentials {
     public ReviewLoginCredentials(
             @Value("${REVIEW_LOGIN_A_HASH:}") String a,
             @Value("${REVIEW_LOGIN_B_HASH:}") String b,
-            @Value("${REVIEW_LOGIN_C_HASH:}") String c) {
-        hashes = Map.of("irummate.review.a", a, "irummate.review.b", b, "irummate.review.c", c);
+            @Value("${REVIEW_LOGIN_C_HASH:}") String c,
+            @Value("${REVIEW_LOGIN_GOOGLE_A_HASH:}") String googleA,
+            @Value("${REVIEW_LOGIN_GOOGLE_B_HASH:}") String googleB,
+            @Value("${REVIEW_LOGIN_GOOGLE_C_HASH:}") String googleC) {
+        hashes = Map.of(
+                "irummate.review.a", a, "irummate.review.b", b, "irummate.review.c", c,
+                "irummate.review.google.a", googleA, "irummate.review.google.b", googleB,
+                "irummate.review.google.c", googleC);
         if (hashes.values().stream().anyMatch(hash -> !hash.isEmpty() && !BCRYPT_HASH.matcher(hash).matches())) {
             throw new IllegalArgumentException("Review login hashes must be BCrypt hashes with cost 12");
         }
