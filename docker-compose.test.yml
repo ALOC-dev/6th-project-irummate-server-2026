@@ -30,6 +30,8 @@ services:
         condition: service_healthy
     mem_limit: ${APP_MEMORY_LIMIT:-1g}
     environment:
+      SPRING_PROFILES_INCLUDE: serverlogs
+      IRUM_ENV: test
       APP_ALLOWED_ORIGINS: "${APP_ALLOWED_ORIGINS:-https://test.irummate.com,http://localhost:5173,capacitor://localhost,https://localhost}"
       DB_DDL_AUTO: update
       INITIALIZE_NICKNAME_INDEX: "true"
@@ -40,6 +42,7 @@ services:
         -XX:+ExitOnOutOfMemoryError
       DB_URL: jdbc:postgresql://postgres:5432/${DB_USERNAME:?DB_USERNAME is required}
     volumes:
+      - /var/log/irummate/test/events:/var/log/irummate/events
       - ./secrets:/run/secrets:ro
 
   nginx:
@@ -48,6 +51,7 @@ services:
       service: nginx
     container_name: irummate-test-nginx
     volumes:
+      - /var/log/irummate/test/access:/var/log/irummate/access
       - ./nginx-test/conf.d:/etc/nginx/conf.d:ro
 
   certbot:

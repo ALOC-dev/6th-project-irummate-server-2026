@@ -13,6 +13,43 @@ import time
 BRANCHES = {"test": "test", "prod": "main"}
 
 
+def logging_setup(environment):
+    # SSM은 root로 지정된 디렉터리와 타이머만 준비한다. 점검 코드는 ubuntu로 실행한다.
+    name = f"irummate-logs-{environment}"
+    root = f"/var/log/irummate/{environment}"
+    repo = "/home/ubuntu/irummate-server"
+    script = f"{repo}/.github/scripts/log_maintenance.py"
+    lock = f"/home/ubuntu/.irummate-{environment}-deploy.lock"
+    service = f"""[Unit]
+Description=Maintain irummate {environment} logs
+ConditionPathExists={script}
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0027
+Nice=10
+ExecStart=/usr/bin/flock -n -E 0 {lock} /usr/bin/python3 -B {script} {environment}
+"""
+    timer = f"""[Unit]
+Description=Check irummate {environment} logs
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+[Install]
+WantedBy=timers.target
+"""
+    return [
+        f"install -d -o root -g ubuntu -m 0750 /var/log/irummate {root}",
+        f"install -d -o ubuntu -g 10001 -m 2770 {root}/events",
+        # Nginx worker는 USR1 후 마스터가 생성한 파일을 직접 다시 연다.
+        f"install -d -o ubuntu -g ubuntu -m 0751 {root}/access",
+        f"install -d -o ubuntu -g ubuntu -m 0750 {root}/deploy",
+        f"printf %s {shlex.quote(service)} > /etc/systemd/system/{name}.service",
+        f"printf %s {shlex.quote(timer)} > /etc/systemd/system/{name}.timer",
+        "systemctl daemon-reload",
+        f"systemctl enable --now {name}.timer",
+    ]
+
+
 def remote_command(environment, sha):
     branch = BRANCHES[environment]
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -26,11 +63,12 @@ def remote_command(environment, sha):
         f"git switch {branch}",
         f"git merge --ff-only {sha}",
         f'test "$(git rev-parse HEAD)" = {sha}',
-        f"python3 .github/scripts/deploy.py {environment} {sha}",
+        f"PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/deploy.py {environment} {sha}",
     ]
     command = " && ".join(commands)
-    return (f"sudo -u ubuntu flock -w 60 /home/ubuntu/.irummate-{environment}-deploy.lock "
-            f"bash -c {shlex.quote(command)}")
+    deploy = (f"sudo -u ubuntu flock -w 60 /home/ubuntu/.irummate-{environment}-deploy.lock "
+              f"bash -c {shlex.quote(command)}")
+    return " && ".join([*logging_setup(environment), deploy])
 
 
 def aws(*args):

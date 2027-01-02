@@ -10,6 +10,9 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import log_maintenance as logs
+
 REPOSITORY = "ghcr.io/aloc-dev/irummate-server"
 SHA = re.compile(r"[0-9a-f]{40}")
 ENVIRONMENTS = {
@@ -37,6 +40,8 @@ class Deployment:
         if environment not in ENVIRONMENTS or not SHA.fullmatch(sha):
             raise ValueError("Expected test/prod and a full Git commit SHA")
         self.environment = environment
+        self.sha = sha
+        self.started = time.monotonic_ns()
         channel, self.container, self.domain = ENVIRONMENTS[environment]
         self.channel = f"{REPOSITORY}:{channel}"
         self.current = f"{REPOSITORY}:{environment}-current"
@@ -94,20 +99,10 @@ class Deployment:
             time.sleep(2)
         raise RuntimeError("App did not become ready within 180 seconds")
 
-    def diagnostics(self, stage):
-        # 앱 로그 본문은 사용자 정보가 포함될 수 있으므로 EC2에서만 확인한다.
-        try:
-            state = run("docker", "container", "inspect", "--format",
-                    '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} '
-                    'restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',
-                    self.container, allow_failure=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired):
-            state = None
-        log(f"Container state: {state or 'unavailable'}")
-        self.save_failure_log(stage)
-
     def save_failure_log(self, stage):
-        # 재생성하면 이전 컨테이너의 로그가 사라지므로 복구 전에 EC2에 보관한다.
+        # docker logs는 비밀값이 포함될 수 있다. 상태만 보존하고 앱 이벤트는 호스트 파일로 조회한다.
+        state = logs.container_state(self.container)
+        log(f"Container state: {state}")
         try:
             directory = Path.home() / ".local" / "state" / "irummate" / self.environment
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -116,16 +111,23 @@ class Deployment:
             path = directory / f"failed-{stage}-{stamp}.log"
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as stream:
-                stream.write(f"{stage}: {self.container} {stamp}\n")
-                stream.flush()
-                subprocess.run(["docker", "logs", "--timestamps", "--tail", "200", self.container],
-                               stdout=stream, stderr=subprocess.STDOUT, timeout=15)
-            log(f"Failed container log saved on EC2: {path}")
-            logs = sorted(directory.glob("failed-*.log"), key=lambda item: item.stat().st_mtime, reverse=True)
-            for expired in logs[5:]:
-                expired.unlink()
-        except (OSError, subprocess.TimeoutExpired) as error:
-            log(f"Could not save failed container log: {type(error).__name__}")
+                stream.write(f"{stage} {self.sha} {stamp} {state}\n")
+            logs.prune_failures(self.environment, time.time())
+        except OSError as error:
+            log(f"Could not save failed container state: {type(error).__name__}")
+
+    def event(self, event, **details):
+        logs.record(self.environment, event, build=self.sha,
+                    durationMs=(time.monotonic_ns() - self.started) // 1_000_000, **details)
+
+    def check_logging(self):
+        logs.check_space(self.environment)
+        directory = logs.ROOT / self.environment / "events"
+        # 운영 중인 앱을 내리기 전에 새 이미지의 비루트 계정과 실제 마운트로 검사한다.
+        run("docker", "run", "--rm", "--network", "none", "--entrypoint", "sh",
+            "--mount", f"type=bind,src={directory},dst=/events", self.candidate, "-ec",
+            'test "$(id -u)" != 0; test ! -e /events/events.jsonl || test -w /events/events.jsonl; '
+            'probe=$(mktemp /events/.probe.XXXXXX); echo ok > "$probe"; rm "$probe"', timeout=30)
 
     def start_app(self, image):
         self.compose_run(image, "up", "-d", "--no-deps", "--pull", "never", "--force-recreate", "app", timeout=90)
@@ -161,8 +163,10 @@ class Deployment:
 
     def restore(self, previous):
         if not previous:
+            self.event("rollback_unavailable")
             log("ROLLBACK UNAVAILABLE: no previous healthy image (first deployment)")
             return
+        self.event("rollback_start", image=previous)
         log(f"ROLLBACK START: {previous}")
         try:
             self.tag(previous, self.current)
@@ -171,9 +175,11 @@ class Deployment:
             self.refresh_proxy(self.current)
             self.tag(previous, self.channel)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            self.event("rollback_failed", image=previous)
             log(f"ROLLBACK FAILED: {error}")
-            self.diagnostics("rollback")
+            self.save_failure_log("rollback")
         else:
+            self.event("rollback_success", image=previous)
             log("ROLLBACK SUCCESS: previous healthy version is serving requests")
 
     def cleanup(self):
@@ -201,6 +207,15 @@ class Deployment:
                 log(f"Could not remove unused image {image}")
 
     def deploy(self):
+        self.event("deploy_start")
+        try:
+            result = self.release()
+        except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError) as error:
+            self.event("deploy_failed", reason=type(error).__name__)
+            raise
+        return result
+
+    def release(self):
         # Pull/config failures leave the running app untouched.
         self.compose_run(self.candidate, "config", "--quiet")
         previous = self.last_healthy()
@@ -208,6 +223,7 @@ class Deployment:
         expected = self.image_id(self.candidate)
         if not expected:
             raise RuntimeError("Pulled release image not found")
+        self.check_logging()
         if self.environment == "test":
             self.compose_run(self.candidate, "up", "-d", "--no-recreate",
                              "--wait", "--wait-timeout", "60", "postgres", timeout=100)
@@ -225,11 +241,13 @@ class Deployment:
             self.tag(expected, self.channel)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             log(f"DEPLOY FAILED: {error}")
-            self.diagnostics("deploy")
+            self.event("deploy_failed", reason=type(error).__name__)
+            self.save_failure_log("deploy")
             self.restore(previous)
             # 복구 성공 여부와 관계없이 새 릴리스의 배포 실패를 CI에 전달한다.
             return 1
 
+        self.event("deploy_success")
         log(f"DEPLOY SUCCESS: {expected}")
         try:
             self.cleanup()

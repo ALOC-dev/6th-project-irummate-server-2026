@@ -19,13 +19,15 @@ RUN mv build/libs/*.jar app.jar && \
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN apk add --no-cache curl && addgroup -S app && adduser -S app -G app
+RUN apk add --no-cache curl && addgroup -S -g 10001 app && adduser -S app -G app
 
 COPY --from=builder /workspace/layers/dependencies/ ./
 COPY --from=builder /workspace/layers/spring-boot-loader/ ./
 COPY --from=builder /workspace/layers/snapshot-dependencies/ ./
 COPY --from=builder /workspace/layers/application/ ./
 
+ARG BUILD_SHA=local
+ENV BUILD_SHA=${BUILD_SHA}
 USER app
 EXPOSE 8080
 

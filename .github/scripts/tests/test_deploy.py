@@ -43,6 +43,8 @@ class DeploymentTest(unittest.TestCase):
         self.output = io.StringIO()
         self.saved_logs = []
         for patcher in (
+            patch.object(deploy.logs, "record"),
+            patch.object(deploy.logs, "check_space"),
             patch.object(deploy.Deployment, "save_failure_log",
                          lambda d, stage: self.saved_logs.append((stage, self.running))),
             patch.object(deploy, "run", side_effect=self.fake_run),
@@ -58,6 +60,10 @@ class DeploymentTest(unittest.TestCase):
 
     def fake_run(self, *command, env=None, allow_failure=False, timeout=180):
         self.commands.append(command)
+        if command[:2] == ("docker", "run"):
+            env_name = "prod" if ":prod-" in command[-3] else "test"
+            self.assertIn(f"type=bind,src=/var/log/irummate/{env_name}/events,dst=/events", command)
+            return ""
         if command[:2] == ("docker", "pull"):
             if self.pull_fails:
                 raise RuntimeError("pull failed")
@@ -141,12 +147,16 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.tags[self.d.backup], "sha256:older")
         self.assertEqual(self.tags[self.d.channel], self.previous)
         self.assertIn("ROLLBACK SUCCESS", self.output.getvalue())
+        self.assertEqual([c.args[1] for c in deploy.logs.record.call_args_list],
+                         ["deploy_start", "deploy_failed", "rollback_start", "rollback_success"])
 
     def test_https_failure_also_rolls_back(self):
         self.proxy_failure.add(self.new)
         self.assertEqual(self.d.deploy(), 1)
         self.assertEqual(self.running, self.previous)
         self.assertIn("ROLLBACK SUCCESS", self.output.getvalue())
+        self.assertEqual([c.args[1] for c in deploy.logs.record.call_args_list],
+                         ["deploy_start", "deploy_failed", "rollback_start", "rollback_success"])
 
     def test_rollback_failure_is_reported(self):
         self.bad_images.update((self.new, self.previous))
@@ -171,11 +181,20 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(self.running, self.previous)
         self.assertEqual(self.tags[self.d.current], self.previous)
         self.assertIn("ROLLBACK SUCCESS", self.output.getvalue())
+        self.assertEqual([c.args[1] for c in deploy.logs.record.call_args_list],
+                         ["deploy_start", "deploy_failed", "rollback_start", "rollback_success"])
 
     def test_legacy_fallback_disallowed_for_candidate(self):
         self.legacy_images.add(self.new)
         self.assertEqual(self.d.deploy(), 1)
         self.assertEqual(self.running, self.previous)
+
+    def test_log_preflight_failure_leaves_healthy_app_running(self):
+        deploy.logs.check_space.side_effect = RuntimeError("not writable")
+        with self.assertRaises(RuntimeError):
+            self.d.deploy()
+        self.assertEqual(self.starts, [])
+        self.assertEqual([c.args[1] for c in deploy.logs.record.call_args_list], ["deploy_start", "deploy_failed"])
 
     def test_failed_pull_never_replaces_running_app(self):
         self.pull_fails = True
@@ -211,6 +230,10 @@ class SsmCommandTest(unittest.TestCase):
             self.assertIn(f"git merge --ff-only {SHA}", command)
             self.assertIn(f"python3 .github/scripts/deploy.py {environment} {SHA}", command)
             self.assertIn(f".irummate-{environment}-deploy.lock", command)
+            self.assertIn(f"/var/log/irummate/{environment}/events", command)
+            self.assertIn(f"systemctl enable --now irummate-logs-{environment}.timer", command)
+            self.assertIn("User=ubuntu", command)
+            subprocess.run(["sh", "-n"], input=command, text=True, check=True)
 
     def test_ssm_waits_for_terminal_status_and_reports_rollback_as_failed(self):
         env = {"GITHUB_SHA": SHA, "GITHUB_REF": "refs/heads/test",

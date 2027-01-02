@@ -60,6 +60,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+        mode: non-blocking
+        max-buffer-size: "1m"
 
   nginx:
     image: nginx:1.27-alpine
@@ -68,6 +70,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
+      - ./nginx/shared:/etc/nginx/irummate:ro
       - ./certbot-www:/var/www/certbot:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:

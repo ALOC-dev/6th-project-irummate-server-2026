@@ -47,6 +47,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: BUILD_SHA=${{ github.sha }}
           cache-from: type=gha,scope=irummate-prod
           cache-to: type=gha,scope=irummate-prod,mode=max,ignore-error=true
           labels: com.irummate.environment=prod

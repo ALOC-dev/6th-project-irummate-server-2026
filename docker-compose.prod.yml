@@ -10,6 +10,8 @@ services:
     container_name: irummate-app
     mem_limit: ${APP_MEMORY_LIMIT:-1536m}
     environment:
+      SPRING_PROFILES_INCLUDE: serverlogs
+      IRUM_ENV: prod
       APP_ALLOWED_ORIGINS: "${APP_ALLOWED_ORIGINS:-https://irummate.com,https://www.irummate.com,capacitor://localhost,https://localhost}"
       DB_DDL_AUTO: validate
       INITIALIZE_NICKNAME_INDEX: "false"
@@ -20,6 +22,7 @@ services:
         -XX:+ExitOnOutOfMemoryError
       DB_URL: ${DB_URL:?Set the production JDBC URL in .env.prod}
     volumes:
+      - /var/log/irummate/prod/events:/var/log/irummate/events
       - ./secrets-prod:/run/secrets:ro
 
   nginx:
@@ -28,6 +31,7 @@ services:
       service: nginx
     container_name: irummate-nginx
     volumes:
+      - /var/log/irummate/prod/access:/var/log/irummate/access
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
 
   certbot:
