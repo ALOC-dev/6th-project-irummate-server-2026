@@ -3,6 +3,7 @@ package com.irummate.domain.auth.controller;
 import com.irummate.domain.auth.service.AppleNonceService;
 import com.irummate.domain.auth.service.AuthService;
 import com.irummate.domain.auth.service.SignupService;
+import com.irummate.domain.auth.service.ReviewLoginCredentials;
 import com.irummate.global.config.OriginProperties;
 import com.irummate.global.jwt.JwtAuthenticationFilter;
 import com.irummate.global.jwt.JwtProperties;
@@ -35,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthOpenApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private AuthService auth;
+    @MockitoBean private ReviewLoginCredentials reviewCredentials;
     @MockitoBean private SignupService signups;
     @MockitoBean private AppleNonceService appleNonces;
     @MockitoBean private JwtAuthenticationFilter jwtFilter;

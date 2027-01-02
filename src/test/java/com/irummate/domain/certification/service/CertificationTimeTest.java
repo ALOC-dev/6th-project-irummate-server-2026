@@ -40,12 +40,12 @@ class CertificationTimeTest {
         Users user = Users.builder().oauthId("time-test").nickname("사용자").build();
         ReflectionTestUtils.setField(user, "id", 7L);
         Certification certification = Certification.builder()
-                .user(user).semester(SemesterUtils.currentSemester()).imageKey("test.png")
+                .user(user).semester(SemesterUtils.currentSemester(clock)).imageKey("test.png")
                 .certificationStatus(CertificationStatus.APPROVED).build();
         ReflectionTestUtils.setField(certification, "expiresAt",
                 LocalDateTime.now(clock).plusSeconds(offsetSeconds));
         when(usersRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(repository.findByUser_IdAndSemester(7L, SemesterUtils.currentSemester()))
+        when(repository.findByUser_IdAndSemester(7L, SemesterUtils.currentSemester(clock)))
                 .thenReturn(Optional.of(certification));
 
         String status = service.getLatestCertificationStatus(7L).getStatus();
