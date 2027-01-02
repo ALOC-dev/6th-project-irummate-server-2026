@@ -1,16 +1,14 @@
 package com.irummate.domain.recruitment.scheduler;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.recruitment.service.RecruitmentLifecycleService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class RecruitmentScheduler {
@@ -24,12 +22,9 @@ public class RecruitmentScheduler {
     public void endRecruitments(){
         try {
             int updatedCount = recruitmentLifecycleService.endRecruitments();
-            log.debug("모집글 일괄 종료 완료: count={}", updatedCount);
-        } catch (PessimisticLockingFailureException e) {
-            // 잠금 충돌은 다음 실행에서 재시도하므로 스택트레이스 없이 기록
-            log.warn("모집글 일괄 종료 잠금 충돌: exception={}", e.getClass().getSimpleName());
+            Operations.batch("RECRUITMENT_END", updatedCount);
         } catch (RuntimeException e) {
-            log.error("모집글 일괄 종료 실패", e);
+            Operations.failure("RECRUITMENT_END", e);
         }
     }
 
@@ -38,11 +33,9 @@ public class RecruitmentScheduler {
     public void closeRecruitmentsByDeadline() {
         try {
             int updatedCount = recruitmentLifecycleService.closeRecruitmentsByDeadline();
-            log.debug("모집글 일괄 마감 완료: count={}", updatedCount);
-        } catch (PessimisticLockingFailureException e) {
-            log.warn("모집글 일괄 마감 잠금 충돌: exception={}", e.getClass().getSimpleName());
+            Operations.batch("RECRUITMENT_CLOSE", updatedCount);
         } catch (RuntimeException e) {
-            log.error("모집글 일괄 마감 실패", e);
+            Operations.failure("RECRUITMENT_CLOSE", e);
         }
         remindUpcomingActivities(System::nanoTime);
     }
@@ -61,17 +54,15 @@ public class RecruitmentScheduler {
                 }
                 // 진행 중인 배치를 중단하지 않고 다음 배치 실행 여부만 결정한다.
                 if (nanoTime.getAsLong() - startedAt >= REMINDER_TIME_BUDGET_NANOS) {
-                    log.warn("모집글 시작 전 알림 처리 시간 한도 도달: count={}", remindedCount);
+                    Operations.limit("RECRUITMENT_REMINDER_TIMEOUT", remindedCount);
                     return;
                 }
             }
-            log.warn("모집글 시작 전 알림 배치 횟수 한도 도달: count={}", remindedCount);
-        } catch (PessimisticLockingFailureException e) {
-            log.warn("모집글 시작 전 알림 잠금 충돌: exception={}", e.getClass().getSimpleName());
+            Operations.limit("RECRUITMENT_REMINDER_BATCHES", remindedCount);
         } catch (RuntimeException e) {
-            log.error("모집글 시작 전 알림 등록 실패", e);
+            Operations.failure("RECRUITMENT_REMINDER", e);
         } finally {
-            log.debug("모집글 시작 전 알림 등록 완료: count={}", remindedCount);
+            Operations.batch("RECRUITMENT_REMINDER", remindedCount);
         }
     }
 }

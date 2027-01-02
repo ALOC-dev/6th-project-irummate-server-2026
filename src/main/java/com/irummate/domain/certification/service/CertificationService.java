@@ -1,5 +1,6 @@
 package com.irummate.domain.certification.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.certification.dto.CertificationRequestDto;
 import com.irummate.domain.certification.dto.CertificationResponseDto;
 import com.irummate.domain.certification.dto.CertificationStatusResponseDto;
@@ -18,7 +19,6 @@ import com.irummate.global.util.SemesterUtils;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -33,7 +33,6 @@ import static com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLE
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
-@Slf4j
 public class CertificationService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.irummate.domain.privacy.service.PrivacyConsentService consentService;
@@ -156,7 +155,7 @@ public class CertificationService {
             try {
                 s3Utils.delete(imageKey);
             } catch (Exception deleteException) {
-                log.warn("Failed to delete invalid certification image: {}", deleteException.getClass().getSimpleName());
+                Operations.failure("S3_DELETE_INVALID", deleteException);
             }
             throw e;
         }
@@ -173,7 +172,7 @@ public class CertificationService {
                 try {
                     s3Utils.delete(previousImageKey);
                 } catch (Exception e) {
-                    log.warn("Failed to delete previous certification image: {}", e.getClass().getSimpleName());
+                    Operations.failure("S3_DELETE_PREVIOUS", e);
                 }
             }
         });

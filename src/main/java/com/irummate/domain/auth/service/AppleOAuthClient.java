@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.service;
 
+import com.irummate.global.logging.ProviderFailure;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.irummate.global.config.AppleProperties;
 import com.irummate.global.exception.BusinessException;
@@ -43,14 +44,20 @@ public class AppleOAuthClient {
             form.add("redirect_uri", properties.getRedirectUri());
         }
         try {
-            var result = rest.postForObject("https://appleid.apple.com/auth/token", request(form), TokenResponse.class);
+            var response = rest.postForEntity("https://appleid.apple.com/auth/token", request(form), TokenResponse.class);
+            var result = response.getBody();
             if (result == null || result.identityToken() == null || result.refreshToken() == null
-                    || result.refreshToken().isBlank()) throw new BusinessException(ErrorCode.UNAUTHORIZED);
+                    || result.refreshToken().isBlank()) {
+                ProviderFailure.invalidBody(response.getStatusCode().value());
+                throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            }
             return result;
         } catch (HttpClientErrorException e) {
+            ProviderFailure.record(e);
             log.warn("Apple token exchange failed: status={}", e.getStatusCode());
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Apple 인가 코드가 유효하지 않습니다.");
         } catch (RestClientException e) {
+            ProviderFailure.record(e);
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Apple 인증 서버에 연결할 수 없습니다.");
         }
     }

@@ -1,5 +1,6 @@
 package com.irummate.domain.admin.service;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.domain.admin.dto.AdminUserDetailResponseDto;
 import com.irummate.domain.admin.dto.AdminUserResponseDto;
 import com.irummate.domain.admin.dto.AdminUsersResponseDto;
@@ -102,7 +103,7 @@ public class AdminUserService {
             user.ban();
             userBanRepository.save(new UserBan(user, admin, request.getReason(), null));
         }
-        loginSessionRepository.revokeAllByUserId(user.getId(), LocalDateTime.now(ZoneId.of("Asia/Seoul")));
+        RequestLog.revoked(loginSessionRepository.revokeAllByUserId(user.getId(), LocalDateTime.now(ZoneId.of("Asia/Seoul"))));
 
         recruitmentAccountCleanup.ban(user.getId());
 

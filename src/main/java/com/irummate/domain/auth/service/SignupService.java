@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.auth.dto.SignupRequestDto;
 import com.irummate.domain.auth.entity.PendingSignup;
 import com.irummate.domain.auth.repository.PendingSignupRepository;
@@ -11,14 +12,12 @@ import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
@@ -96,7 +95,7 @@ public class SignupService {
                     appleCredentials.revokeSignupToken(signup.getAppleRefreshTokenEncrypted());
                 } catch (RuntimeException e) {
                     signup.retryRevocation(clock.instant());
-                    log.warn("임시 Apple 인증 해제 실패. id={}, type={}", id, e.getClass().getSimpleName());
+                    Operations.failure("APPLE_SIGNUP_REVOKE", e);
                     return;
                 }
             }

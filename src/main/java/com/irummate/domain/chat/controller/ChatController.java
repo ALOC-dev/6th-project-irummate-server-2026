@@ -1,5 +1,7 @@
 package com.irummate.domain.chat.controller;
 
+import com.irummate.global.logging.RequestLog;
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.chat.dto.ChatMessagesResponseDto;
 import com.irummate.domain.chat.dto.ChatReadRequestDto;
 import com.irummate.domain.chat.dto.ChatReadResponseDto;
@@ -12,7 +14,6 @@ import com.irummate.global.aop.RequiresOnboarding;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.validation.Valid;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,7 +33,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresOnboarding
 @RequestMapping("/api/chat")
-@Slf4j
 public class ChatController {
 
     private final ChatService chatService;
@@ -81,7 +81,7 @@ public class ChatController {
                 chatDelivery.publishRead(roomId, result.event());
             } catch (MessagingException | DataAccessException | TransactionException exception) {
                 // The cursor has already committed. Reconnecting clients can read it from message history.
-                log.warn("Could not publish a committed read cursor for chat room {}", roomId, exception);
+                Operations.failure("CHAT_READ_DELIVERY", exception);
             }
         }
 
@@ -92,6 +92,7 @@ public class ChatController {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<GlobalApiResponse<?>> handleUnreadableRequest() {
+        RequestLog.error(ErrorCode.INVALID_INPUT);
         return ResponseEntity.badRequest().body(GlobalApiResponse.error(
                 ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.getMessage(), null));
     }

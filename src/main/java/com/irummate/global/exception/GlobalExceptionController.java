@@ -1,5 +1,6 @@
 package com.irummate.global.exception;
 
+import com.irummate.global.logging.RequestLog;
 
 import com.irummate.global.response.GlobalApiResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +59,8 @@ public class GlobalExceptionController {
     public ResponseEntity<GlobalApiResponse<?>> handleDatabaseBusy(
             Exception e
     ) {
-        log.warn("Database unavailable or pool exhausted: {}", e.getMessage());
+        RequestLog.exception(e);
+        RequestLog.error(ErrorCode.DATABASE_BUSY);
 
         ErrorCode errorCode = ErrorCode.DATABASE_BUSY;
 
@@ -75,7 +77,8 @@ public class GlobalExceptionController {
     public ResponseEntity<GlobalApiResponse<?>> handleException(Exception e){
 
 
-        log.warn("Internal Server Error: {}",e.getMessage());
+        RequestLog.exception(e);
+        log.warn("Internal Server Error: {}", e.getClass().getSimpleName());
 
         return errorResponse(ErrorCode.INTERNAL_ERROR, "서버 내부 오류입니다.", null);
     }
@@ -112,7 +115,7 @@ public class GlobalExceptionController {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<GlobalApiResponse<?>> handleBusinessException(BusinessException e){
 
-        log.warn("BusinessException: {}", e.getMessage());
+        log.warn("BusinessException: {}", e.getErrorCode());
 
         return errorResponse(e.getErrorCode(), e.getMessage(), null);
 
@@ -148,6 +151,7 @@ public class GlobalExceptionController {
     private ResponseEntity<GlobalApiResponse<?>> errorResponse(
             ErrorCode errorCode, String message, List<GlobalApiResponse.ErrorResponse> errors
     ) {
+        RequestLog.error(errorCode);
         return ResponseEntity.status(errorCode.getHttpStatus()).body(GlobalApiResponse.error(errorCode, message, errors));
     }
 }

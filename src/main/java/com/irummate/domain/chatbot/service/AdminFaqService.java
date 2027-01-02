@@ -1,5 +1,6 @@
 package com.irummate.domain.chatbot.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.chatbot.dto.AdminFaqDtos.AddResponse;
 import com.irummate.domain.chatbot.dto.AdminFaqDtos.ListResponse;
 import com.irummate.domain.chatbot.dto.AdminFaqDtos.NewFaq;
@@ -54,6 +55,7 @@ public class AdminFaqService {
                 }
             }
         } catch (OpenAIException exception) {
+            Operations.failure("OPENAI_AdminFaqService", exception);
             throw new IllegalStateException("FAQ embedding request failed", exception);
         }
 

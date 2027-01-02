@@ -1,0 +1,16 @@
+<configuration>
+    <appender name="OPS" class="com.irummate.global.logging.OperationalAppender">
+        <directory>${IRUM_LOG_DIRECTORY:-/var/log/irummate/events}</directory>
+        <environment>${IRUM_ENV:-local}</environment>
+        <build>${BUILD_SHA:-local}</build>
+    </appender>
+    <logger name="com.irummate.global.logging.Operations" level="INFO"/>
+    <!-- 요청 결과에 이미 포함된 정보는 다시 출력하지 않는다. -->
+    <logger name="com.irummate.global.exception.GlobalExceptionController" level="OFF"/>
+    <logger name="com.irummate.domain.auth.service.AppleOAuthClient" level="OFF"/>
+    <logger name="com.irummate.domain.auth.service.AppleTokenVerifier" level="OFF"/>
+    <logger name="com.irummate.domain.auth.scheduler.AppleRevocationScheduler" level="OFF"/>
+    <root level="WARN">
+        <appender-ref ref="OPS"/>
+    </root>
+</configuration>

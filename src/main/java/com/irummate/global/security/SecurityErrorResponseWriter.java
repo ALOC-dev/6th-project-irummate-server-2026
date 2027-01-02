@@ -1,5 +1,6 @@
 package com.irummate.global.security;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.response.GlobalApiResponse;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,6 +22,7 @@ public class SecurityErrorResponseWriter {
     }
 
     public void write(HttpServletResponse response, ErrorCode errorCode, String message) throws IOException {
+        RequestLog.error(errorCode);
         response.setStatus(errorCode.getHttpStatus().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());

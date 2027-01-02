@@ -1,8 +1,9 @@
 package com.irummate.domain.user.service;
 
+import com.irummate.global.logging.ProviderFailure;
+import com.irummate.global.logging.RequestLog;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -13,7 +14,6 @@ import org.springframework.web.client.RestClientException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 
-@Slf4j
 @Component
 public class OctomoClient {
     static final String RECIPIENT = "1666-3538";
@@ -38,6 +38,7 @@ public class OctomoClient {
     }
 
     boolean hasMessage(String phoneNumber, String messageBody) {
+        RequestLog.stage("OCTOMO", "LOOKUP");
         try {
             var response = client.post()
                     .uri(MESSAGE_LOOKUP)
@@ -46,13 +47,14 @@ public class OctomoClient {
                     .header("Authorization", "Octomo " + apiKey)
                     .body(new LookupRequest(phoneNumber, messageBody, 5))
                     .retrieve()
-                    .body(LookupResponse.class);
-            if (response == null || response.exists() == null) {
+                    .toEntity(LookupResponse.class);
+            if (response.getBody() == null || response.getBody().exists() == null) {
+                ProviderFailure.invalidBody(response.getStatusCode().value());
                 throw new BusinessException(ErrorCode.PHONE_VERIFICATION_UNAVAILABLE);
             }
-            return response.exists();
+            return response.getBody().exists();
         } catch (RestClientException e) {
-            log.warn("옥토모 문자 조회 실패. type={}", e.getClass().getSimpleName());
+            ProviderFailure.record(e);
             throw new BusinessException(ErrorCode.PHONE_VERIFICATION_UNAVAILABLE);
         }
     }

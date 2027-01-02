@@ -1,12 +1,11 @@
 package com.irummate.domain.certification.scheduler;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.certification.service.CertificationLifecycleService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class CertificationScheduler {
@@ -22,6 +21,7 @@ public class CertificationScheduler {
                 select image_key from certification_image_cleanup where due_at <= now()
                 order by due_at limit 100
                 """, String.class);
+        int completed = 0;
         for (String key : keys) {
             try {
                 storage.delete(key);
@@ -31,12 +31,20 @@ public class CertificationScheduler {
                         where image_key = ?
                         """, key);
                 jdbc.update("delete from certification_image_cleanup where image_key = ?", key);
+                completed++;
             } catch (RuntimeException e) {
-                log.warn("인증 이미지 삭제 재시도 필요: {}", e.getClass().getSimpleName());
+                Operations.failure("CERTIFICATION_IMAGE_RETRY", e);
             }
         }
+        Operations.batch("CERTIFICATION_IMAGE_DELETE", completed);
     }
 
     @Scheduled(cron = "0 0 4 * * *", zone = "Asia/Seoul")
-    public void purgeExpiredImages() { try { log.info("Purged certification images: {}", certificationLifecycleService.purgeExpiredImages()); } catch (Exception e) { log.error("Certification image purge failed", e); } }
+    public void purgeExpiredImages() {
+        try {
+            Operations.batch("CERTIFICATION_PURGE", certificationLifecycleService.purgeExpiredImages());
+        } catch (Exception e) {
+            Operations.failure("CERTIFICATION_PURGE", e);
+        }
+    }
 }

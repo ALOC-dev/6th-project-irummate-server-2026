@@ -1,5 +1,6 @@
 package com.irummate.domain.admin.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.admin.dto.AdminCertificationApproveRequestDto;
 import com.irummate.domain.admin.dto.AdminCertificationPageResponseDto;
 import com.irummate.domain.admin.dto.AdminCertificationRejectRequestDto;
@@ -19,7 +20,6 @@ import com.irummate.global.s3.S3Utils;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -40,7 +40,6 @@ import static com.irummate.domain.privacy.entity.ConsentType.CERTIFICATION_COLLE
 @Service
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @Transactional(readOnly = true)
-@Slf4j
 public class AdminCertificationService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.irummate.domain.privacy.service.ConsentEffects effects;
@@ -135,7 +134,7 @@ public class AdminCertificationService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() {
                 try { certificationLifecycleService.purgeSingleImage(certificationId, imageKey); }
-                catch (Exception e) { log.warn("Failed to purge certification image after review. id={}", certificationId, e); }
+                catch (Exception e) { Operations.failure("REVIEW_IMAGE_PURGE", e); }
             }
         });
     }

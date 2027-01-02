@@ -1,5 +1,6 @@
 package com.irummate.domain.notification.scheduler;
 
+import com.irummate.global.logging.Operations;
 import com.google.firebase.messaging.BatchResponse;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
@@ -17,7 +18,6 @@ import com.irummate.domain.notification.repository.PushJobRepository.ClaimedJob;
 import com.irummate.domain.notification.repository.TopicSubscriptionRepository;
 import com.irummate.domain.notification.repository.TopicSubscriptionRepository.Change;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -32,7 +32,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-@Slf4j
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "notification.push.enabled", havingValue = "true")
@@ -74,7 +73,7 @@ public class PushJobScheduler {
         try {
             syncTopic(topic, changes, subscribe, lease);
         } catch (RuntimeException e) {
-            log.error("토픽 구독 작업 실패: topic={}, subscribe={}, type={}", topic, subscribe, e.getClass().getSimpleName());
+            Operations.failure("FCM_SUBSCRIPTION", e);
         }
     }
 
@@ -89,7 +88,7 @@ public class PushJobScheduler {
                     ? firebase.subscribeToTopic(tokens, topic)
                     : firebase.unsubscribeFromTopic(tokens, topic);
         } catch (FirebaseMessagingException e) {
-            log.warn("FCM 토픽 구독 변경 실패: code={}", errorCode(e));
+            Operations.failure("FCM_SUBSCRIPTION", e);
             tokens.forEach(token -> subscriptions.finish(token, topic, lease, null));
             return;
         }
@@ -111,13 +110,15 @@ public class PushJobScheduler {
 
     private void sendJobs(UUID lease) {
         var claimed = jobs.claim(lease, BATCH_SIZE);
+        if (claimed.isEmpty()) return;
+        var report = new PushReport();
         var deviceJobs = new ArrayList<ClaimedJob>();
         var topicJobs = new ArrayList<ClaimedJob>();
         for (var job : claimed) {
             if (job.expired()) {
-                jobs.finish(job.id(), lease, PushJobStatus.SKIPPED, "EXPIRED", 0);
+                report.finish(job.id(), lease, PushJobStatus.SKIPPED, "EXPIRED", 0);
             } else if (job.attempts() > MAX_ATTEMPTS) {
-                jobs.finish(job.id(), lease, PushJobStatus.FAILED, "ATTEMPTS_EXHAUSTED", 0);
+                report.finish(job.id(), lease, PushJobStatus.FAILED, "ATTEMPTS_EXHAUSTED", 0);
             } else if (job.topic() == null) {
                 deviceJobs.add(job);
             } else {
@@ -125,20 +126,43 @@ public class PushJobScheduler {
             }
         }
         try {
-            sendDevices(deviceJobs, lease);
+            sendDevices(deviceJobs, lease, report);
         } catch (RuntimeException e) {
-            log.error("개별 푸시 작업 실패: type={}", e.getClass().getSimpleName());
+            Operations.failure("FCM_DEVICE_SEND", e);
         }
         topicJobs.forEach(job -> {
             try {
-                sendTopic(job, lease);
+                sendTopic(job, lease, report);
             } catch (RuntimeException e) {
-                log.error("토픽 발송 작업 실패: jobId={}, topic={}, type={}", job.id(), job.topic(), e.getClass().getSimpleName());
+                Operations.failure("FCM_TOPIC_SEND", e);
             }
         });
+        report.record();
     }
 
-    private void sendTopic(ClaimedJob job, UUID lease) {
+    private final class PushReport {
+        private final long start = System.nanoTime();
+        private int sent, failed, retried, skipped;
+        private String firstError;
+
+        void finish(long id, UUID lease, PushJobStatus status, String code, int delay) {
+            jobs.finish(id, lease, status, code, delay);
+            switch (status) {
+                case SENT -> sent++;
+                case FAILED -> failed++;
+                case PENDING -> retried++;
+                case SKIPPED -> skipped++;
+            }
+            if (firstError == null && (status == PushJobStatus.FAILED || status == PushJobStatus.PENDING))
+                firstError = code;
+        }
+
+        void record() {
+            Operations.push(sent, retried, failed, skipped, firstError, (System.nanoTime() - start) / 1_000_000);
+        }
+    }
+
+    private void sendTopic(ClaimedJob job, UUID lease, PushReport report) {
         // 만료/회수된 작업은 발송하지 않고, 해당 샤드의 구독 상태만 확인한다.
         if (!jobs.renewTopicLease(job.id(), lease)) {
             return;
@@ -153,15 +177,15 @@ public class PushJobScheduler {
             var payload = parse(job);
             firebase.send(Message.builder().setTopic(job.topic()).setNotification(notification(payload))
                     .putAllData(payload.data()).build());
-            jobs.finish(job.id(), lease, PushJobStatus.SENT, null, 0);
+            report.finish(job.id(), lease, PushJobStatus.SENT, null, 0);
         } catch (JacksonException e) {
-            jobs.finish(job.id(), lease, PushJobStatus.FAILED, "INVALID_PAYLOAD", 0);
+            report.finish(job.id(), lease, PushJobStatus.FAILED, "INVALID_PAYLOAD", 0);
         } catch (FirebaseMessagingException e) {
-            recordFailure(job, null, lease, e);
+            recordFailure(report, job, null, lease, e);
         }
     }
 
-    private void sendDevices(List<ClaimedJob> batch, UUID lease) {
+    private void sendDevices(List<ClaimedJob> batch, UUID lease, PushReport report) {
         if (batch.isEmpty()) {
             return;
         }
@@ -170,14 +194,14 @@ public class PushJobScheduler {
         for (var job : batch) {
             var device = eligibleDevices.get(job.id());
             if (device == null) {
-                jobs.finish(job.id(), lease, PushJobStatus.SKIPPED, "DEVICE_NOT_ELIGIBLE", 0);
+                report.finish(job.id(), lease, PushJobStatus.SKIPPED, "DEVICE_NOT_ELIGIBLE", 0);
                 continue;
             }
             try {
                 // 선점 이후 회원탈퇴 등으로 본문이 정리될 수 있으므로 발송 직전 조회한 값 사용.
                 eligible.add(new DeviceDelivery(job, device.token(), json.readValue(device.payload(), Payload.class)));
             } catch (JacksonException e) {
-                jobs.finish(job.id(), lease, PushJobStatus.FAILED, "INVALID_PAYLOAD", 0);
+                report.finish(job.id(), lease, PushJobStatus.FAILED, "INVALID_PAYLOAD", 0);
             }
         }
         if (eligible.isEmpty()) {
@@ -188,7 +212,7 @@ public class PushJobScheduler {
         try {
             result = sendDeviceBatch(eligible);
         } catch (FirebaseMessagingException e) {
-            eligible.forEach(delivery -> recordFailure(delivery.job(), delivery.token(), lease, e));
+            eligible.forEach(delivery -> recordFailure(report, delivery.job(), delivery.token(), lease, e));
             return;
         }
         // FCM 응답은 요청 기기 순서대로 돌아온다.
@@ -196,9 +220,9 @@ public class PushJobScheduler {
             var delivery = eligible.get(i);
             var response = result.getResponses().get(i);
             if (response.isSuccessful()) {
-                jobs.finish(delivery.job().id(), lease, PushJobStatus.SENT, null, 0);
+                report.finish(delivery.job().id(), lease, PushJobStatus.SENT, null, 0);
             } else {
-                recordFailure(delivery.job(), delivery.token(), lease, response.getException());
+                recordFailure(report, delivery.job(), delivery.token(), lease, response.getException());
             }
         }
     }
@@ -213,7 +237,7 @@ public class PushJobScheduler {
                 .setNotification(notification(item.payload())).putAllData(item.payload().data()).build()).toList());
     }
 
-    private void recordFailure(ClaimedJob job, String token, UUID lease, FirebaseMessagingException error) {
+    private void recordFailure(PushReport report, ClaimedJob job, String token, UUID lease, FirebaseMessagingException error) {
         MessagingErrorCode code = error.getMessagingErrorCode();
         if (code == MessagingErrorCode.UNREGISTERED && token != null) {
             devices.invalidate(token);
@@ -221,14 +245,14 @@ public class PushJobScheduler {
         if (job.attempts() >= MAX_ATTEMPTS || code == MessagingErrorCode.UNREGISTERED
                 || code == MessagingErrorCode.INVALID_ARGUMENT || code == MessagingErrorCode.SENDER_ID_MISMATCH
                 || code == MessagingErrorCode.THIRD_PARTY_AUTH_ERROR) {
-            jobs.finish(job.id(), lease, PushJobStatus.FAILED, errorCode(error), 0);
+            report.finish(job.id(), lease, PushJobStatus.FAILED, errorCode(error), 0);
             return;
         }
         int backoff = 10 * (1 << (job.attempts() - 1));
         if (code == MessagingErrorCode.QUOTA_EXCEEDED) {
             backoff = Math.max(backoff, 60);
         }
-        jobs.finish(job.id(), lease, PushJobStatus.PENDING, errorCode(error), backoff);
+        report.finish(job.id(), lease, PushJobStatus.PENDING, errorCode(error), backoff);
     }
 
     private Payload parse(ClaimedJob job) {
@@ -249,7 +273,7 @@ public class PushJobScheduler {
         try {
             operation.accept(UUID.randomUUID());
         } catch (RuntimeException e) {
-            log.error("{} 작업 실패: type={}", task, e.getClass().getSimpleName());
+            Operations.failure(task, e);
         }
     }
 

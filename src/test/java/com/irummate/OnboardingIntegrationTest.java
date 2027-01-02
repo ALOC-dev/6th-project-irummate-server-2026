@@ -199,8 +199,8 @@ class OnboardingIntegrationTest extends SecurityIntegrationSupport {
     }
 
     private String startKakaoSignup() throws Exception {
-        when(kakao.postForObject(anyString(), any(), eq(KakaoTokenResponseDto.class)))
-                .thenReturn(json.readValue("{\"access_token\":\"test\"}", KakaoTokenResponseDto.class));
+        when(kakao.postForEntity(anyString(), any(), eq(KakaoTokenResponseDto.class)))
+                .thenReturn(ResponseEntity.ok(json.readValue("{\"access_token\":\"test\"}", KakaoTokenResponseDto.class)));
         when(kakao.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(KakaoUserInfoResponseDto.class)))
                 .thenReturn(ResponseEntity.ok(json.readValue("{\"id\":12345}", KakaoUserInfoResponseDto.class)));
         return signupToken(request("GET", "/api/auth/kakao/callback?code=local", null, null));

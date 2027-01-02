@@ -1,15 +1,14 @@
 package com.irummate.domain.chat.scheduler;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.chat.service.ChatRetentionService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ChatRetentionScheduler {
@@ -36,10 +35,12 @@ public class ChatRetentionScheduler {
             rooms += result.deletedRooms();
         }
 
-        log.info("채팅 파기 작업 완료. batches={}, initializedRooms={}, deletedMessages={}, deletedRooms={}",
-                batches, initialized, messages, rooms);
+        if (batches > 0) {
+            Operations.summary("chat_purge", java.util.Map.of("batches", batches,
+                    "initialized", initialized, "deletedMessages", messages, "deletedRooms", rooms));
+        }
         if (batches == MAX_BATCHES) {
-            log.warn("채팅 파기 작업이 일일 배치 상한에 도달했습니다.");
+            Operations.limit("CHAT_PURGE", batches);
         }
     }
 }

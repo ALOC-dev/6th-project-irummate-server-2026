@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.controller;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.LoginResponseDto;
@@ -100,6 +101,7 @@ public class AuthController {
 
     private ResponseEntity<GlobalApiResponse<LoginResponseDto>> loginResponse(AuthService.LoginResult result) {
         var response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        RequestLog.loginResult(result.response().getStatus());
         boolean loggedIn = result.response().getStatus() == LoginResponseDto.Status.LOGIN_SUCCESS;
         if (loggedIn) {
             response.header(HttpHeaders.SET_COOKIE, createRefreshCookie(result.refreshToken()).toString());

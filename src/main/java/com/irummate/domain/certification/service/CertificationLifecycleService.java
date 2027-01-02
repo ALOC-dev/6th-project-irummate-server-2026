@@ -1,10 +1,10 @@
 package com.irummate.domain.certification.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.certification.entity.CertificationStatus;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.global.util.SemesterUtils;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 @Service
-@Slf4j
 public class CertificationLifecycleService {
 
     private final CertificationRepository certificationRepository;
@@ -51,7 +50,7 @@ public class CertificationLifecycleService {
 
     public int purgeExpiredImages() {
         int count = 0; LocalDateTime cutoff = LocalDateTime.now(clock).minusDays(imageRetentionDays);
-        for (var c : certificationRepository.findExpiredImageCandidates(cutoff, PageRequest.of(0, 50))) try { if (purgeSingleImage(c.getId(), c.getImageKey())) count++; } catch (Exception e) { log.warn("Failed to purge certification image. id={}", c.getId(), e); }
+        for (var c : certificationRepository.findExpiredImageCandidates(cutoff, PageRequest.of(0, 50))) try { if (purgeSingleImage(c.getId(), c.getImageKey())) count++; } catch (Exception e) { Operations.failure("CERTIFICATION_PURGE", e); }
         return count;
     }
 }

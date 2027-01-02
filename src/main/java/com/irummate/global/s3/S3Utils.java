@@ -1,5 +1,6 @@
 package com.irummate.global.s3;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -106,10 +107,22 @@ public class S3Utils {
      * 파일 삭제
      */
     public void delete(String key) {
-        s3Client.deleteObject(DeleteObjectRequest.builder()
+        call("S3_DELETE", () -> s3Client.deleteObject(DeleteObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
-                .build());
+                .build()));
+    }
+
+    private static <T> T call(String stage, java.util.function.Supplier<T> operation) {
+        long start = System.nanoTime();
+        try {
+            return operation.get();
+        } catch (software.amazon.awssdk.core.exception.SdkException e) {
+            Operations.failure(stage, e);
+            throw e;
+        } finally {
+            Operations.slowCall(stage, start);
+        }
     }
 
 
@@ -149,10 +162,10 @@ public class S3Utils {
 
     private HeadObjectResponse headObject(String key) {
         try {
-            return s3Client.headObject(HeadObjectRequest.builder()
+            return call("S3_HEAD", () -> s3Client.headObject(HeadObjectRequest.builder()
                     .bucket(bucket)
                     .key(key)
-                    .build());
+                    .build()));
         } catch (NoSuchKeyException e) {
             throw new BusinessException(ErrorCode.BAD_REQUEST);
         } catch (S3Exception e) {
@@ -178,14 +191,14 @@ public class S3Utils {
     }
 
     private void validateUploadedImageSignature(String key, String contentType) {
-        ResponseBytes<GetObjectResponse> objectBytes = s3Client.getObject(
+        ResponseBytes<GetObjectResponse> objectBytes = call("S3_GET", () -> s3Client.getObject(
                 GetObjectRequest.builder()
                         .bucket(bucket)
                         .key(key)
                         .range("bytes=0-15")
                         .build(),
                 ResponseTransformer.toBytes()
-        );
+        ));
 
         byte[] bytes = objectBytes.asByteArray();
 

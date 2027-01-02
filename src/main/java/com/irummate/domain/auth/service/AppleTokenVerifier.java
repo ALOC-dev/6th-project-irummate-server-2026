@@ -1,5 +1,6 @@
 package com.irummate.domain.auth.service;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.global.config.AppleProperties;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
@@ -52,6 +53,7 @@ public class AppleTokenVerifier {
             String email = jwt.getClaimAsString("email");
             return new AppleClaims(subject, email);
         } catch (JwtException e) {
+            RequestLog.exception(e);
             log.warn("Apple identityToken 검증 실패: {}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "유효하지 않은 Apple identityToken입니다.");
         }

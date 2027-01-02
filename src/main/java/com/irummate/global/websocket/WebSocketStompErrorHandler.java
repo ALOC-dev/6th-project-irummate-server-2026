@@ -1,5 +1,6 @@
 package com.irummate.global.websocket;
 
+import com.irummate.global.logging.Operations;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 import com.irummate.global.exception.BusinessException;
@@ -32,6 +33,7 @@ public class WebSocketStompErrorHandler extends StompSubProtocolErrorHandler {
         ErrorCode errorCode = businessException == null
                 ? ErrorCode.INTERNAL_ERROR
                 : businessException.getErrorCode();
+        Operations.failure("STOMP", businessException == null ? exception : businessException);
         String message = businessException == null
                 ? errorCode.getMessage()
                 : businessException.getMessage();

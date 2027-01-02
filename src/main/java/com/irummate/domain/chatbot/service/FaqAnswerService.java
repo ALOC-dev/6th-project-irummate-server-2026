@@ -1,5 +1,6 @@
 package com.irummate.domain.chatbot.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.chatbot.repository.FaqSearchResult;
 import com.openai.client.OpenAIClient;
 import com.openai.errors.OpenAIException;
@@ -86,6 +87,7 @@ public class FaqAnswerService {
             }
             return outputs.getFirst().answer.strip();
         } catch (OpenAIException exception) {
+            Operations.failure("OPENAI_FaqAnswerService", exception);
             // The global exception handler logs the exception message. Keep provider payloads out of it.
             throw new IllegalStateException("OpenAI FAQ answer request or response processing failed", exception);
         }

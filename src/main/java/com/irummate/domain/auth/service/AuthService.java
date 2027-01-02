@@ -1,5 +1,7 @@
 package com.irummate.domain.auth.service;
 
+import com.irummate.global.logging.ProviderFailure;
+import com.irummate.global.logging.RequestLog;
 import com.irummate.domain.auth.dto.AppleLoginRequestDto;
 import com.irummate.domain.auth.dto.AuthStatusResponseDto;
 import com.irummate.domain.auth.dto.KakaoTokenResponseDto;
@@ -26,7 +28,6 @@ import com.irummate.global.jwt.JwtTokenProvider;
 import com.irummate.global.util.HashIdsUtils;
 import com.irummate.global.util.SemesterUtils;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -45,7 +46,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -68,8 +68,11 @@ public class AuthService {
 
     @Transactional
     public LoginResult loginWithKakao(String code) {
+        RequestLog.stage("KAKAO", "TOKEN");
         KakaoTokenResponseDto tokenResponse = getKakaoToken(code);
+        RequestLog.stage("KAKAO", "USER_INFO");
         KakaoUserInfoResponseDto info = getKakaoUserInfo(tokenResponse.getAccessToken());
+        RequestLog.stage("KAKAO", "SESSION");
         var signup = signups.lockForLogin(AuthProvider.KAKAO, info.getId().toString());
         String email = info.getKakaoAccount() == null ? null : info.getKakaoAccount().getEmail();
         return loginOrRequestSignup(signup, email, null);
@@ -77,10 +80,14 @@ public class AuthService {
 
     @Transactional
     public LoginResult loginWithApple(AppleLoginRequestDto request) {
+        RequestLog.stage("APPLE", "VERIFY");
         var claims = appleTokenVerifier.verify(request.getIdentityToken(), request.getNonce());
         // 취소·만료에 따른 기존 연결 해제와 새 인가 코드 교환이 겹치지 않게 한다.
+        RequestLog.stage("APPLE", "SESSION");
         var signup = signups.lockForLogin(AuthProvider.APPLE, claims.sub());
+        RequestLog.stage("APPLE", "TOKEN");
         var tokens = appleOAuthClient.exchange(request.getAuthorizationCode());
+        RequestLog.stage("APPLE", "VERIFY_EXCHANGE");
         var exchanged = appleTokenVerifier.verifyClaims(tokens.identityToken(), request.getNonce());
         if (!claims.sub().equals(exchanged.sub())) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
@@ -90,8 +97,10 @@ public class AuthService {
     }
 
     private LoginResult loginOrRequestSignup(PendingSignup signup, String email, String appleRefreshToken) {
+        RequestLog.stage(signup.getProvider().name(), "SESSION");
         var account = usersRepository.findByProviderAndOauthId(signup.getProvider(), signup.getOauthId());
         if (account.isEmpty()) {
+            RequestLog.stage(signup.getProvider().name(), "SIGNUP");
             String token = signups.issue(signup, email, appleRefreshToken);
             return new LoginResult(LoginResponseDto.builder()
                     .status(LoginResponseDto.Status.SIGNUP_REQUIRED)
@@ -108,6 +117,7 @@ public class AuthService {
 
     @Transactional
     public LoginResult loginWithReview(String identity) {
+        RequestLog.stage("REVIEW", "SESSION");
         Users user = usersRepository.findByProviderAndOauthId(AuthProvider.REVIEW, identity)
                 .filter(account -> account.getStatus() == UserStatus.ACTIVE && account.getRole() == UserRole.USER)
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
@@ -160,6 +170,7 @@ public class AuthService {
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         if (!session.isAvailable(now)) {
             session.revoke();
+            RequestLog.revoked(1);
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
 
@@ -283,14 +294,18 @@ public class AuthService {
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
 
         try {
-            KakaoTokenResponseDto response = kakaoRestTemplate.postForObject(tokenUri, request, KakaoTokenResponseDto.class);
-            if (response == null || response.getAccessToken() == null) {
+            var entity = kakaoRestTemplate.postForEntity(tokenUri, request, KakaoTokenResponseDto.class);
+            var response = entity.getBody();
+            if (response == null || response.getAccessToken() == null || response.getAccessToken().isBlank()) {
+                ProviderFailure.invalidBody(entity.getStatusCode().value());
                 throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
             }
             return response;
         } catch (HttpClientErrorException.BadRequest e) {
+            ProviderFailure.record(e);
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         } catch (RestClientException e) {
+            ProviderFailure.record(e);
             throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
         }
     }
@@ -304,18 +319,20 @@ public class AuthService {
         HttpEntity<?> request = new HttpEntity<>(headers);
 
         try {
-            KakaoUserInfoResponseDto response = kakaoRestTemplate.exchange(
+            var entity = kakaoRestTemplate.exchange(
                     userInfoUri,
                     HttpMethod.GET,
                     request,
                     KakaoUserInfoResponseDto.class
-            ).getBody();
-
+            );
+            var response = entity.getBody();
             if (response == null || response.getId() == null) {
+                ProviderFailure.invalidBody(entity.getStatusCode().value());
                 throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
             }
             return response;
         } catch (RestClientException e) {
+            ProviderFailure.record(e);
             throw new BusinessException(ErrorCode.KAKAO_API_ERROR);
         }
     }

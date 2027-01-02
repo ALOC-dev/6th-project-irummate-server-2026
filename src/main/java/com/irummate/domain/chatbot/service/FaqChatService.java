@@ -1,5 +1,6 @@
 package com.irummate.domain.chatbot.service;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.openai.errors.OpenAIException;
@@ -42,6 +43,7 @@ public class FaqChatService {
                             : faqAnswerService.generateAnswer(userQuestion, faq, budget))
                     .orElse(FALLBACK_MESSAGE);
         } catch (OpenAIException exception) {
+            Operations.failure("OPENAI_FaqChatService", exception);
             throw new IllegalStateException("OpenAI FAQ search or selection failed", exception);
         }
     }

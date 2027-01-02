@@ -1,5 +1,6 @@
 package com.irummate.domain.chatbot.controller;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.domain.chatbot.dto.FaqChatRequest;
 import com.irummate.domain.chatbot.dto.FaqChatResponse;
 import com.irummate.domain.chatbot.service.FaqLimitException;
@@ -41,6 +42,7 @@ public class FaqChatController {
     @ExceptionHandler(FaqLimitException.class)
     public ResponseEntity<GlobalApiResponse<Void>> handleLimit(FaqLimitException exception) {
         ErrorCode error = exception.getErrorCode();
+        RequestLog.error(error);
         return ResponseEntity.status(error.getHttpStatus())
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
                 .body(GlobalApiResponse.error(error, error.getMessage(), null));
@@ -49,6 +51,7 @@ public class FaqChatController {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<GlobalApiResponse<Void>> handleInvalidBody() {
         ErrorCode error = ErrorCode.INVALID_INPUT;
+        RequestLog.error(error);
         return ResponseEntity.status(error.getHttpStatus())
                 .body(GlobalApiResponse.error(error, error.getMessage(), null));
     }

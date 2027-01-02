@@ -1,5 +1,7 @@
 package com.irummate.domain.chat.controller;
 
+import com.irummate.global.logging.Operations;
+import com.irummate.domain.chat.dto.ChatMessageEventDto;
 import com.irummate.domain.chat.dto.ChatMessageSendErrorDto;
 import com.irummate.domain.chat.dto.ChatMessageSendRequestDto;
 import com.irummate.domain.chat.dto.ChatSendAckDto;
@@ -8,7 +10,6 @@ import com.irummate.domain.chat.service.ChatService;
 import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.jwt.WebSocketPrincipal;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -20,7 +21,6 @@ import org.springframework.stereotype.Controller;
 import java.security.Principal;
 
 @Controller
-@Slf4j
 public class ChatWebSocketController {
 
     private final ChatService chatService;
@@ -40,8 +40,10 @@ public class ChatWebSocketController {
     ) {
         try {
             deliverMessage(requestDto, principal, socketId);
+            Operations.sent();
             return null;
         } catch (BusinessException exception) {
+            Operations.failure("CHAT_SEND", exception);
             return new ChatMessageSendErrorDto(
                     exception.getErrorCode().name(),
                     exception.getMessage(),
@@ -61,18 +63,38 @@ public class ChatWebSocketController {
 
         var clientMessageId = requestDto.getClientMessageId();
         if (clientMessageId == null) {
-            chatDelivery.publishMessage(senderId, chatService.sendMessage(roomId, senderId, requestDto.getMessage()));
+            publish(senderId, save(() -> chatService.sendMessage(roomId, senderId, requestDto.getMessage())));
             return;
         }
 
-        var result = chatService.sendMessage(roomId, senderId, requestDto.getMessage(), clientMessageId);
+        var result = save(() -> chatService.sendMessage(roomId, senderId, requestDto.getMessage(), clientMessageId));
         try {
             chatDelivery.acknowledge(socketId, new ChatSendAckDto(roomId, clientMessageId, result.event().getMessageId()));
         } catch (MessagingException exception) {
-            log.warn("Could not send chat acknowledgement for message {}", result.event().getMessageId());
+            Operations.failure("CHAT_ACK", exception);
         }
         if (result.created()) {
-            chatDelivery.publishMessage(senderId, result.event());
+            publish(senderId, result.event());
+        }
+    }
+
+    private <T> T save(java.util.function.Supplier<T> write) {
+        try {
+            return write.get();
+        } catch (BusinessException rejected) {
+            throw rejected;
+        } catch (RuntimeException failure) {
+            Operations.failure("CHAT_SAVE", failure);
+            throw failure;
+        }
+    }
+
+    private void publish(Long senderId, ChatMessageEventDto event) {
+        try {
+            chatDelivery.publishMessage(senderId, event);
+        } catch (RuntimeException failure) {
+            Operations.failure("CHAT_DELIVERY", failure);
+            throw failure;
         }
     }
 

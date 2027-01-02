@@ -1,5 +1,7 @@
 package com.irummate.domain.user.service;
 
+import com.irummate.global.logging.RequestLog;
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.auth.repository.LoginSessionRepository;
 import com.irummate.domain.auth.service.AppleCredentialService;
 import com.irummate.domain.certification.entity.Certification;
@@ -34,7 +36,6 @@ import com.irummate.global.exception.BusinessException;
 import com.irummate.global.exception.ErrorCode;
 import com.irummate.global.s3.S3Utils;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -62,7 +63,6 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 @Transactional(readOnly = true)
-@Slf4j
 public class UserDetailsService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.irummate.domain.privacy.service.ConsentEffects effects;
@@ -271,7 +271,7 @@ public class UserDetailsService {
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         user.withdraw();
         if (provider == AuthProvider.APPLE) appleCredentialService.requestRevocation(userPk);
-        loginSessionRepository.revokeAllByUserId(userPk, now);
+        RequestLog.revoked(loginSessionRepository.revokeAllByUserId(userPk, now));
 
         matches.forEach(match -> match.closeForWithdrawal(userPk, now));
         chatRoomRepository.findMatchRoomsByParticipantId(userPk).forEach(room -> room.close());
@@ -306,20 +306,20 @@ public class UserDetailsService {
                     try {
                         s3Utils.delete(key);
                     } catch (Exception e) {
-                        log.warn("Failed to delete certification image after withdrawal: {}", e.getClass().getSimpleName());
+                        Operations.failure("WITHDRAW_S3_DELETE", e);
                     }
                 });
                 if (provider == AuthProvider.KAKAO) {
                     try {
                         unlinkKakaoUser(oauthId);
                     } catch (Exception e) {
-                        log.warn("Failed to unlink Kakao account after withdrawal.", e);
+                        Operations.failure("WITHDRAW_KAKAO_UNLINK", e);
                     }
                 } else if (provider == AuthProvider.APPLE) {
                     try {
                         appleCredentialService.revokePending(userPk);
                     } catch (Exception e) {
-                        log.warn("Failed to revoke Apple token after withdrawal. userId={}, type={}", userPk, e.getClass().getSimpleName());
+                        Operations.failure("WITHDRAW_APPLE_REVOKE", e);
                     }
                 }
             }

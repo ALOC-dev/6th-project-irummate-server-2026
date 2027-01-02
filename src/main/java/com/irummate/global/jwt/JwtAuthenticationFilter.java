@@ -1,5 +1,6 @@
 package com.irummate.global.jwt;
 
+import com.irummate.global.logging.RequestLog;
 import com.irummate.domain.auth.entity.OnboardingStage;
 import com.irummate.domain.user.entity.UserRole;
 import com.irummate.global.exception.ErrorCode;
@@ -10,7 +11,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
@@ -26,7 +26,6 @@ import java.io.IOException;
 import java.util.List;
 
 @Component
-@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
@@ -63,17 +62,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 authentication.setDetails(auth.onboardingStage());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (BusinessException e) {
+                RequestLog.tokenRejected(e.getErrorCode());
                 SecurityContextHolder.clearContext();
             } catch (CannotCreateTransactionException | DataAccessResourceFailureException
                      | TransientDataAccessResourceException | QueryTimeoutException e) {
                 SecurityContextHolder.clearContext();
-                log.warn("Database unavailable during authentication: {}", e.getClass().getSimpleName());
+                RequestLog.exception(e);
                 response.setHeader(HttpHeaders.RETRY_AFTER, "2");
                 errorWriter.write(response, ErrorCode.DATABASE_BUSY);
                 return;
             } catch (RuntimeException e) {
                 SecurityContextHolder.clearContext();
-                log.error("Unexpected error during authentication", e);
+                RequestLog.exception(e);
                 errorWriter.write(response, ErrorCode.INTERNAL_ERROR);
                 return;
             }

@@ -1,5 +1,6 @@
 package com.irummate.domain.calendar.scheduler;
 
+import com.irummate.global.logging.Operations;
 import com.irummate.domain.calendar.entity.CalendarExtractionJob.Status;
 import com.irummate.domain.calendar.repository.CalendarExtractionJobRepository;
 import com.irummate.domain.calendar.repository.CalendarExtractionJobRepository.ClaimedJob;
@@ -7,7 +8,6 @@ import com.irummate.domain.calendar.service.CalendarEventExtractionService;
 import com.irummate.domain.calendar.service.CalendarExtractionResultService;
 import com.irummate.domain.notice.event.NoticesIngested;
 import com.irummate.domain.notice.service.NoticeBodyFetcher;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.task.TaskRejectedException;
@@ -20,7 +20,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
-@Slf4j
 @ConditionalOnProperty(name = "calendar.extraction.enabled", havingValue = "true", matchIfMissing = true)
 public class CalendarExtractionScheduler {
     private static final int MAX_ATTEMPTS = 3;
@@ -55,20 +54,23 @@ public class CalendarExtractionScheduler {
             worker.execute(this::drain);
         } catch (TaskRejectedException e) {
             drainQueued.set(false);
-            log.warn("일정 추출 작업 제출 실패. 다음 수집 또는 복구 실행에서 재시도합니다.");
+            Operations.failure("CALENDAR_SUBMIT", e);
         }
     }
 
     private void drain() {
         // 실행 중에 온 요청은 후속 실행 한 건으로 합친다.
         drainQueued.set(false);
+        int processed = 0;
         while (!Thread.currentThread().isInterrupted()) {
             var job = jobs.claim(UUID.randomUUID());
             if (job.isEmpty()) {
-                return;
+                break;
             }
             processJob(job.get());
+            processed++;
         }
+        Operations.batch("CALENDAR", processed);
     }
 
     private void processJob(ClaimedJob job) {
@@ -81,12 +83,15 @@ public class CalendarExtractionScheduler {
             return;
         }
 
+        String stage = "FETCH";
         try {
             String body = noticeBodyFetcher.fetch(job.externalId());
-            results.complete(job, extraction.extract(job, body), body);
+            stage = "OPENAI";
+            var extracted = extraction.extract(job, body);
+            stage = "SAVE";
+            results.complete(job, extracted, body);
         } catch (RuntimeException e) {
-            log.warn("기숙사 일정 추출 실패: jobId={}, attempt={}, type={}",
-                    job.id(), job.attempts(), e.getClass().getSimpleName());
+            Operations.calendar(job.id(), job.attempts(), stage, e);
             if (job.attempts() >= MAX_ATTEMPTS) {
                 jobs.finish(job, Status.FAILED, null, "EXTRACTION_FAILED", 0);
             } else {
