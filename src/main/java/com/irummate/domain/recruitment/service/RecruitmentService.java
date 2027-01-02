@@ -92,14 +92,14 @@ public class RecruitmentService {
         // 다음 목록 유무 확인용 1건만 추가 조회. 오프셋은 항상 0으로 유지
         Pageable pageable = PageRequest.of(0, size + 1);
 
-        // 한 요청 안에서는 같은 시각을 기준으로 마감 여부, 24시간 범위, 참여 가능 여부를 판단
+        // 한 요청 안에서는 같은 시각을 기준으로 마감 여부와 참여 가능 여부를 판단
         LocalDateTime now = LocalDateTime.now(clock);
 
         List<RecruitmentsRepository.RecruitmentListRow> rows;
         if (sort == RecruitmentSort.CLOSING_SOON) {
             rows = recruitmentsRepository.findClosingSoonRecruitmentList(
                     userId, category, RecruitmentVisibility.VISIBLE, RecruitmentStatus.OPEN,
-                    now, now.plusHours(24), cursorDeadlineAt, cursorId, pageable);
+                    now, cursorDeadlineAt, cursorId, pageable);
         } else {
             rows = recruitmentsRepository.findRecruitmentList(
                     userId, category, RecruitmentVisibility.VISIBLE, cursorCreatedAt, cursorId, pageable);

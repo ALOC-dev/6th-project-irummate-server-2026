@@ -174,9 +174,8 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
     );
 
 
-    // 24시간 이내 마감 또는 정원 80% 이상인 모집 중 글만 선별한 뒤 페이징
+    // 모집 중인 공개 글을 마감 시각 오름차순, 같은 시각이면 UUID 내림차순으로 조회
     // 최신순과 같은 단방향 차단 조건을 페이지 조회에 적용한다.
-    // 인원은 작성자 포함. 나눗셈 대신 long 곱셈으로 비율과 큰 정원을 정확하게 비교
     @Query("""
         select r as recruitment,
                a.id as authorId,
@@ -205,10 +204,6 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
           and r.nowParticipants < r.maxParticipants
           and (:category is null or r.category = :category)
           and (
-              r.deadlineAt <= :closingBefore
-              or cast(r.nowParticipants as long) * 100 >= cast(r.maxParticipants as long) * 80
-          )
-          and (
               cast(:cursorId as java.util.UUID) is null
               or r.deadlineAt > :cursorDeadlineAt
               or (r.deadlineAt = :cursorDeadlineAt and r.publicId < :cursorId)
@@ -221,7 +216,6 @@ public interface RecruitmentsRepository extends JpaRepository<Recruitments, Long
             @Param("visibility") RecruitmentVisibility visibility,
             @Param("status") RecruitmentStatus status,
             @Param("now") LocalDateTime now,
-            @Param("closingBefore") LocalDateTime closingBefore,
             @Param("cursorDeadlineAt") LocalDateTime cursorDeadlineAt,
             @Param("cursorId") UUID cursorId,
             Pageable pageable
