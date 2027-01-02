@@ -16,7 +16,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.PageRequest;
 
 import java.time.Clock;
@@ -37,10 +36,10 @@ class RecruitmentClosingSoonServiceTest {
     private static final LocalDateTime NOW = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(123456000);
 
     @Test
-    void closingSoonUsesOneTimeWindowAndReturnsDeadlineCursorFromLastSelectedRow() {
-        var rows = List.of(row(11L, NOW.plusHours(1)), row(10L, NOW.plusHours(2)), row(9L, NOW.plusHours(3)));
+    void closingSoonReturnsDeadlineCursorFromLastSelectedRow() {
+        var rows = List.of(row(11L, NOW.plusHours(1)), row(10L, NOW.plusDays(2)), row(9L, NOW.plusDays(7)));
         when(repository.findClosingSoonRecruitmentList(eq(2L), eq(RecruitmentCategory.MEAL),
-                eq(RecruitmentVisibility.VISIBLE), eq(RecruitmentStatus.OPEN), any(), any(),
+                eq(RecruitmentVisibility.VISIBLE), eq(RecruitmentStatus.OPEN), any(LocalDateTime.class),
                 isNull(), isNull(), eq(PageRequest.of(0, 3)))).thenReturn(rows);
 
         var response = service.getRecruitments(2L, RecruitmentCategory.MEAL, RecruitmentSort.CLOSING_SOON,
@@ -50,14 +49,11 @@ class RecruitmentClosingSoonServiceTest {
         assertTrue(response.getItems().getFirst().isBookmarked());
         assertTrue(response.isHasNext());
         assertEquals(postUuid(10), response.getNextCursor().getId());
-        assertEquals(NOW.plusHours(2), response.getNextCursor().getDeadlineAt());
+        assertEquals(NOW.plusDays(2), response.getNextCursor().getDeadlineAt());
         assertNull(response.getNextCursor().getCreatedAt());
-        ArgumentCaptor<LocalDateTime> now = ArgumentCaptor.forClass(LocalDateTime.class);
-        ArgumentCaptor<LocalDateTime> closingBefore = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(repository).findClosingSoonRecruitmentList(eq(2L), eq(RecruitmentCategory.MEAL),
-                eq(RecruitmentVisibility.VISIBLE), eq(RecruitmentStatus.OPEN), now.capture(), closingBefore.capture(),
+                eq(RecruitmentVisibility.VISIBLE), eq(RecruitmentStatus.OPEN), any(LocalDateTime.class),
                 isNull(), isNull(), eq(PageRequest.of(0, 3)));
-        assertEquals(now.getValue().plusHours(24), closingBefore.getValue());
         verifyNoMoreInteractions(repository);
     }
 
@@ -66,7 +62,7 @@ class RecruitmentClosingSoonServiceTest {
     void lastPageHasNoNextCursorAndForwardsDeadlineBoundary(int count) {
         var rows = Stream.of(row(11L, NOW.plusHours(1)), row(10L, NOW.plusHours(2))).limit(count).toList();
         when(repository.findClosingSoonRecruitmentList(eq(2L), isNull(), eq(RecruitmentVisibility.VISIBLE),
-                eq(RecruitmentStatus.OPEN), any(), any(), eq(NOW), eq(postUuid(12)), eq(PageRequest.of(0, 3)))).thenReturn(rows);
+                eq(RecruitmentStatus.OPEN), any(LocalDateTime.class), eq(NOW), eq(postUuid(12)), eq(PageRequest.of(0, 3)))).thenReturn(rows);
 
         var response = service.getRecruitments(2L, null, RecruitmentSort.CLOSING_SOON, null, NOW, postUuid(12), 2);
 
