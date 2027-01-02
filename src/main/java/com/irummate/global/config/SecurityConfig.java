@@ -92,6 +92,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator", "/actuator/**").denyAll()
                         .requestMatchers(HttpMethod.GET, "/api/notices").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/signup/cancel").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/review/login").permitAll()
                         // 아래에 적힌 주소들은 로그인 없이 누구나 '무사 통과(permitAll)'할 수 있도록 열어둠
                         .requestMatchers(
                                 "/api/auth/kakao/**", // 카카오 로그인 관련 주소들

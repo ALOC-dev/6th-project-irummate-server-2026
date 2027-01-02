@@ -14,6 +14,7 @@ import com.irummate.domain.certification.entity.Certification;
 import com.irummate.domain.certification.repository.CertificationRepository;
 import com.irummate.domain.survey.repository.UserPreferencesRepository;
 import com.irummate.domain.user.entity.AuthProvider;
+import com.irummate.domain.user.entity.UserRole;
 import com.irummate.domain.user.entity.UserStatus;
 import com.irummate.domain.user.entity.Users;
 import com.irummate.domain.user.repository.UserDetailsRepository;
@@ -102,6 +103,14 @@ public class AuthService {
         if (user.getProvider() == AuthProvider.APPLE) {
             appleCredentialService.store(user.getId(), appleRefreshToken);
         }
+        return issueLoginResult(user, false);
+    }
+
+    @Transactional
+    public LoginResult loginWithReview(String identity) {
+        Users user = usersRepository.findByProviderAndOauthId(AuthProvider.REVIEW, identity)
+                .filter(account -> account.getStatus() == UserStatus.ACTIVE && account.getRole() == UserRole.USER)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         return issueLoginResult(user, false);
     }
 
