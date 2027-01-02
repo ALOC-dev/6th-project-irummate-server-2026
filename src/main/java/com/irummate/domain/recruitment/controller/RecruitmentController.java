@@ -39,7 +39,7 @@ public class RecruitmentController {
     private final RecruitmentService recruitmentService;
 
     // 전체 또는 카테고리별 게시글을 최신순·마감 임박순으로 조회하는 api
-    @Operation(summary = "모집글 목록 조회", description = "기본 LATEST는 최신순입니다. CLOSING_SOON은 공개된 모집 중 글에서 마감까지 24시간 이내 또는 작성자 포함 정원 충족률 80% 이상인 글을 마감 시각 오름차순·UUID 내림차순으로 조회합니다. 다음 페이지는 cursorId에 모집글 UUID를 넣고 최신순은 cursorCreatedAt, 마감 임박순은 cursorDeadlineAt을 함께 전달하며 첫 조회에서는 커서를 모두 생략합니다.")
+    @Operation(summary = "모집글 목록 조회", description = "기본 LATEST는 최신순입니다. CLOSING_SOON은 모집 중인 공개 글 중 정원이 남은 글을 마감이 빠른 순으로 조회합니다. 마감 시각이 같으면 UUID 내림차순으로 정렬합니다. 다음 페이지는 cursorId에 모집글 UUID를 넣고 최신순은 cursorCreatedAt, 마감 임박순은 cursorDeadlineAt을 함께 전달하며 첫 조회에서는 커서를 모두 생략합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "모집글 목록과 participating, joinable, bookmarked, hasNext, nextCursor를 반환합니다. size는 이번에 반환한 글 개수이며 전체 건수가 아닙니다. 결과가 없으면 items는 빈 배열이고 다음 목록이 없으면 nextCursor는 null입니다."),
             @ApiResponse(responseCode = "400", description = "카테고리·정렬·커서·size의 형식이 잘못되었거나, 정렬에 맞지 않는 커서를 전달했거나, 커서 시각과 ID를 함께 전달하지 않았습니다. cursorId는 UUID, size는 1~50이어야 합니다.", content = @Content(schema = @Schema(implementation = GlobalApiResponse.class)))

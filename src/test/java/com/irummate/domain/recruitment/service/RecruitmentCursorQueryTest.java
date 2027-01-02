@@ -205,7 +205,7 @@ class RecruitmentCursorQueryTest {
         assertTrue(visibleToBlocked.getLast().isBlockedByAuthor());
         assertTrue(repository.findClosingSoonRecruitmentList(
                 blocked, null, RecruitmentVisibility.VISIBLE, RecruitmentStatus.OPEN,
-                now, now.plusHours(24), null, null, PageRequest.of(0, 2)).getLast().isBlockedByAuthor());
+                now, null, null, PageRequest.of(0, 2)).getLast().isBlockedByAuthor());
 
         jdbc.update("INSERT INTO recruitment_bookmarks (user_id, recruitment_id, bookmarked_at) VALUES (?, ?, ?)",
                 blocked, ownPost, now);
@@ -283,14 +283,19 @@ class RecruitmentCursorQueryTest {
     }
 
     @Test
-    void closingSoonFiltersTimeOrCapacityAtExactBoundariesBeforeApplyingLimit() {
-        Long withinTime = insertClosing(now.plusHours(1), 1, 10);
-        Long at24Hours = insertClosing(now.plusHours(24), 1, 10);
-        insertClosing(now.plusHours(24).plusNanos(1000), 1, 10);
-        Long at80Percent = insertClosing(now.plusDays(7), 4, 5);
-        insertClosing(now.plusDays(7), 799, 1000);
-        Long largeCapacity = insertClosing(now.plusDays(7), 1_600_000_000, 2_000_000_000);
-        insertClosing(now.plusDays(7), 1_599_999_999, 2_000_000_000);
+    void closingSoonIncludesDistantLowParticipationPostsAcrossPages() {
+        Long earlier = insertClosing(now.plusDays(2), 1, 10);
+        Long later = insertClosing(now.plusDays(7), 1, 10);
+
+        assertEquals(List.of(later, earlier), ids(find(null, null, null, 2)));
+        assertEquals(List.of(earlier, later), ids(findClosing(null, null, null, 2)));
+        assertEquals(List.of(later), ids(findClosing(null, now.plusDays(2), earlier, 1)));
+    }
+
+    @Test
+    void closingSoonExcludesUnavailablePostsBeforeApplyingLimit() {
+        Long soon = insertClosing(now.plusHours(1), 1, 10);
+        Long later = insertClosing(now.plusDays(3), 4, 5);
         insertClosing(now, 4, 5);
         insertClosing(now.minusSeconds(1), 4, 5);
         insertClosing(now.plusMinutes(30), 5, 5);
@@ -304,8 +309,7 @@ class RecruitmentCursorQueryTest {
         Long activityStarted = insertClosing(now.plusMinutes(10), 4, 5);
         jdbc.update("UPDATE recruitments SET activity_at = ? WHERE id = ?", now, activityStarted);
 
-        assertEquals(List.of(withinTime, at24Hours, largeCapacity, at80Percent), ids(findClosing(null, null, null, 50)));
-        assertEquals(List.of(withinTime, at24Hours), ids(findClosing(null, null, null, 2)));
+        assertEquals(List.of(soon, later), ids(findClosing(null, null, null, 2)));
     }
 
     @Test
@@ -343,7 +347,7 @@ class RecruitmentCursorQueryTest {
     ) {
         return new TransactionTemplate(transactionManager).execute(tx -> repository.findClosingSoonRecruitmentList(
                 authorId, category, RecruitmentVisibility.VISIBLE, RecruitmentStatus.OPEN,
-                now, now.plusHours(24), cursorTime, cursorId == null ? null : postUuid(cursorId), PageRequest.of(0, limit)));
+                now, cursorTime, cursorId == null ? null : postUuid(cursorId), PageRequest.of(0, limit)));
     }
 
     private Long insertClosing(LocalDateTime deadline, int count, int capacity) {
