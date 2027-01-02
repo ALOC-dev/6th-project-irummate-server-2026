@@ -208,6 +208,47 @@ class IrummateApplicationTests {
         }
     }
 
+    @Test
+    @Transactional
+    void googlePlayReviewFixturesKeepAppleAccountsAndChatMembershipSeparate() throws Exception {
+        for (String file : List.of("seed-store-review.sql", "seed-google-play-review.sql", "seed-google-play-review.sql")) {
+            String seed = java.nio.file.Files.readString(java.nio.file.Path.of("scripts", file))
+                    .replaceFirst("(?s)^.*?BEGIN;\\R", "")
+                    .replaceFirst("COMMIT;\\s*\\z", "");
+            jdbcTemplate.execute(seed);
+        }
+
+        Long roomId = jdbcTemplate.queryForObject("""
+                select c.id from chat_rooms c join recruitments r on r.id = c.recruitment_id
+                where r.public_id = '25f46532-a778-4f89-9316-16af8b40c656'
+                """, Long.class);
+        var reviewers = jdbcTemplate.queryForList("""
+                select u.oauth_id from chat_room_members m join users u on u.id = m.user_id
+                where m.room_id = ? and u.email is not null order by u.oauth_id
+                """, String.class, roomId);
+        assertThat(reviewers).containsExactly("irummate.review.google.a", "irummate.review.google.b");
+        assertThat(jdbcTemplate.queryForList("""
+                select u.oauth_id from recruitment_participants p join users u on u.id = p.user_id
+                join chat_rooms c on c.recruitment_id = p.recruitment_id
+                where c.id = ? and p.role = 'MEMBER' and p.status = 'JOINED' order by u.oauth_id
+                """, String.class, roomId)).containsExactlyElementsOf(reviewers);
+
+        for (String slot : List.of("a", "b", "c")) {
+            String identity = "irummate.review.google." + slot;
+            String authorization = "Bearer " + authService.loginWithReview(identity).response().getAccessToken();
+            mockMvc.perform(get("/api/auth/status").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.authenticated").value(true));
+            Long cards = jdbcTemplate.queryForObject("""
+                    select count(*) from match_requests m join users u on u.id in (m.user_low_id, m.user_high_id)
+                    where m.active_pair and u.oauth_id = ?
+                    """, Long.class, identity);
+            assertThat(cards).isEqualTo(3L);
+            assertThat(authService.loginWithReview("irummate.review." + slot).response().getAccessToken()).isNotBlank();
+        }
+    }
+
+
     @Autowired
     private UserPreferencesRepository preferencesRepository;
 
